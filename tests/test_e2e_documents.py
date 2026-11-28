@@ -119,6 +119,34 @@ def test_labor_pre_filing_exports_the_arbitration_application(qapp, monkeypatch,
     assert "人民法院" not in text
 
 
+def test_loan_partial_repayment_exports_remaining_principal_and_ledger(
+    qapp, monkeypatch, tmp_path
+):
+    def _partial(wizard):
+        page = wizard.loan_claim_page
+        page.repayment_yes.setChecked(True)
+        page.set_repayment_rows([
+            {
+                "date": "2024-01-10",
+                "amount": "10000",
+                "method": "银行转账",
+                "note": "第一笔",
+            }
+        ])
+        page.remaining_principal.setText("40000")
+
+    docs = _export(tmp_path, monkeypatch, "loan", mutate=_partial)
+    assert len(docs) == 3, [doc.name for doc in docs]
+
+    complaint = _complaint_text(docs)
+    assert "剩余借款本金" in complaint
+    assert "40000" in complaint
+    assert "还款情况如下" in complaint
+    assert "2024-01-10" in complaint
+    assert "10000.00" in complaint
+    assert "被告未偿还借款。" not in complaint
+
+
 @pytest.mark.parametrize("case_type", CASE_TYPES)
 def test_e2e_three_documents_per_case(qapp, monkeypatch, tmp_path, case_type):
     docs = _export(tmp_path, monkeypatch, case_type)

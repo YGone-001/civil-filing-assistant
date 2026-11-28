@@ -66,6 +66,12 @@ def _parse_args(argv):
         action="store_true",
         help="以演示模式启动，显示测试数据填充入口（仅用于开发与演示）。",
     )
+    parser.add_argument(
+        "--demo-loan-repayment",
+        dest="demo_loan_repayment",
+        action="store_true",
+        help="配合 --demo 使用，让演示数据覆盖借贷部分还款路径。",
+    )
     return parser.parse_args(argv)
 
 
@@ -93,7 +99,10 @@ def main(argv=None):
     _show_network_notice(status)
 
     # Create View and Presenter
-    wizard = LawsuitWizard(demo_mode=args.demo_mode)
+    wizard = LawsuitWizard(
+        demo_mode=args.demo_mode,
+        demo_loan_repayment=args.demo_loan_repayment,
+    )
     presenter = MainPresenter(wizard)
     # Explicit, user-initiated draft actions (保存草稿 / 打开草稿). The draft
     # presenter keeps working after it swaps in a restored wizard.

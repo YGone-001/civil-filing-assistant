@@ -39,7 +39,7 @@ class LawsuitWizard(QWizard):
     #: Emitted when the user clicks 打开草稿 on any page's action bar.
     open_draft_requested = Signal()
 
-    def __init__(self, demo_mode=False):
+    def __init__(self, demo_mode=False, demo_loan_repayment=False):
         super().__init__()
         self.setObjectName("wizardBody")
         self.setWindowTitle("民事立案文书助手（离线版）")
@@ -191,6 +191,7 @@ class LawsuitWizard(QWizard):
         # Demo-mode plumbing: test-data entry points are hidden in production
         # and only exposed by an explicit --demo launch argument.
         self.demo_mode = bool(demo_mode)
+        self.demo_loan_repayment = bool(demo_mode and demo_loan_repayment)
         self.welcome_page.set_demo_mode(self.demo_mode)
         self.property_claim_page.set_demo_mode(self.demo_mode)
 
@@ -450,7 +451,25 @@ class LawsuitWizard(QWizard):
 
         # Page 2: Claim Info - Fill based on case type
         if case_type == "loan":
-            self.loan_claim_page.repayment_no.setChecked(True)
+            if self.demo_loan_repayment:
+                self.loan_claim_page.repayment_yes.setChecked(True)
+                self.loan_claim_page.set_repayment_rows([
+                    {
+                        "date": "2024-01-10",
+                        "amount": "10000",
+                        "method": "银行转账",
+                        "note": "第一笔",
+                    },
+                    {
+                        "date": "2024-03-15",
+                        "amount": "5000",
+                        "method": "微信",
+                        "note": "第二笔",
+                    },
+                ])
+                self.loan_claim_page.remaining_principal.setText("35000")
+            else:
+                self.loan_claim_page.repayment_no.setChecked(True)
             self.loan_claim_page.loan_date.setText("2023年1月1日")
             self.loan_claim_page.loan_reason.setText("资金周转")
             self.loan_claim_page.principal.setText("50000")

@@ -123,7 +123,12 @@ class MainPresenter:
             return self.FINISH_VALIDATION_FAILED
 
         if case_type == "loan":
-            issue = loan_repayment_issue(model.has_repayment)
+            issue = loan_repayment_issue(
+                model.has_repayment,
+                model.repayment_records,
+                model.remaining_principal,
+                model.principal_amount,
+            )
             if issue:
                 dialogs.warning(
                     self.view,

@@ -38,6 +38,32 @@ def test_demo_mode_requires_an_explicit_launch_flag():
     assert not _parse_args([]).demo_mode
     assert _parse_args(["--demo"]).demo_mode
     assert _parse_args(["--dev"]).demo_mode
+    assert not _parse_args(["--demo"]).demo_loan_repayment
+    assert _parse_args(["--demo", "--demo-loan-repayment"]).demo_loan_repayment
+
+
+def test_demo_loan_repayment_scenario_fills_the_ledger(qapp, dialog_recorder):
+    wizard = LawsuitWizard(demo_mode=True, demo_loan_repayment=True)
+    wizard.case_selection_page.case_combo.setCurrentIndex(0)  # loan
+    wizard.fill_template_data()
+
+    page = wizard.loan_claim_page
+    assert page.get_has_repayment() is True
+    assert page.get_repayment_rows() == [
+        {
+            "date": "2024-01-10",
+            "amount": "10000",
+            "method": "银行转账",
+            "note": "第一笔",
+        },
+        {
+            "date": "2024-03-15",
+            "amount": "5000",
+            "method": "微信",
+            "note": "第二笔",
+        },
+    ]
+    assert page.remaining_principal.text() == "35000"
 
 
 def test_case_context_indicator_refreshes_when_selection_changes(qapp):

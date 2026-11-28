@@ -38,6 +38,7 @@ $ErrorActionPreference = "Stop"
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -55,8 +56,28 @@ if (-not (Test-Path $ExePath)) {
 }
 $ExePath = (Resolve-Path $ExePath).Path
 
-$testHome = Join-Path $env:TEMP ("cfa-exe-smoke-" + [guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path (Join-Path $testHome "Desktop") | Out-Null
+function Get-DocxText([string]$Path) {
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $entry = $archive.GetEntry("word/document.xml")
+        if ($null -eq $entry) {
+            throw "DOCX 缺少 word/document.xml：$Path"
+        }
+        $reader = New-Object System.IO.StreamReader($entry.Open())
+        try {
+            $xmlText = $reader.ReadToEnd()
+        } finally {
+            $reader.Dispose()
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    [xml]$xml = $xmlText
+    $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+    $ns.AddNamespace("w", "http://schemas.openxmlformats.org/wordprocessingml/2006/main")
+    $nodes = $xml.SelectNodes("//w:t", $ns)
+    return (($nodes | ForEach-Object { $_.InnerText }) -join "")
+}
 
 function Get-TopWindows([int]$processId) {
     $cond = New-Object System.Windows.Automation.PropertyCondition(
@@ -138,127 +159,168 @@ function Clear-Notices($main) {
     }
 }
 
-$process = $null
-$exitCode = 1
-try {
-    Write-Host "EXE：$ExePath"
-    Write-Host "临时 USERPROFILE：$testHome"
+function Invoke-SmokeScenario {
+    param(
+        [string]$Name,
+        [string]$DemoArguments,
+        [string[]]$ExpectedPhrases = @()
+    )
 
-    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
-    $startInfo.FileName = $ExePath
-    $startInfo.Arguments = "--demo"
-    $startInfo.WorkingDirectory = Split-Path $ExePath
-    $startInfo.UseShellExecute = $false
-    $startInfo.EnvironmentVariables["USERPROFILE"] = $testHome
-    $process = [System.Diagnostics.Process]::Start($startInfo)
-    Write-Host "PID：$($process.Id)"
+    $testHome = Join-Path $env:TEMP ("cfa-exe-smoke-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path (Join-Path $testHome "Desktop") | Out-Null
 
-    Start-Sleep -Seconds 8
-    $process.Refresh()
-    if ($process.HasExited) {
-        throw "EXE 在启动阶段退出，退出码 $($process.ExitCode)。"
-    }
+    $process = $null
+    $passed = $false
+    try {
+        Write-Host "[$Name] EXE：$ExePath"
+        Write-Host "[$Name] 临时 USERPROFILE：$testHome"
 
-    # The advisory network dialog is top-level (it has no wizard parent).
-    foreach ($window in (Get-TopWindows $process.Id)) {
-        if ($window.Current.ClassName -eq "QMessageBox") {
-            Write-Host "启动对话框：$($window.Current.Name)"
-            if ($window.Current.NativeWindowHandle -ne 0) {
-                [CfaExeSmokeWin32]::SetForegroundWindow(
-                    [IntPtr]$window.Current.NativeWindowHandle) | Out-Null
-            }
-            Start-Sleep -Milliseconds 400
-            $continueButton = Find-Button $window "继续运行"
-            if ($null -eq $continueButton) {
-                # UNKNOWN network status uses a single 确定 acknowledgement.
-                $continueButton = Find-Button $window "确定"
-            }
-            if ($null -eq $continueButton -or -not $continueButton.Current.IsEnabled) {
-                throw "无法继续启动：离线提示中未找到可用的继续按钮。"
-            }
-            $continueButton.GetCurrentPattern(
-                [System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            Start-Sleep -Seconds 1
+        $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $startInfo.FileName = $ExePath
+        $startInfo.Arguments = $DemoArguments
+        $startInfo.WorkingDirectory = Split-Path $ExePath
+        $startInfo.UseShellExecute = $false
+        $startInfo.EnvironmentVariables["USERPROFILE"] = $testHome
+        $process = [System.Diagnostics.Process]::Start($startInfo)
+        Write-Host "[$Name] PID：$($process.Id)"
+
+        Start-Sleep -Seconds 8
+        $process.Refresh()
+        if ($process.HasExited) {
+            throw "EXE 在启动阶段退出，退出码 $($process.ExitCode)。"
         }
-    }
 
-    $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
-    Write-Host "主窗口：$($main.Current.Name)"
-    Show-VisibleButtons $main
+        # The advisory network dialog is top-level (it has no wizard parent).
+        foreach ($window in (Get-TopWindows $process.Id)) {
+            if ($window.Current.ClassName -eq "QMessageBox") {
+                Write-Host "启动对话框：$($window.Current.Name)"
+                if ($window.Current.NativeWindowHandle -ne 0) {
+                    [CfaExeSmokeWin32]::SetForegroundWindow(
+                        [IntPtr]$window.Current.NativeWindowHandle) | Out-Null
+                }
+                Start-Sleep -Milliseconds 400
+                $continueButton = Find-Button $window "继续运行"
+                if ($null -eq $continueButton) {
+                    # UNKNOWN network status uses a single 确定 acknowledgement.
+                    $continueButton = Find-Button $window "确定"
+                }
+                if ($null -eq $continueButton -or -not $continueButton.Current.IsEnabled) {
+                    throw "无法继续启动：离线提示中未找到可用的继续按钮。"
+                }
+                $continueButton.GetCurrentPattern(
+                    [System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                Start-Sleep -Seconds 1
+            }
+        }
 
-    # Party cards are created only when the party page is first shown, so the
-    # demo fill is run twice: once for the claim pages, then again after the
-    # party page has been visited.
-    Invoke-Button $main "一键填写测试数据"
-    Start-Sleep -Seconds 2
-    Clear-Notices $main
-
-    Invoke-Button $main "下一步"
-    Start-Sleep -Seconds 2
-    Clear-Notices $main
-    Invoke-Button $main "下一步"
-    Start-Sleep -Seconds 2
-    Clear-Notices $main
-
-    Invoke-Button $main "上一步"
-    Start-Sleep -Seconds 1
-    Invoke-Button $main "上一步"
-    Start-Sleep -Seconds 1
-    Clear-Notices $main
-
-    Invoke-Button $main "一键填写测试数据"
-    Start-Sleep -Seconds 2
-    Clear-Notices $main
-    Show-VisibleButtons $main
-
-    for ($step = 1; $step -le 5; $step++) {
         $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
+        Write-Host "主窗口：$($main.Current.Name)"
+        Show-VisibleButtons $main
+
+        # Party cards are created only when the party page is first shown, so the
+        # demo fill is run twice: once for the claim pages, then again after the
+        # party page has been visited.
+        Invoke-Button $main "一键填写测试数据"
+        Start-Sleep -Seconds 2
+        Clear-Notices $main
+
+        Invoke-Button $main "下一步"
+        Start-Sleep -Seconds 2
         Clear-Notices $main
         Invoke-Button $main "下一步"
         Start-Sleep -Seconds 2
         Clear-Notices $main
-    }
 
-    $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
-    Invoke-Button $main "生成 Word 初稿"
-
-    $documents = @()
-    $deadline = (Get-Date).AddSeconds(20)
-    while ((Get-Date) -lt $deadline) {
-        Clear-Notices $main
-        $documents = @(Get-ChildItem (Join-Path $testHome "Desktop") -Recurse -File `
-            -Filter *.docx -ErrorAction SilentlyContinue)
-        if ($documents.Count -ge 3) {
-            break
-        }
+        Invoke-Button $main "上一步"
         Start-Sleep -Seconds 1
-    }
+        Invoke-Button $main "上一步"
+        Start-Sleep -Seconds 1
+        Clear-Notices $main
 
-    if ($documents.Count -ne 3) {
-        throw "期望生成 3 份文书，实际 $($documents.Count) 份。"
-    }
-    foreach ($keyword in @("起诉状", "证据清单", "送达地址确认书")) {
-        if (-not ($documents | Where-Object { $_.Name -like "*$keyword*" })) {
-            throw "缺少文书：$keyword"
+        Invoke-Button $main "一键填写测试数据"
+        Start-Sleep -Seconds 2
+        Clear-Notices $main
+        Show-VisibleButtons $main
+
+        for ($step = 1; $step -le 5; $step++) {
+            $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
+            Clear-Notices $main
+            Invoke-Button $main "下一步"
+            Start-Sleep -Seconds 2
+            Clear-Notices $main
+        }
+
+        $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
+        Invoke-Button $main "生成 Word 初稿"
+
+        $documents = @()
+        $deadline = (Get-Date).AddSeconds(20)
+        while ((Get-Date) -lt $deadline) {
+            Clear-Notices $main
+            $documents = @(Get-ChildItem (Join-Path $testHome "Desktop") -Recurse -File `
+                -Filter *.docx -ErrorAction SilentlyContinue)
+            if ($documents.Count -ge 3) {
+                break
+            }
+            Start-Sleep -Seconds 1
+        }
+
+        if ($documents.Count -ne 3) {
+            throw "期望生成 3 份文书，实际 $($documents.Count) 份。"
+        }
+        foreach ($keyword in @("起诉状", "证据清单", "送达地址确认书")) {
+            if (-not ($documents | Where-Object { $_.Name -like "*$keyword*" })) {
+                throw "缺少文书：$keyword"
+            }
+        }
+
+        if ($ExpectedPhrases.Count -gt 0) {
+            $complaint = $documents |
+                Where-Object { $_.Name -like "*民事起诉状*" } |
+                Select-Object -First 1
+            if ($null -eq $complaint) {
+                throw "找不到民事起诉状，无法校验文书内容。"
+            }
+            $text = Get-DocxText $complaint.FullName
+            foreach ($phrase in $ExpectedPhrases) {
+                if (-not $text.Contains($phrase)) {
+                    throw "民事起诉状缺少预期内容：$phrase"
+                }
+            }
+            Write-Host "  文书文本校验：$($ExpectedPhrases -join ' / ')"
+        }
+
+        foreach ($document in $documents) {
+            Write-Host "  生成：$($document.Name)（$($document.Length) 字节）"
+        }
+        Write-Host "PASS[$Name]：EXE 启动、五步向导、三份文书均正常。"
+        $passed = $true
+    } catch {
+        Write-Host "FAIL[$Name]：$($_.Exception.Message)" -ForegroundColor Red
+    } finally {
+        if ($null -ne $process -and -not $process.HasExited) {
+            $process.Kill()
+            $process.WaitForExit()
+        }
+        if (Test-Path $testHome) {
+            Remove-Item -Recurse -Force $testHome -ErrorAction SilentlyContinue
         }
     }
 
-    foreach ($document in $documents) {
-        Write-Host "  生成：$($document.Name)（$($document.Length) 字节）"
+    if ($passed) {
+        return 0
     }
-    Write-Host "PASS：EXE 启动、五步向导与三份文书生成均正常。"
-    $exitCode = 0
-} catch {
-    Write-Host "FAIL：$($_.Exception.Message)" -ForegroundColor Red
-    $exitCode = 1
-} finally {
-    if ($null -ne $process -and -not $process.HasExited) {
-        $process.Kill()
-        $process.WaitForExit()
-    }
-    if (Test-Path $testHome) {
-        Remove-Item -Recurse -Force $testHome -ErrorAction SilentlyContinue
-    }
+    return 1
 }
 
-exit $exitCode
+$results = @()
+$results += Invoke-SmokeScenario -Name "default" -DemoArguments "--demo" -ExpectedPhrases @()
+$results += Invoke-SmokeScenario -Name "loan-repayment" `
+    -DemoArguments "--demo --demo-loan-repayment" `
+    -ExpectedPhrases @("剩余借款本金", "还款情况如下", "2024-01-10", "35000")
+
+if ($results -contains 1) {
+    exit 1
+}
+Write-Host "PASS：全部 EXE 冒烟场景通过。"
+exit 0
