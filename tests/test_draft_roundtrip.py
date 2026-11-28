@@ -110,6 +110,50 @@ def test_all_case_fields_round_trip(qapp, tmp_path, case_type):
     assert _field_texts(restored, case_type) == before
 
 
+def test_loan_repayment_ledger_round_trip(qapp, tmp_path):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.loan_claim_page
+    page.repayment_yes.setChecked(True)
+    page.set_repayment_rows([
+        {
+            "date": "2024-01-10",
+            "amount": "10000",
+            "method": "银行转账",
+            "note": "第一笔",
+        }
+    ])
+    page.remaining_principal.setText("40000")
+
+    _save(wizard, tmp_path / "draft.cfdraft")
+    restored, _, document, _ = _restore(tmp_path / "draft.cfdraft")
+
+    restored_page = restored.loan_claim_page
+    assert restored_page.get_has_repayment() is True
+    assert restored_page.get_repayment_rows() == [
+        {
+            "date": "2024-01-10",
+            "amount": "10000",
+            "method": "银行转账",
+            "note": "第一笔",
+        }
+    ]
+    assert restored.field("remaining_principal") == "40000"
+    model = build_case_model(restored)
+    assert any("剩余借款本金" in claim and "40000" in claim for claim in model.render_claims())
+
+
+def test_loan_repayment_rows_mark_the_session_meaningful(qapp):
+    wizard, _ = make_wizard()
+    select_case(wizard, "loan")
+    assert not has_meaningful_session(wizard)
+
+    wizard.loan_claim_page.add_repayment_row(
+        "2024-01-10", "1000", "银行转账", ""
+    )
+    assert has_meaningful_session(wizard)
+
+
 @pytest.mark.parametrize("case_type", CASE_TYPES)
 def test_optional_blank_fields_stay_blank(qapp, tmp_path, case_type):
     wizard, _ = make_wizard()

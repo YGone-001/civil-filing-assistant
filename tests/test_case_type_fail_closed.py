@@ -43,7 +43,8 @@ def _fake_view(case_type):
             get_exportable_evidence_items=lambda: [],
         ),
         loan_claim_page=SimpleNamespace(
-            get_has_iou=lambda: None, get_has_repayment=lambda: None
+            get_has_iou=lambda: None, get_has_repayment=lambda: None,
+            get_repayment_rows=lambda: [],
         ),
         contract_claim_page=SimpleNamespace(
             get_flags=lambda: {"is_delivered": None, "is_signed": None},

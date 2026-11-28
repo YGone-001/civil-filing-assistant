@@ -55,10 +55,10 @@ from utils.labor_security import (
 )
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
-MIGRATABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7)
+MIGRATABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
 
 #: Case categories this build can restore. Mirrors
 #: ``presenters.model_builder.SUPPORTED_CASE_TYPES`` and is asserted equal there.
@@ -131,6 +131,12 @@ _PARTY_KEY_ADDED_IN_V7 = "service_address_source"
 
 EVIDENCE_TEXT_LIMITS = {"name": 500, "target": 1000}
 
+#: Loan repayment ledger. The amount is stored as text so the draft keeps the
+#: user's exact input; validation only checks that it is a finite number.
+MAX_REPAYMENT_ROWS = 50
+REPAYMENT_TEXT_LIMITS = {"date": 20, "amount": 40, "method": 100, "note": 500}
+REPAYMENT_KEYS = tuple(REPAYMENT_TEXT_LIMITS)
+
 #: Top-level keys up to version 3. Version 4 appended ``agent``; the strict
 #: top-level key check must run against the document's own version so legacy
 #: drafts reach :func:`_migrate` instead of being rejected up front.
@@ -144,7 +150,8 @@ _DOCUMENT_KEYS_V3 = (
     "resume_page",
 )
 
-_DOCUMENT_KEYS = _DOCUMENT_KEYS_V3 + ("agent",)
+_DOCUMENT_KEYS_V8 = _DOCUMENT_KEYS_V3 + ("agent",)
+_DOCUMENT_KEYS = _DOCUMENT_KEYS_V8 + ("repayments",)
 
 #: Agent record contract: ``None`` (section never opened) or a complete
 #: four-key record. An empty string for ``type`` means "no role stated".
@@ -243,6 +250,7 @@ TEXT_FIELDS = {
         ("loan_date", "loan_date", TEXT_LIMIT, False),
         ("loan_reason", "loan_reason", TEXT_LIMIT, False),
         ("principal", "principal", NUMERIC_LIMIT, True),
+        ("remaining_principal", "remaining_principal", NUMERIC_LIMIT, True),
         ("payment_method", "payment_method", TEXT_LIMIT, False),
         ("rate", "rate", NUMERIC_LIMIT, True),
         ("start_date", "start_date", TEXT_LIMIT, False),
@@ -367,6 +375,7 @@ class DraftDocument:
     factual_flags: dict
     evidence_state: str
     evidence_rows: tuple
+    repayment_rows: tuple
     resume_page: str
     agent: Optional[dict] = None
     schema_version: int = SCHEMA_VERSION
@@ -386,6 +395,7 @@ class DraftDocument:
                 "state": self.evidence_state,
                 "rows": [dict(row) for row in self.evidence_rows],
             },
+            "repayments": [dict(row) for row in self.repayment_rows],
             "resume_page": self.resume_page,
             "agent": dict(self.agent) if self.agent is not None else None,
         }
@@ -565,6 +575,34 @@ def _validate_evidence(value):
     return state, tuple(validated_rows)
 
 
+def _validate_repayments(case_type, value):
+    """Validate the optional loan repayment ledger.
+
+    A draft may be saved before any record is complete, so blank values are
+    valid content; export-time completeness is enforced by the page and the
+    loan model. Non-loan drafts must keep the list empty.
+    """
+    if not isinstance(value, list):
+        raise DraftValidationError("repayments 必须是数组。")
+    if len(value) > MAX_REPAYMENT_ROWS:
+        raise DraftValidationError("repayments 的还款记录数量超出上限。")
+    if case_type != "loan" and value:
+        raise DraftValidationError(f"{case_type} 草稿不应包含还款记录。")
+
+    validated = []
+    for index, record in enumerate(value):
+        label = f"repayments[{index}]"
+        mapping = _require_mapping(record, label)
+        _require_exact_keys(mapping, REPAYMENT_KEYS, label)
+        row = {}
+        for key, limit in REPAYMENT_TEXT_LIMITS.items():
+            row[key] = _require_text(mapping[key], f"{label}.{key}", limit)
+        if row["amount"]:
+            _require_numeric(row["amount"], f"{label}.amount")
+        validated.append(row)
+    return tuple(validated)
+
+
 def _migrate(mapping):
     """Return a current-version copy of an older document; never mutates input.
 
@@ -602,6 +640,11 @@ def _migrate(mapping):
 
     Version 7 -> 8: loan drafts gained a repayment confirmation. Earlier
     drafts did not record repayment, so the new flag starts unconfirmed.
+
+    Version 8 -> 9: loan drafts gained an outstanding-principal field and a
+    repayment ledger. Earlier drafts never asked for either, so the field is
+    blank and the ledger is empty; a v8 loan draft with repayments remains
+    blocked until the user fills both.
     """
     upgraded = dict(mapping)
     if upgraded.get("schema_version") == 1:
@@ -616,12 +659,16 @@ def _migrate(mapping):
         upgraded = _migrate_v5_to_v6(upgraded)
     if upgraded.get("schema_version") == 6:
         upgraded = _migrate_v6_to_v7(upgraded)
-    if upgraded.get("schema_version") == 7 and upgraded.get("case_type") == "loan":
-        flags = upgraded.get("factual_flags")
-        if isinstance(flags, dict):
-            if "has_repayment" in flags:
-                raise DraftValidationError("旧版借贷草稿不应包含还款情况。")
-            upgraded["factual_flags"] = {**flags, "has_repayment": None}
+    if upgraded.get("schema_version") == 7:
+        if upgraded.get("case_type") == "loan":
+            flags = upgraded.get("factual_flags")
+            if isinstance(flags, dict):
+                if "has_repayment" in flags:
+                    raise DraftValidationError("旧版借贷草稿不应包含还款情况。")
+                upgraded["factual_flags"] = {**flags, "has_repayment": None}
+        upgraded["schema_version"] = 8
+    if upgraded.get("schema_version") == 8:
+        upgraded = _migrate_v8_to_v9(upgraded)
     upgraded["schema_version"] = SCHEMA_VERSION
     return upgraded
 
@@ -790,6 +837,24 @@ def _complete_party_record_v7(record):
     return completed
 
 
+def _migrate_v8_to_v9(mapping):
+    """Version 8 -> 9 shape: loan outstanding principal and repayment ledger."""
+    upgraded = dict(mapping)
+    if "repayments" in upgraded:
+        raise DraftValidationError("草稿文档的字段集合不符合草稿格式。")
+    upgraded["repayments"] = []
+    if upgraded.get("case_type") == "loan":
+        fields = upgraded.get("fields")
+        if isinstance(fields, dict):
+            fields = dict(fields)
+            if "remaining_principal" in fields:
+                raise DraftValidationError("fields 的字段集合不符合草稿格式。")
+            fields["remaining_principal"] = ""
+            upgraded["fields"] = fields
+    upgraded["schema_version"] = 9
+    return upgraded
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -804,10 +869,16 @@ def validate_document(payload):
     if isinstance(version, bool) or not isinstance(version, int):
         raise DraftValidationError("schema_version 必须是整数。")
     if version in MIGRATABLE_VERSIONS:
-        # v1-v3 documents predate ``agent``; v4 and later carry it. The strict check
-        # runs against the document's own version so legacy drafts reach
-        # migration instead of being rejected for the wrong key set.
-        expected_keys = _DOCUMENT_KEYS_V3 if version <= 3 else _DOCUMENT_KEYS
+        # v1-v3 documents predate ``agent``; v4-v8 carry it but predate the
+        # repayment ledger. The strict check runs against the document's own
+        # version so legacy drafts reach migration instead of being rejected
+        # for the wrong key set.
+        if version <= 3:
+            expected_keys = _DOCUMENT_KEYS_V3
+        elif version <= 8:
+            expected_keys = _DOCUMENT_KEYS_V8
+        else:
+            expected_keys = _DOCUMENT_KEYS
         _require_exact_keys(mapping, expected_keys, "草稿文档")
         mapping = _migrate(mapping)
         version = SCHEMA_VERSION
@@ -829,6 +900,7 @@ def validate_document(payload):
     parties = _validate_party_group(mapping["parties"], "parties")
     flags = _validate_flags(case_type, mapping["factual_flags"])
     state, rows = _validate_evidence(mapping["evidence"])
+    repayments = _validate_repayments(case_type, mapping["repayments"])
     agent = _validate_agent(mapping["agent"])
 
     return DraftDocument(
@@ -839,6 +911,7 @@ def validate_document(payload):
         factual_flags=flags,
         evidence_state=state,
         evidence_rows=rows,
+        repayment_rows=repayments,
         resume_page=resume_page,
         agent=agent,
         schema_version=version,

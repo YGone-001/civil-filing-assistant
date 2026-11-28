@@ -38,7 +38,7 @@ def test_social_sec_info_is_documented_as_advisory_only():
 
 
 def test_loan_page_requires_an_explicit_repayment_confirmation(qapp):
-    """The full-principal template needs a confirmed "never repaid" answer."""
+    """A confirmed repayment posture also requires a repayment ledger."""
     wizard, _ = make_wizard()
     page = wizard.loan_claim_page
 
@@ -46,7 +46,7 @@ def test_loan_page_requires_an_explicit_repayment_confirmation(qapp):
     assert "确认" in page.repayment_hint.text()
 
     page.repayment_yes.setChecked(True)
-    assert "从未还款" in page.repayment_hint.text()
+    assert "还款记录" in page.repayment_hint.text()
 
     page.repayment_no.setChecked(True)
     assert page.repayment_hint.isHidden()

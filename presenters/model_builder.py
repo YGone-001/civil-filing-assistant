@@ -124,6 +124,8 @@ def _fill_loan(view, model):
     model.loan_date = view.field("loan_date")
     model.loan_reason = view.field("loan_reason")
     model.principal_amount = view.field("principal")
+    model.remaining_principal = view.field("remaining_principal")
+    model.repayment_records = view.loan_claim_page.get_repayment_rows()
     model.interest_rate = view.field("rate")
     model.interest_start_date = view.field("start_date")
     model.payment_method = view.field("payment_method")

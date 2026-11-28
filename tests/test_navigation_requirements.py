@@ -344,11 +344,27 @@ def test_loan_repayment_confirmation_gates_next(qapp, monkeypatch, tmp_path, dia
     page.repayment_yes.setChecked(True)
     qapp.processEvents()
     assert not _next(wizard).isEnabled()
-    assert "从未还款" in page.repayment_hint.text()
+    assert "还款记录" in page.repayment_hint.text()
 
     page.repayment_no.setChecked(True)
     qapp.processEvents()
     assert _next(wizard).isEnabled()
+
+
+def test_loan_partial_repayment_with_ledger_unblocks_next(
+    qapp, monkeypatch, tmp_path, dialog_recorder
+):
+    wizard, presenter, desktop = _start(tmp_path, monkeypatch, "loan", qapp)
+    page = _fill_loan(wizard, "", "")
+
+    page.repayment_yes.setChecked(True)
+    page.add_repayment_row("2024-01-10", "1000", "银行转账", "第一笔")
+    page.remaining_principal.setText("9000")
+    qapp.processEvents()
+
+    assert not page.repayment_panel.isHidden()
+    assert _next(wizard).isEnabled()
+    assert page.repayment_hint.isHidden()
 
 
 def test_c2_t04_only_demand_method_blocks(qapp, monkeypatch, tmp_path, dialog_recorder):

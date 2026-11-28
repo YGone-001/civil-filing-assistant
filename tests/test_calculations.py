@@ -141,13 +141,79 @@ def test_loan_negative_principal_uses_neutral_claim():
 
 
 @pytest.mark.parametrize("has_repayment", [True, None])
-def test_loan_full_principal_template_refuses_unconfirmed_or_repaid(has_repayment):
+def test_loan_without_a_complete_repayment_ledger_is_blocked(has_repayment):
     model = LoanCaseModel()
     model.has_repayment = has_repayment
     model.principal_amount = "50000"
     with pytest.raises(ValueError, match="还款"):
         model.render_claims()
     with pytest.raises(ValueError, match="还款"):
+        model.render_facts()
+
+
+def _partial_repayment_model():
+    model = LoanCaseModel()
+    model.has_repayment = True
+    model.principal_amount = "50000"
+    model.remaining_principal = "40000"
+    model.repayment_records = [
+        {
+            "date": "2024-01-10",
+            "amount": "10000",
+            "method": "银行转账",
+            "note": "第一笔",
+        }
+    ]
+    model.interest_rate = "14.6"
+    model.interest_start_date = "2023-05-01"
+    return model
+
+
+def test_loan_partial_repayment_uses_remaining_principal_and_ledger():
+    model = _partial_repayment_model()
+    claims = model.render_claims()
+    joined = "\n".join(claims)
+    assert "剩余借款本金" in joined
+    assert "40000" in joined
+    assert "50000" not in joined
+    assert "因存在还款记录" in joined
+    # The repayment allocation is not calculated into an interest figure.
+    assert "暂计至" not in joined
+
+    facts = model.render_facts()
+    assert "已偿还部分借款" in facts
+    assert "尚欠剩余本金 40000 元" in facts
+    assert "2024-01-10" in facts
+    assert "10000" in facts
+    assert "银行转账" in facts
+    assert "第一笔" in facts
+    assert "被告未偿还借款。" not in facts
+
+
+def test_loan_full_repayment_blocks_export():
+    model = _partial_repayment_model()
+    model.remaining_principal = "0"
+    with pytest.raises(ValueError, match="已还清"):
+        model.render_claims()
+
+
+def test_loan_remaining_principal_cannot_exceed_original():
+    model = _partial_repayment_model()
+    model.remaining_principal = "60000"
+    with pytest.raises(ValueError, match="不能大于"):
+        model.render_claims()
+
+
+def test_loan_repayment_row_requires_date_and_amount():
+    model = _partial_repayment_model()
+    model.repayment_records = [{"date": "", "amount": "1000", "method": "", "note": ""}]
+    with pytest.raises(ValueError, match="日期"):
+        model.render_facts()
+    model.repayment_records = [{"date": "2024-01-10", "amount": "", "method": "", "note": ""}]
+    with pytest.raises(ValueError, match="金额"):
+        model.render_facts()
+    model.repayment_records = [{"date": "2099-01-01", "amount": "1000", "method": "", "note": ""}]
+    with pytest.raises(ValueError, match="晚于今天"):
         model.render_facts()
 
 

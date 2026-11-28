@@ -4,11 +4,24 @@
 """Private-lending claim page: interest-rate validation through the shared
 Decimal contract, IOU and repayment confirmations, and optional demand pairing."""
 
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QLineEdit, QRadioButton, QVBoxLayout
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFormLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QRadioButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 from models.calculations import validate_rate_text
 from models.case_model import loan_repayment_issue
 from models.validation import ValidationStatus
-from views.theme import REMINDER_LABEL, WARNING_LABEL
+from views.theme import DANGER_BUTTON, REMINDER_LABEL, SECONDARY_BUTTON, WARNING_LABEL
 from views.pages.base import _TitledPage
 from views.pages.common import (
     _decimal_validator,
@@ -106,6 +119,65 @@ class LoanClaimPage(_TitledPage):
         self.repayment_hint.setWordWrap(True)
         amounts.addRow("", self.repayment_hint)
 
+        # The repayment ledger is shown only after the user confirms that a
+        # repayment occurred. The tool records the ledger verbatim and asks the
+        # user for the outstanding principal; it never allocates a payment
+        # between principal and interest on its own.
+        self.repayment_panel = QWidget()
+        repayment_panel_layout = QVBoxLayout(self.repayment_panel)
+        repayment_panel_layout.setContentsMargins(0, 0, 0, 0)
+
+        repayment_form = QFormLayout()
+        self.remaining_principal = QLineEdit()
+        self.remaining_principal.setPlaceholderText("请填写已还款后的剩余未还本金，单位：元")
+        _decimal_validator(self.remaining_principal)
+        repayment_form.addRow("剩余未还本金(元):", self.remaining_principal)
+        repayment_panel_layout.addLayout(repayment_form)
+
+        self.repayment_table = QTableWidget(0, 4)
+        self.repayment_table.setHorizontalHeaderLabels(
+            ["还款日期", "还款金额(元)", "还款方式", "备注"]
+        )
+        self.repayment_table.verticalHeader().setDefaultSectionSize(32)
+        self.repayment_table.setAlternatingRowColors(True)
+        self.repayment_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.repayment_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.repayment_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.repayment_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Stretch
+        )
+        self.repayment_table.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.Stretch
+        )
+        self.repayment_table.setAccessibleName("还款明细表格")
+        self.repayment_table.setAccessibleDescription(
+            "逐笔填写还款日期、金额、方式和备注；金额不得用于自动冲抵本金"
+        )
+        repayment_panel_layout.addWidget(self.repayment_table)
+
+        repayment_buttons = QHBoxLayout()
+        self.add_repayment_btn = QPushButton("添加还款记录")
+        self.add_repayment_btn.setObjectName(SECONDARY_BUTTON)
+        self.add_repayment_btn.clicked.connect(lambda: self.add_repayment_row())
+        self.remove_repayment_btn = QPushButton("删除选中还款记录")
+        self.remove_repayment_btn.setObjectName(DANGER_BUTTON)
+        self.remove_repayment_btn.clicked.connect(
+            lambda: self.remove_selected_repayment_rows()
+        )
+        repayment_buttons.addWidget(self.add_repayment_btn)
+        repayment_buttons.addWidget(self.remove_repayment_btn)
+        repayment_buttons.addStretch(1)
+        repayment_panel_layout.addLayout(repayment_buttons)
+
+        self.repayment_panel.setVisible(False)
+        amounts.addRow("还款明细:", self.repayment_panel)
+
         # --- 三、催款情况（选填） -------------------------------------------
         demand = _section(root, "三、催款情况（选填）")
 
@@ -142,6 +214,7 @@ class LoanClaimPage(_TitledPage):
         self.registerField("loan_date*", self.loan_date)
         self.registerField("loan_reason*", self.loan_reason)
         self.registerField("principal*", self.principal)
+        self.registerField("remaining_principal", self.remaining_principal)
         self.registerField("payment_method*", self.payment_method)
         self.registerField("rate", self.rate)
         self.registerField("start_date", self.start_date)
@@ -156,15 +229,85 @@ class LoanClaimPage(_TitledPage):
         self.demand_date.textChanged.connect(lambda *_: self._refresh_conditional())
         self.demand_method.textChanged.connect(lambda *_: self._refresh_conditional())
         self.repayment_group.idToggled.connect(self._refresh_repayment)
+        self.repayment_table.itemChanged.connect(self._refresh_repayment)
+        self.remaining_principal.textChanged.connect(self._refresh_repayment)
+        self.principal.textChanged.connect(self._refresh_repayment)
 
     def get_has_repayment(self):
         """Return whether any repayment occurred, or None if unconfirmed."""
         return {0: False, 1: True}.get(self.repayment_group.checkedId())
 
-    def _refresh_repayment(self, _identifier, checked):
-        if checked:
-            _set_status(self.repayment_hint, loan_repayment_issue(self.get_has_repayment()))
-            self.completeChanged.emit()
+    def add_repayment_row(self, date="", amount="", method="", note=""):
+        """Append one repayment record; used by the page and drafts."""
+        row = self.repayment_table.rowCount()
+        self.repayment_table.insertRow(row)
+        for column, value in enumerate((date, amount, method, note)):
+            self.repayment_table.setItem(row, column, QTableWidgetItem(str(value)))
+        self._refresh_repayment()
+
+    def remove_selected_repayment_rows(self):
+        """Remove the selected repayment rows, from bottom to top."""
+        rows = sorted(
+            {index.row() for index in self.repayment_table.selectedIndexes()},
+            reverse=True,
+        )
+        for row in rows:
+            self.repayment_table.removeRow(row)
+        self._refresh_repayment()
+
+    def _repayment_row_values(self, row):
+        values = []
+        for column in range(4):
+            item = self.repayment_table.item(row, column)
+            values.append(item.text().strip() if item is not None else "")
+        return {
+            "date": values[0],
+            "amount": values[1],
+            "method": values[2],
+            "note": values[3],
+        }
+
+    def get_repayment_rows(self):
+        """Return non-empty repayment records in display order."""
+        rows = []
+        for row in range(self.repayment_table.rowCount()):
+            record = self._repayment_row_values(row)
+            if any(record.values()):
+                rows.append(record)
+        return rows
+
+    def set_repayment_rows(self, records):
+        """Replace the repayment table with restored draft records."""
+        self.repayment_table.blockSignals(True)
+        try:
+            self.repayment_table.setRowCount(0)
+            for record in records or []:
+                row = self.repayment_table.rowCount()
+                self.repayment_table.insertRow(row)
+                for column, key in enumerate(("date", "amount", "method", "note")):
+                    self.repayment_table.setItem(
+                        row, column,
+                        QTableWidgetItem(str(record.get(key, "") or "")),
+                    )
+        finally:
+            self.repayment_table.blockSignals(False)
+        self._refresh_repayment()
+
+    def has_user_repayment_rows(self):
+        return bool(self.get_repayment_rows())
+
+    def _repayment_issue(self):
+        return loan_repayment_issue(
+            self.get_has_repayment(),
+            self.get_repayment_rows(),
+            self.remaining_principal.text(),
+            self.principal.text(),
+        )
+
+    def _refresh_repayment(self, *_args):
+        self.repayment_panel.setVisible(self.get_has_repayment() is True)
+        _set_status(self.repayment_hint, self._repayment_issue())
+        self.completeChanged.emit()
 
     def _conditional_issue(self):
         """Demand information must be either fully supplied or fully omitted."""
@@ -181,13 +324,18 @@ class LoanClaimPage(_TitledPage):
     def isComplete(self):
         if not super().isComplete():
             return False
-        return not self._conditional_issue() and not loan_repayment_issue(self.get_has_repayment())
+        return not self._conditional_issue() and not self._repayment_issue()
 
     def validatePage(self):
-        issue = loan_repayment_issue(self.get_has_repayment())
+        issue = self._repayment_issue()
         if issue:
             _set_status(self.repayment_hint, issue)
-            (self.repayment_group.checkedButton() or self.repayment_unknown).setFocus()
+            if self.get_has_repayment() is True and not self.remaining_principal.text().strip():
+                self.remaining_principal.setFocus()
+            elif self.get_has_repayment() is True:
+                self.repayment_table.setFocus()
+            else:
+                (self.repayment_group.checkedButton() or self.repayment_unknown).setFocus()
             return False
         issue = self._conditional_issue()
         if issue:

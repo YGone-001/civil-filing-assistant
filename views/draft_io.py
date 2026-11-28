@@ -297,6 +297,9 @@ def has_meaningful_session(wizard):
             return True
         if _has_edited_flags(page, case_type):
             return True
+        has_repayment_rows = getattr(page, "has_user_repayment_rows", None)
+        if callable(has_repayment_rows) and has_repayment_rows():
+            return True
 
     return wizard.evidence_page.has_user_evidence()
 
@@ -356,6 +359,9 @@ def capture_draft(wizard, resume_page=None):
 
     parties = wizard.party_page.get_party_data()
     evidence = wizard.evidence_page.snapshot_evidence(case_type)
+    repayments = (
+        wizard.loan_claim_page.get_repayment_rows() if case_type == "loan" else []
+    )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -367,6 +373,7 @@ def capture_draft(wizard, resume_page=None):
         },
         "factual_flags": _capture_flags(page, case_type),
         "evidence": evidence,
+        "repayments": repayments,
         "resume_page": resume_page or page_name(wizard),
         "agent": wizard.party_page.get_agent_data(),
     }
@@ -597,6 +604,8 @@ def apply_draft(wizard, document):
     page = claim_page(wizard, document.case_type)
     _apply_fields(page, document)
     _apply_flags(page, document)
+    if document.case_type == "loan":
+        page.set_repayment_rows(document.repayment_rows)
 
     wizard.evidence_page.restore_evidence(
         document.case_type, document.evidence_state, document.evidence_rows

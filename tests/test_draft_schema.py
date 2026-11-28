@@ -36,6 +36,7 @@ def _blank_payload(case_type):
         "parties": {"plaintiffs": [], "defendants": []},
         "factual_flags": flags,
         "evidence": {"state": "NOT_INITIALIZED", "rows": []},
+        "repayments": [],
         "resume_page": "welcome",
         "agent": None,
     }
@@ -48,6 +49,8 @@ def _loan_payload(**overrides):
     payload.update(overrides)
     if payload["schema_version"] <= 7:
         payload["factual_flags"].pop("has_repayment", None)
+    if payload["schema_version"] <= 8:
+        _strip_v9_fields(payload)
     return payload
 
 
@@ -58,6 +61,8 @@ def _rental_payload(**overrides):
     payload["factual_flags"]["lease_status"] = "active"
     payload["factual_flags"]["payment_status"] = "unknown"
     payload.update(overrides)
+    if payload["schema_version"] <= 8:
+        _strip_v9_fields(payload)
     return payload
 
 
@@ -95,6 +100,14 @@ def _strip_v6_fields(payload):
     if payload.get("case_type") == "rental":
         payload["fields"].pop("r_defendant_obligations", None)
         payload["factual_flags"].pop("payment_status", None)
+    return payload
+
+
+def _strip_v9_fields(payload):
+    """Remove the H-04 fields so a payload matches its pre-v9 shape."""
+    payload.pop("repayments", None)
+    if payload.get("case_type") == "loan":
+        payload["fields"].pop("remaining_principal", None)
     return payload
 
 
@@ -469,6 +482,7 @@ def _version_one_labor_payload(is_no_contract):
     payload["factual_flags"] = {"is_no_contract": is_no_contract}
     payload["fields"]["l_job_title"] = "示例岗位"
     _strip_v5_fields(payload)
+    _strip_v9_fields(payload)
     return payload
 
 
@@ -526,6 +540,7 @@ def test_version_three_draft_gains_party_details_and_blank_agent():
     payload["factual_flags"].pop("has_repayment")
     del payload["agent"]
     _strip_v5_fields(payload)
+    _strip_v9_fields(payload)
     payload["parties"]["plaintiffs"] = [
         {
             "name": "张三（测试）",
@@ -551,6 +566,7 @@ def test_version_three_draft_gains_party_details_and_blank_agent():
 def test_version_three_document_already_carrying_agent_is_rejected():
     payload = _blank_payload("loan")
     payload["schema_version"] = 3
+    _strip_v9_fields(payload)
     del payload["agent"]
     payload["agent"] = None
     with pytest.raises(DraftValidationError):
@@ -583,8 +599,7 @@ def test_version_four_draft_already_carrying_supplement_fields_is_rejected():
 
 
 def test_version_five_rental_draft_gains_pf01_and_pf02_fields():
-    payload = _rental_payload()
-    payload["schema_version"] = 5
+    payload = _rental_payload(schema_version=5)
     _strip_v6_fields(payload)
     document = schema.validate_document(payload)
     assert document.schema_version == schema.SCHEMA_VERSION
@@ -593,8 +608,7 @@ def test_version_five_rental_draft_gains_pf01_and_pf02_fields():
 
 
 def test_version_five_rental_draft_already_carrying_v6_fields_is_rejected():
-    payload = _rental_payload()
-    payload["schema_version"] = 5
+    payload = _rental_payload(schema_version=5)
     with pytest.raises(DraftValidationError):
         schema.validate_document(payload)
 
@@ -625,9 +639,11 @@ def test_version_seven_loan_draft_leaves_repayment_unconfirmed():
     payload = _loan_payload(schema_version=7)
     payload["fields"]["principal"] = "50000"
     document = schema.validate_document(payload)
-    assert document.schema_version == 8
+    assert document.schema_version == schema.SCHEMA_VERSION
     assert document.factual_flags == {"has_iou": True, "has_repayment": None}
     assert document.fields["principal"] == "50000"
+    assert document.fields["remaining_principal"] == ""
+    assert document.repayment_rows == ()
     assert "has_repayment" not in payload["factual_flags"]
 
 
@@ -639,7 +655,7 @@ def test_version_seven_loan_draft_rejects_a_repayment_flag():
 
 
 def test_version_eight_loan_draft_requires_the_repayment_flag():
-    payload = _loan_payload()
+    payload = _loan_payload(schema_version=8)
     payload["factual_flags"].pop("has_repayment")
     with pytest.raises(DraftValidationError):
         schema.validate_document(payload)
@@ -647,15 +663,54 @@ def test_version_eight_loan_draft_requires_the_repayment_flag():
 
 def test_version_eight_repayment_flag_accepts_true_false_and_null():
     for value in (True, False, None):
-        payload = _loan_payload()
+        payload = _loan_payload(schema_version=8)
         payload["factual_flags"]["has_repayment"] = value
         document = schema.validate_document(payload)
         assert document.factual_flags["has_repayment"] is value
+        assert document.fields["remaining_principal"] == ""
+        assert document.repayment_rows == ()
+
+
+def _repayment_record(**overrides):
+    record = {
+        "date": "2024-01-10",
+        "amount": "10000",
+        "method": "银行转账",
+        "note": "",
+    }
+    record.update(overrides)
+    return record
+
+
+def test_version_nine_loan_repayment_ledger_is_validated_and_preserved():
+    payload = _loan_payload()
+    payload["fields"]["remaining_principal"] = "40000"
+    payload["repayments"] = [_repayment_record()]
+    document = schema.validate_document(payload)
+    assert document.fields["remaining_principal"] == "40000"
+    assert document.repayment_rows == (
+        {"date": "2024-01-10", "amount": "10000", "method": "银行转账", "note": ""},
+    )
+    restored = schema.from_json_bytes(schema.to_json_bytes(document))
+    assert restored.repayment_rows == document.repayment_rows
+
+
+def test_non_loan_draft_rejects_repayment_rows():
+    payload = _blank_payload("contract")
+    payload["repayments"] = [_repayment_record()]
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(payload)
+
+
+def test_repayment_amount_must_be_numeric():
+    payload = _loan_payload()
+    payload["repayments"] = [_repayment_record(amount="abc")]
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(payload)
 
 
 def test_version_six_party_record_already_carrying_the_source_is_rejected():
-    payload = _loan_payload()
-    payload["schema_version"] = 6
+    payload = _loan_payload(schema_version=6)
     payload["parties"]["plaintiffs"] = [_party_record()]
     with pytest.raises(DraftValidationError):
         schema.validate_document(payload)
