@@ -197,7 +197,7 @@ python -m pytest -q
 powershell -ExecutionPolicy Bypass -File .\tools\exe_ui_smoke.ps1
 ```
 
-脚本通过 Windows UI Automation 启动 `dist/` 中的 EXE，在演示模式下依次运行默认借贷场景和“部分还款”场景，生成文书并校验文件数量、类型和部分还款起诉状关键文本；输出写入临时目录，不会写入真实桌面。该检查依赖交互式桌面，不进入 CI，也不能替代 pytest 与人工受限验收。
+脚本通过 Windows UI Automation 启动 `dist/` 中的 EXE，在演示模式下依次运行默认借贷、借贷部分还款、劳动仲裁前和劳动非终局裁决四个场景，生成文书并校验文件数量、类型与关键文本；输出写入临时目录，不会写入真实桌面。该检查依赖交互式桌面，不进入 CI，也不能替代 pytest 与人工受限验收。
 
 冒烟测试会在项目根目录生成 `测试_起诉状.docx`。该文件包含模拟案件信息，仅供本地检查，已被 `.gitignore` 排除。项目已建立自动化测试与 CI：`tests/` 目录下为 pytest 测试套件，GitHub Actions 工作流 `.github/workflows/ci.yml` 在 Windows 上执行编译检查、提交信息校验、重复测试检查、完整 pytest 套件与文档冒烟测试；法律模板治理元数据由 `tools/check_template_governance.py` 校验；租赁合同后置治理包的治理状态由 `tools/check_rental_governance_package.py` 校验。
 

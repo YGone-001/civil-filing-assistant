@@ -163,7 +163,11 @@ function Invoke-SmokeScenario {
     param(
         [string]$Name,
         [string]$DemoArguments,
-        [string[]]$ExpectedPhrases = @()
+        [int]$ExpectedDocumentCount = 3,
+        [string[]]$ExpectedDocumentKeywords = @("起诉状", "证据清单", "送达地址确认书"),
+        [string]$TextDocumentPattern = "*民事起诉状*",
+        [string[]]$ExpectedPhrases = @(),
+        [string[]]$ForbiddenPhrases = @()
     )
 
     $testHome = Join-Path $env:TEMP ("cfa-exe-smoke-" + [guid]::NewGuid().ToString("N"))
@@ -265,29 +269,39 @@ function Invoke-SmokeScenario {
             Start-Sleep -Seconds 1
         }
 
-        if ($documents.Count -ne 3) {
-            throw "期望生成 3 份文书，实际 $($documents.Count) 份。"
+        if ($documents.Count -ne $ExpectedDocumentCount) {
+            throw "期望生成 $ExpectedDocumentCount 份文书，实际 $($documents.Count) 份。"
         }
-        foreach ($keyword in @("起诉状", "证据清单", "送达地址确认书")) {
+        foreach ($keyword in $ExpectedDocumentKeywords) {
             if (-not ($documents | Where-Object { $_.Name -like "*$keyword*" })) {
                 throw "缺少文书：$keyword"
             }
         }
 
-        if ($ExpectedPhrases.Count -gt 0) {
-            $complaint = $documents |
-                Where-Object { $_.Name -like "*民事起诉状*" } |
+        if ($ExpectedPhrases.Count -gt 0 -or $ForbiddenPhrases.Count -gt 0) {
+            $textDocument = $documents |
+                Where-Object { $_.Name -like $TextDocumentPattern } |
                 Select-Object -First 1
-            if ($null -eq $complaint) {
-                throw "找不到民事起诉状，无法校验文书内容。"
+            if ($null -eq $textDocument) {
+                throw "找不到用于文本校验的文书：$TextDocumentPattern"
             }
-            $text = Get-DocxText $complaint.FullName
+            $text = Get-DocxText $textDocument.FullName
             foreach ($phrase in $ExpectedPhrases) {
                 if (-not $text.Contains($phrase)) {
-                    throw "民事起诉状缺少预期内容：$phrase"
+                    throw "文书 $($textDocument.Name) 缺少预期内容：$phrase"
                 }
             }
-            Write-Host "  文书文本校验：$($ExpectedPhrases -join ' / ')"
+            foreach ($phrase in $ForbiddenPhrases) {
+                if ($text.Contains($phrase)) {
+                    throw "文书 $($textDocument.Name) 含不应出现的措辞：$phrase"
+                }
+            }
+            if ($ExpectedPhrases.Count -gt 0) {
+                Write-Host "  文书文本校验：$($ExpectedPhrases -join ' / ')"
+            }
+            if ($ForbiddenPhrases.Count -gt 0) {
+                Write-Host "  排除措辞校验：$($ForbiddenPhrases -join ' / ')"
+            }
         }
 
         foreach ($document in $documents) {
@@ -318,6 +332,23 @@ $results += Invoke-SmokeScenario -Name "default" -DemoArguments "--demo" -Expect
 $results += Invoke-SmokeScenario -Name "loan-repayment" `
     -DemoArguments "--demo --demo-loan-repayment" `
     -ExpectedPhrases @("剩余借款本金", "还款情况如下", "2024-01-10", "35000")
+$results += Invoke-SmokeScenario -Name "labor-pre-filing" `
+    -DemoArguments "--demo --demo-labor-status not_applied" `
+    -ExpectedDocumentCount 2 `
+    -ExpectedDocumentKeywords @("劳动仲裁申请书", "证据清单") `
+    -TextDocumentPattern "*劳动仲裁申请书*" `
+    -ExpectedPhrases @(
+        "劳 动 仲 裁 申 请 书",
+        "申请人：",
+        "被申请人：",
+        "仲裁请求：",
+        "裁决被申请人向申请人支付欠付工资",
+        "北京市朝阳区劳动人事争议仲裁委员会"
+    ) `
+    -ForbiddenPhrases @("人民法院", "诉讼请求", "本案诉讼费")
+$results += Invoke-SmokeScenario -Name "labor-non-final" `
+    -DemoArguments "--demo --demo-labor-status non_final_award" `
+    -ExpectedPhrases @("非终局仲裁裁决书", "北京市朝阳区人民法院")
 
 if ($results -contains 1) {
     exit 1

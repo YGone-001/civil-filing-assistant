@@ -72,6 +72,13 @@ def _parse_args(argv):
         action="store_true",
         help="配合 --demo 使用，让演示数据覆盖借贷部分还款路径。",
     )
+    parser.add_argument(
+        "--demo-labor-status",
+        dest="demo_labor_status",
+        choices=("not_applied", "non_final_award"),
+        default=None,
+        help="配合 --demo 使用，选择劳动争议演示场景的程序状态。",
+    )
     return parser.parse_args(argv)
 
 
@@ -102,6 +109,7 @@ def main(argv=None):
     wizard = LawsuitWizard(
         demo_mode=args.demo_mode,
         demo_loan_repayment=args.demo_loan_repayment,
+        demo_labor_status=args.demo_labor_status,
     )
     presenter = MainPresenter(wizard)
     # Explicit, user-initiated draft actions (保存草稿 / 打开草稿). The draft

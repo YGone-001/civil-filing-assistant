@@ -39,7 +39,7 @@ class LawsuitWizard(QWizard):
     #: Emitted when the user clicks 打开草稿 on any page's action bar.
     open_draft_requested = Signal()
 
-    def __init__(self, demo_mode=False, demo_loan_repayment=False):
+    def __init__(self, demo_mode=False, demo_loan_repayment=False, demo_labor_status=None):
         super().__init__()
         self.setObjectName("wizardBody")
         self.setWindowTitle("民事立案文书助手（离线版）")
@@ -192,6 +192,7 @@ class LawsuitWizard(QWizard):
         # and only exposed by an explicit --demo launch argument.
         self.demo_mode = bool(demo_mode)
         self.demo_loan_repayment = bool(demo_mode and demo_loan_repayment)
+        self.demo_labor_status = demo_labor_status if demo_mode else None
         self.welcome_page.set_demo_mode(self.demo_mode)
         self.property_claim_page.set_demo_mode(self.demo_mode)
 
@@ -433,6 +434,17 @@ class LawsuitWizard(QWizard):
 
     def fill_template_data(self):
         """Auto-fill data for testing purposes"""
+        # A demo scenario owns its case type; otherwise the currently selected
+        # category is used unchanged.
+        if self.demo_labor_status:
+            index = self.case_selection_page.case_combo.findData("labor")
+            if index >= 0:
+                self.case_selection_page.case_combo.setCurrentIndex(index)
+        elif self.demo_loan_repayment:
+            index = self.case_selection_page.case_combo.findData("loan")
+            if index >= 0:
+                self.case_selection_page.case_combo.setCurrentIndex(index)
+
         # Get current case type
         case_type = self.field("case_type")
 
@@ -502,20 +514,32 @@ class LawsuitWizard(QWizard):
             self.property_claim_page.fill_test_data(notify=False)
 
         elif case_type == "labor":
-            self.labor_claim_page.arbitrated_yes.setChecked(True)
-            self.labor_claim_page.arb_commission.setText("北京市朝阳区劳动人事争议仲裁委员会")
-            self.labor_claim_page.arb_case_no.setText("示例仲裁案号-001")
-            self.labor_claim_page.arb_receipt_date.setText("2024-06-01")
-            self.labor_claim_page.emp_join_date.setText("2023-01-15")
-            self.labor_claim_page.job_title.setText("软件工程师")
-            self.labor_claim_page.monthly_salary.setText("8000")
-            self.labor_claim_page.unpaid_months.setText("2023年12月至2024年2月")
-            self.labor_claim_page.emp_term_date.setText("2024-03-20")
-            self.labor_claim_page.overtime_hours.setText("40")
-            self.labor_claim_page.overtime_pay.setText("3500")
-            self.labor_claim_page.no_contract_no.setChecked(True)
-            self.labor_claim_page.social_sec_info.setText("未按实际工资基数缴纳")
-            self.labor_claim_page.court_name.setText("北京市朝阳区人民法院")
+            from utils.labor_security import (
+                PROCEDURE_NON_FINAL_AWARD,
+                ROLE_EMPLOYEE,
+            )
+
+            page = self.labor_claim_page
+            status = self.demo_labor_status or PROCEDURE_NON_FINAL_AWARD
+            page.procedure_combo.setCurrentIndex(
+                page.procedure_combo.findData(status)
+            )
+            page._role_buttons[ROLE_EMPLOYEE].setChecked(True)
+            page.arb_commission.setText("北京市朝阳区劳动人事争议仲裁委员会")
+            page.arb_case_no.setText("示例仲裁案号-001")
+            page.arb_receipt_date.setText(
+                "2024-06-01" if status == PROCEDURE_NON_FINAL_AWARD else ""
+            )
+            page.emp_join_date.setText("2023-01-15")
+            page.job_title.setText("软件工程师")
+            page.monthly_salary.setText("8000")
+            page.unpaid_months.setText("2023年12月至2024年2月")
+            page.emp_term_date.setText("2024-03-20")
+            page.overtime_hours.setText("40")
+            page.overtime_pay.setText("3500")
+            page.no_contract_no.setChecked(True)
+            page.social_sec_info.setText("未按实际工资基数缴纳")
+            page.court_name.setText("北京市朝阳区人民法院")
 
         elif case_type == "divorce":
             self.divorce_claim_page.marriage_date.setText("2018-05-20")

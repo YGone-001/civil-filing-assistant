@@ -66,6 +66,24 @@ def test_demo_loan_repayment_scenario_fills_the_ledger(qapp, dialog_recorder):
     assert page.remaining_principal.text() == "35000"
 
 
+def test_demo_labor_status_scenarios_fill_the_procedure(qapp, dialog_recorder):
+    from utils.labor_security import ROLE_EMPLOYEE
+
+    for status, receipt in (
+        ("not_applied", ""),
+        ("non_final_award", "2024-06-01"),
+    ):
+        wizard = LawsuitWizard(demo_mode=True, demo_labor_status=status)
+        wizard.case_selection_page.case_combo.setCurrentIndex(3)  # labor
+        wizard.fill_template_data()
+
+        page = wizard.labor_claim_page
+        assert page.get_labor_procedure() == status
+        assert page.get_labor_role() == ROLE_EMPLOYEE
+        assert page.arb_commission.text() == "北京市朝阳区劳动人事争议仲裁委员会"
+        assert page.arb_receipt_date.text() == receipt
+
+
 def test_case_context_indicator_refreshes_when_selection_changes(qapp):
     wizard = LawsuitWizard()
     wizard.restart()
