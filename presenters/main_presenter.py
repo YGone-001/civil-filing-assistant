@@ -2,7 +2,7 @@
 # Purpose: Bridge between View (QWizard) and Model/Utils
 # Encoding: UTF-8
 
-from models.case_model import loan_repayment_issue
+from models.case_model import loan_repayment_issue, rental_obligation_issue
 from presenters.model_builder import (
     UnsupportedCaseTypeError,
     build_case_model,
@@ -89,11 +89,11 @@ class MainPresenter:
 
         # Never silently drop incomplete parties and then produce a document
         # that misrepresents the case; block export instead.
-        if not self.view.party_page.isComplete():
+        if not self.view.party_page.parties_complete():
             dialogs.warning(
                 self.view,
                 "当事人信息不完整",
-                "请至少填写一名原告和一名被告的姓名/名称后再生成文书。\n"
+                "请至少添加一名原告和一名被告，并填写每张当事人卡片的姓名/名称。\n"
                 "为避免生成与案情不符的文书，本次未导出任何文件。",
             )
             return self.FINISH_VALIDATION_FAILED
@@ -135,6 +135,14 @@ class MainPresenter:
                     "尚不能生成起诉状",
                     f"{issue}\n本次未导出任何文件。",
                 )
+                return self.FINISH_VALIDATION_FAILED
+
+        if case_type == "rental":
+            issue, _, _ = rental_obligation_issue(
+                model.defendant_obligation_rows, model.defendant_obligations
+            )
+            if issue:
+                dialogs.warning(self.view, "尚不能生成起诉状", f"{issue}\n本次未导出任何文件。")
                 return self.FINISH_VALIDATION_FAILED
 
         if case_type == "labor":
@@ -201,9 +209,15 @@ class MainPresenter:
                 "生成失败",
                 "生成文档时发生错误：\n"
                 f"{exc}\n\n"
-                "未生成完整的文书文件。您可以修改信息后重新点击“生成三份 Word 初稿”重试。",
+                "未生成完整的文书文件。您可以修改信息后重新点击“生成 Word 初稿”重试。",
             )
             return self.FINISH_EXPORT_FAILED
+
+        # Read the document route before cleanup masks the labour status.
+        if getattr(model, "is_arbitration_application", None) and model.is_arbitration_application():
+            document_summary = "劳动仲裁申请书 / 证据清单"
+        else:
+            document_summary = "起诉状 / 证据清单 / 送达地址确认书"
 
         # Best-effort in-process cleanup of sensitive model strings. Python
         # cannot guarantee that the underlying memory is irreversibly erased,
@@ -211,10 +225,6 @@ class MainPresenter:
         SecurityGuard.wipe_memory(model)
 
         self.view.export_page.show_export_result(target_dir, files)
-        if getattr(model, "is_arbitration_application", None) and model.is_arbitration_application():
-            document_summary = "劳动仲裁申请书 / 证据清单"
-        else:
-            document_summary = "起诉状 / 证据清单 / 送达地址确认书"
         dialogs.information(
             self.view,
             "生成成功",

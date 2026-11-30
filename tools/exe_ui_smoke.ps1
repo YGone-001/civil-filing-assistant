@@ -10,8 +10,8 @@
     Runs a packaged-EXE UI smoke check on Windows.
 
 .DESCRIPTION
-    Launches dist\民事立案文书助手\民事立案文书助手.exe in demo mode, dismisses the
-    advisory network dialog, fills the demo case, walks the five wizard steps,
+    Launches dist\民事立案文书助手\民事立案文书助手.exe in demo mode, waits for
+    the wizard, fills the demo case, walks the five wizard steps,
     clicks "生成 Word 初稿" and checks that the three expected .docx files exist.
 
     The process USERPROFILE is redirected to a temporary directory so the
@@ -39,14 +39,6 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class CfaExeSmokeWin32 {
-    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-}
-"@
-
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if (-not $ExePath) {
     $ExePath = Join-Path $repoRoot "dist\民事立案文书助手\民事立案文书助手.exe"
@@ -86,10 +78,13 @@ function Get-TopWindows([int]$processId) {
         [System.Windows.Automation.TreeScope]::Children, $cond)
 }
 
-function Wait-MainWindow([int]$processId, [int]$seconds) {
+function Wait-MainWindow([System.Diagnostics.Process]$process, [int]$seconds) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {
-        foreach ($window in (Get-TopWindows $processId)) {
+        if ($process.HasExited) {
+            throw "EXE 在启动阶段退出，退出码 $($process.ExitCode)。"
+        }
+        foreach ($window in (Get-TopWindows $process.Id)) {
             if ($window.Current.ClassName -eq "LawsuitWizard") {
                 return $window
             }
@@ -188,36 +183,10 @@ function Invoke-SmokeScenario {
         $process = [System.Diagnostics.Process]::Start($startInfo)
         Write-Host "[$Name] PID：$($process.Id)"
 
-        Start-Sleep -Seconds 8
-        $process.Refresh()
-        if ($process.HasExited) {
-            throw "EXE 在启动阶段退出，退出码 $($process.ExitCode)。"
+        $main = Wait-MainWindow $process $StartupTimeoutSeconds
+        if ($main.Current.Name -cne "民事立案文书助手") {
+            throw "主窗口标题不符合预期：$($main.Current.Name)"
         }
-
-        # The advisory network dialog is top-level (it has no wizard parent).
-        foreach ($window in (Get-TopWindows $process.Id)) {
-            if ($window.Current.ClassName -eq "QMessageBox") {
-                Write-Host "启动对话框：$($window.Current.Name)"
-                if ($window.Current.NativeWindowHandle -ne 0) {
-                    [CfaExeSmokeWin32]::SetForegroundWindow(
-                        [IntPtr]$window.Current.NativeWindowHandle) | Out-Null
-                }
-                Start-Sleep -Milliseconds 400
-                $continueButton = Find-Button $window "继续运行"
-                if ($null -eq $continueButton) {
-                    # UNKNOWN network status uses a single 确定 acknowledgement.
-                    $continueButton = Find-Button $window "确定"
-                }
-                if ($null -eq $continueButton -or -not $continueButton.Current.IsEnabled) {
-                    throw "无法继续启动：离线提示中未找到可用的继续按钮。"
-                }
-                $continueButton.GetCurrentPattern(
-                    [System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                Start-Sleep -Seconds 1
-            }
-        }
-
-        $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
         Write-Host "主窗口：$($main.Current.Name)"
         Show-VisibleButtons $main
 
@@ -247,14 +216,14 @@ function Invoke-SmokeScenario {
         Show-VisibleButtons $main
 
         for ($step = 1; $step -le 5; $step++) {
-            $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
+            $main = Wait-MainWindow $process $StartupTimeoutSeconds
             Clear-Notices $main
             Invoke-Button $main "下一步"
             Start-Sleep -Seconds 2
             Clear-Notices $main
         }
 
-        $main = Wait-MainWindow $process.Id $StartupTimeoutSeconds
+        $main = Wait-MainWindow $process $StartupTimeoutSeconds
         Invoke-Button $main "生成 Word 初稿"
 
         $documents = @()
@@ -263,7 +232,7 @@ function Invoke-SmokeScenario {
             Clear-Notices $main
             $documents = @(Get-ChildItem (Join-Path $testHome "Desktop") -Recurse -File `
                 -Filter *.docx -ErrorAction SilentlyContinue)
-            if ($documents.Count -ge 3) {
+            if ($documents.Count -ge $ExpectedDocumentCount) {
                 break
             }
             Start-Sleep -Seconds 1
@@ -307,7 +276,7 @@ function Invoke-SmokeScenario {
         foreach ($document in $documents) {
             Write-Host "  生成：$($document.Name)（$($document.Length) 字节）"
         }
-        Write-Host "PASS[$Name]：EXE 启动、五步向导、三份文书均正常。"
+        Write-Host "PASS[$Name]：EXE 启动、五步向导及 $ExpectedDocumentCount 份文书均正常。"
         $passed = $true
     } catch {
         Write-Host "FAIL[$Name]：$($_.Exception.Message)" -ForegroundColor Red
@@ -327,8 +296,64 @@ function Invoke-SmokeScenario {
     return 1
 }
 
+function Invoke-PackagedSelfTest {
+    $testHome = Join-Path $env:TEMP ("cfa-self-test-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Force -Path $testHome | Out-Null
+    $resultPath = Join-Path $testHome "result.json"
+    $process = $null
+    try {
+        Write-Host "[packaged-self-test] EXE：$ExePath"
+        $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+        $startInfo.FileName = $ExePath
+        $startInfo.Arguments = "--self-test --self-test-output `"$resultPath`""
+        $startInfo.WorkingDirectory = Split-Path $ExePath
+        $startInfo.UseShellExecute = $false
+        $startInfo.EnvironmentVariables["USERPROFILE"] = $testHome
+        $process = [System.Diagnostics.Process]::Start($startInfo)
+        Write-Host "[packaged-self-test] PID：$($process.Id)"
+
+        if (-not $process.WaitForExit(60000)) {
+            throw "打包自检在 60 秒内未结束。"
+        }
+        if ($process.ExitCode -ne 0) {
+            throw "打包自检退出码为 $($process.ExitCode)。"
+        }
+        if (-not (Test-Path $resultPath)) {
+            throw "打包自检没有生成结果文件。"
+        }
+
+        $result = Get-Content $resultPath -Raw | ConvertFrom-Json
+        if (-not $result.ok) {
+            throw "打包自检结果为失败。"
+        }
+        if (-not $result.draft.ok) {
+            throw "草稿保存／恢复自检失败。"
+        }
+        if (-not $result.labour.ok -or $result.labour.state_count -ne 9) {
+            throw "劳动九状态切换自检失败。"
+        }
+
+        Write-Host "  草稿保存／恢复：PASS（剩余本金 $($result.draft.remaining_principal)，还款记录 $($result.draft.repayment_rows) 条）"
+        Write-Host "  劳动九状态切换：PASS（$($result.labour.state_count)/9）"
+        Write-Host "PASS[packaged-self-test]：草稿与九状态自检通过。"
+        return 0
+    } catch {
+        Write-Host "FAIL[packaged-self-test]：$($_.Exception.Message)" -ForegroundColor Red
+        return 1
+    } finally {
+        if ($null -ne $process -and -not $process.HasExited) {
+            $process.Kill()
+            $process.WaitForExit()
+        }
+        if (Test-Path $testHome) {
+            Remove-Item -Recurse -Force $testHome -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 $results = @()
 $results += Invoke-SmokeScenario -Name "default" -DemoArguments "--demo" -ExpectedPhrases @()
+$results += Invoke-PackagedSelfTest
 $results += Invoke-SmokeScenario -Name "loan-repayment" `
     -DemoArguments "--demo --demo-loan-repayment" `
     -ExpectedPhrases @("剩余借款本金", "还款情况如下", "2024-01-10", "35000")

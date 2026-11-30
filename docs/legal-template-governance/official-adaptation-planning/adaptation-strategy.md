@@ -114,7 +114,7 @@ for a tri-state fact).
 | Calculation risk | Unchanged | Unchanged | Unchanged |
 | Regression-test cost | Low | High | Medium |
 | Rollback complexity | Low | High | Medium |
-| Offline compatibility | Preserved | Preserved | Preserved |
+| Core workflows without external services | Preserved | Preserved | Preserved |
 | Maintainability | High | Low | Medium |
 
 ---

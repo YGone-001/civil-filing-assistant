@@ -77,7 +77,7 @@ def _resolve_ethnicity(p_data):
 
 
 def _add_parties(model, party_data):
-    for party_type, key in ((0, "plaintiffs"), (1, "defendants")):
+    for party_type, key in enumerate(("plaintiffs", "defendants", "third_parties")):
         for p_data in party_data.get(key, []):
             if not _text(p_data.get("name")):
                 # Incomplete parties are skipped here, but the presenter blocks
@@ -100,6 +100,12 @@ def _add_parties(model, party_data):
                 service_address_source=p_data.get(
                     "service_address_source", "unconfirmed"
                 ),
+                id_type=p_data.get("id_type", ""),
+                workplace=p_data.get("workplace", ""),
+                position=p_data.get("position", ""),
+                habitual_residence=p_data.get("habitual_residence", ""),
+                registered_address=p_data.get("registered_address", ""),
+                organization_type=p_data.get("organization_type", ""),
             ))
 
 
@@ -117,6 +123,7 @@ def _add_agent(model, view):
         type=_text(agent_data.get("type")),
         org=_text(agent_data.get("org")),
         phone=_text(agent_data.get("phone")),
+        authority=_text(agent_data.get("authority")),
     )
 
 
@@ -240,6 +247,7 @@ def _fill_rental(view, model):
     model.demand_record = view.field("r_demand_record")
     model.payment_status = view.rental_claim_page.get_payment_status()
     model.defendant_obligations = view.field("r_defendant_obligations")
+    model.defendant_obligation_rows = view.rental_claim_page.get_obligation_rows()
     model.termination_date = view.field("r_termination_date")
     model.court_name = view.field("r_court_name")
     model.lease_status = view.rental_claim_page.get_lease_status()

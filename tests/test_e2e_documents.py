@@ -85,7 +85,9 @@ def _complaint_text(docs):
     return docx_all_text(_find(docs, "民事起诉状"))
 
 
-def test_labor_pre_filing_exports_the_arbitration_application(qapp, monkeypatch, tmp_path):
+def test_labor_pre_filing_exports_the_arbitration_application(
+    qapp, monkeypatch, tmp_path, dialog_recorder
+):
     """The "not yet filed" stage produces the application, not a complaint."""
 
     def _pre_filing(wizard):
@@ -101,6 +103,16 @@ def test_labor_pre_filing_exports_the_arbitration_application(qapp, monkeypatch,
     assert any("证据清单" in name for name in names)
     assert not any("民事起诉状" in name for name in names)
     assert not any("送达地址确认书" in name for name in names)
+
+    success_text, = [
+        call["args"][2]
+        for call in dialog_recorder
+        if call["kind"] == "information" and call["args"][1] == "生成成功"
+    ]
+    assert "劳动仲裁申请书 / 证据清单" in success_text
+    assert "本次共生成 2 份文件" in success_text
+    assert "起诉状" not in success_text
+    assert "送达地址确认书" not in success_text
 
     text = docx_all_text(_find(docs, "劳动仲裁申请书"))
     for phrase in (

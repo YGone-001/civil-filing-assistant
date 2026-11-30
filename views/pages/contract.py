@@ -165,8 +165,7 @@ class ContractClaimPage(_TitledPage):
         self.calc_help = QLabel(
             "辅助计算仅依据上方填写的本金、逾期起止日与 LPR 估算，结果自动填入"
             "“违约金/逾期利息”框，可手动修改；最终是否支持及其数额由法院认定。"
-            "LPR 与倍数是本工具内置的示例参数（不联网更新），不代表当前适用的"
-            "官方利率，请在提交前自行核实后再使用。"
+            "LPR 与倍数是内置示例参数。请在使用前核实适用日期和官方利率。"
         )
         self.calc_help.setObjectName(INFO_LABEL)
         self.calc_help.setWordWrap(True)

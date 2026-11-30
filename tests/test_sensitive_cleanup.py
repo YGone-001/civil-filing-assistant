@@ -145,6 +145,11 @@ def test_repeated_wipe_is_safe():
     assert model.separation_start_date == first or model.separation_start_date == ""
 
 
+def test_wipe_handles_empty_model():
+    SecurityGuard.wipe_memory(None)
+    SecurityGuard.wipe_memory(LoanCaseModel())
+
+
 def test_successful_export_cleanup_keeps_generated_documents_valid(
     qapp, monkeypatch, tmp_path, dialog_recorder
 ):

@@ -15,7 +15,8 @@ The document is therefore a flat, explicit, versioned record:
 * ``fields``        - the case-specific text inputs, keyed by their existing
                       wizard field identifiers (never renamed here), including
                       the optional user-supplied claims/facts additions;
-* ``parties``       - ordered plaintiff/defendant records, blank cards included;
+* ``parties``       - ordered plaintiff, defendant and optional third-party records;
+* ``rental_obligations`` - optional rental breakdown in defendant card order;
 * ``factual_flags`` - tri-state confirmations where ``None`` means "unconfirmed";
 * ``evidence``      - the row list plus the page's own state label;
 * ``resume_page``   - a stable *page name*, never a numeric Qt page id;
@@ -44,7 +45,10 @@ from drafts.errors import DraftFileTooLargeError, DraftValidationError
 from drafts.storage import MAX_PLAINTEXT_BYTES
 from models.case_model import (
     AGENT_TYPES,
+    AGENT_AUTHORITY_LIMIT,
+    OPTIONAL_PARTY_FIELDS,
     RENTAL_LEASE_STATUSES,
+    RENTAL_OBLIGATION_TEXT_LIMITS,
     RENTAL_PAYMENT_STATUSES,
     SERVICE_ADDRESS_SOURCES,
 )
@@ -55,10 +59,10 @@ from utils.labor_security import (
 )
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
-MIGRATABLE_VERSIONS = (1, 2, 3, 4, 5, 6, 7, 8)
+MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
 
 #: Case categories this build can restore. Mirrors
 #: ``presenters.model_builder.SUPPORTED_CASE_TYPES`` and is asserted equal there.
@@ -118,6 +122,7 @@ PARTY_TEXT_LIMITS = {
     "ethnicity_other": 30,
     "occupation": 100,
     "service_address_source": 40,
+    **{key: limit for key, (_, limit, _) in OPTIONAL_PARTY_FIELDS.items()},
 }
 PARTY_KEYS = tuple(PARTY_TEXT_LIMITS) + ("is_company",)
 
@@ -151,14 +156,18 @@ _DOCUMENT_KEYS_V3 = (
 )
 
 _DOCUMENT_KEYS_V8 = _DOCUMENT_KEYS_V3 + ("agent",)
-_DOCUMENT_KEYS = _DOCUMENT_KEYS_V8 + ("repayments",)
+_DOCUMENT_KEYS_V9 = _DOCUMENT_KEYS_V8 + ("repayments",)
+_DOCUMENT_KEYS = _DOCUMENT_KEYS_V9 + ("rental_obligations",)
 
 #: Agent record contract: ``None`` (section never opened) or a complete
-#: four-key record. An empty string for ``type`` means "no role stated".
-_AGENT_KEYS = ("name", "type", "org", "phone")
-_AGENT_TEXT_LIMITS = {"name": 100, "type": 20, "org": 200, "phone": 50}
+#: record. An empty string for ``type`` means "no role stated".
+_AGENT_TEXT_LIMITS = {
+    "name": 100, "type": 20, "org": 200, "phone": 50, "authority": AGENT_AUTHORITY_LIMIT,
+}
+_AGENT_KEYS = tuple(_AGENT_TEXT_LIMITS)
 
-_PARTY_GROUP_KEYS = ("plaintiffs", "defendants")
+_PARTY_GROUP_KEYS_V9 = ("plaintiffs", "defendants")
+_PARTY_GROUP_KEYS = (*_PARTY_GROUP_KEYS_V9, "third_parties")
 _EVIDENCE_KEYS = ("state", "rows")
 
 #: Confirmations whose third state (``None`` = 未确认) is meaningful.
@@ -379,6 +388,8 @@ class DraftDocument:
     resume_page: str
     agent: Optional[dict] = None
     schema_version: int = SCHEMA_VERSION
+    third_parties: tuple = ()
+    rental_obligations: tuple = ()
 
     def to_payload(self):
         """Return the wire representation (insertion ordered, no extra keys)."""
@@ -389,6 +400,7 @@ class DraftDocument:
             "parties": {
                 "plaintiffs": [dict(record) for record in self.plaintiffs],
                 "defendants": [dict(record) for record in self.defendants],
+                "third_parties": [dict(record) for record in self.third_parties],
             },
             "factual_flags": dict(self.factual_flags),
             "evidence": {
@@ -396,12 +408,13 @@ class DraftDocument:
                 "rows": [dict(row) for row in self.evidence_rows],
             },
             "repayments": [dict(row) for row in self.repayment_rows],
+            "rental_obligations": [dict(row) for row in self.rental_obligations],
             "resume_page": self.resume_page,
             "agent": dict(self.agent) if self.agent is not None else None,
         }
 
     def party_count(self):
-        return len(self.plaintiffs) + len(self.defendants)
+        return len(self.plaintiffs) + len(self.defendants) + len(self.third_parties)
 
 
 # --------------------------------------------------------------------------- #
@@ -515,6 +528,23 @@ def _validate_agent(value):
     if validated["type"] and validated["type"] not in AGENT_TYPES:
         raise DraftValidationError("agent.type 不是受支持的取值。")
     return validated
+
+
+def _validate_rental_obligations(case_type, value, defendant_count):
+    if not isinstance(value, list):
+        raise DraftValidationError("rental_obligations 必须是数组。")
+    if value and (case_type != "rental" or len(value) != defendant_count):
+        raise DraftValidationError("租赁义务记录必须与被告卡片逐一对应。")
+    rows = []
+    for index, row in enumerate(value):
+        label = f"rental_obligations[{index}]"
+        record = _require_mapping(row, label)
+        _require_exact_keys(record, RENTAL_OBLIGATION_TEXT_LIMITS, label)
+        rows.append({
+            key: _require_text(record[key], f"{label}.{key}", limit)
+            for key, limit in RENTAL_OBLIGATION_TEXT_LIMITS.items()
+        })
+    return tuple(rows)
 
 
 def _validate_flags(case_type, value):
@@ -669,7 +699,8 @@ def _migrate(mapping):
         upgraded["schema_version"] = 8
     if upgraded.get("schema_version") == 8:
         upgraded = _migrate_v8_to_v9(upgraded)
-    upgraded["schema_version"] = SCHEMA_VERSION
+    if upgraded.get("schema_version") == 9:
+        upgraded = _migrate_v9_to_v10(upgraded)
     return upgraded
 
 
@@ -855,6 +886,30 @@ def _migrate_v8_to_v9(mapping):
     return upgraded
 
 
+def _migrate_v9_to_v10(mapping):
+    parties = _require_mapping(mapping["parties"], "parties")
+    _require_exact_keys(parties, _PARTY_GROUP_KEYS_V9, "parties")
+    old_keys = tuple(key for key in PARTY_KEYS if key not in OPTIONAL_PARTY_FIELDS)
+    upgraded_parties = {"third_parties": []}
+    for role, rows in parties.items():
+        if not isinstance(rows, list):
+            raise DraftValidationError(f"parties.{role} 必须是数组。")
+        upgraded_parties[role] = []
+        for row in rows:
+            record = _require_mapping(row, f"parties.{role}")
+            _require_exact_keys(record, old_keys, f"parties.{role}")
+            upgraded_parties[role].append({**record, **dict.fromkeys(OPTIONAL_PARTY_FIELDS, "")})
+    agent = mapping["agent"]
+    if agent is not None:
+        agent = _require_mapping(agent, "agent")
+        _require_exact_keys(agent, _AGENT_KEYS[:-1], "agent")
+        agent = {**agent, "authority": ""}
+    return {
+        **mapping, "schema_version": 10, "parties": upgraded_parties, "agent": agent,
+        "rental_obligations": [],
+    }
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -878,7 +933,7 @@ def validate_document(payload):
         elif version <= 8:
             expected_keys = _DOCUMENT_KEYS_V8
         else:
-            expected_keys = _DOCUMENT_KEYS
+            expected_keys = _DOCUMENT_KEYS_V9
         _require_exact_keys(mapping, expected_keys, "草稿文档")
         mapping = _migrate(mapping)
         version = SCHEMA_VERSION
@@ -902,16 +957,21 @@ def validate_document(payload):
     state, rows = _validate_evidence(mapping["evidence"])
     repayments = _validate_repayments(case_type, mapping["repayments"])
     agent = _validate_agent(mapping["agent"])
+    rental_obligations = _validate_rental_obligations(
+        case_type, mapping["rental_obligations"], len(parties["defendants"])
+    )
 
     return DraftDocument(
         case_type=case_type,
         fields=fields,
         plaintiffs=parties["plaintiffs"],
         defendants=parties["defendants"],
+        third_parties=parties["third_parties"],
         factual_flags=flags,
         evidence_state=state,
         evidence_rows=rows,
         repayment_rows=repayments,
+        rental_obligations=rental_obligations,
         resume_page=resume_page,
         agent=agent,
         schema_version=version,

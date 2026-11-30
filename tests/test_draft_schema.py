@@ -21,6 +21,7 @@ import pytest
 from drafts import schema
 from drafts.errors import DraftFileTooLargeError, DraftValidationError
 from helpers import make_wizard, select_case
+from models.case_model import OPTIONAL_PARTY_FIELDS
 from presenters.model_builder import SUPPORTED_CASE_TYPES
 from views.draft_io import CLAIM_PAGE_ATTR_BY_CASE, capture_draft
 
@@ -33,10 +34,11 @@ def _blank_payload(case_type):
         "schema_version": schema.SCHEMA_VERSION,
         "case_type": case_type,
         "fields": {spec.key: "" for spec in schema.TEXT_FIELDS[case_type]},
-        "parties": {"plaintiffs": [], "defendants": []},
+        "parties": {"plaintiffs": [], "defendants": [], "third_parties": []},
         "factual_flags": flags,
         "evidence": {"state": "NOT_INITIALIZED", "rows": []},
         "repayments": [],
+        "rental_obligations": [],
         "resume_page": "welcome",
         "agent": None,
     }
@@ -51,6 +53,8 @@ def _loan_payload(**overrides):
         payload["factual_flags"].pop("has_repayment", None)
     if payload["schema_version"] <= 8:
         _strip_v9_fields(payload)
+    elif payload["schema_version"] == 9:
+        _strip_v10_fields(payload)
     return payload
 
 
@@ -63,10 +67,12 @@ def _rental_payload(**overrides):
     payload.update(overrides)
     if payload["schema_version"] <= 8:
         _strip_v9_fields(payload)
+    elif payload["schema_version"] == 9:
+        _strip_v10_fields(payload)
     return payload
 
 
-def _party_record(**overrides):
+def _party_record(*, legacy=False, **overrides):
     record = {
         "name": "张三（测试）",
         "id_number": "",
@@ -82,6 +88,8 @@ def _party_record(**overrides):
         "occupation": "",
         "service_address_source": "unconfirmed",
     }
+    if not legacy:
+        record.update(dict.fromkeys(OPTIONAL_PARTY_FIELDS, ""))
     record.update(overrides)
     return record
 
@@ -108,7 +116,29 @@ def _strip_v9_fields(payload):
     payload.pop("repayments", None)
     if payload.get("case_type") == "loan":
         payload["fields"].pop("remaining_principal", None)
+    return _strip_v10_fields(payload)
+
+
+def _strip_v10_fields(payload):
+    payload.pop("rental_obligations", None)
+    payload["parties"].pop("third_parties", None)
     return payload
+
+
+def test_v9_migration_preserves_free_text_and_leaves_new_fields_unconfirmed():
+    payload = _rental_payload(schema_version=9)
+    payload["parties"]["defendants"] = [_party_record(legacy=True)]
+    payload["fields"]["r_defendant_obligations"] = "历史自由文本（测试）。"
+    payload["agent"] = {"name": "代理人（测试）", "type": "", "org": "", "phone": ""}
+
+    document = schema.validate_document(payload)
+
+    assert document.schema_version == 10
+    assert document.third_parties == document.rental_obligations == ()
+    assert document.fields["r_defendant_obligations"] == "历史自由文本（测试）。"
+    assert document.agent["authority"] == ""
+    assert all(document.defendants[0][key] == "" for key in OPTIONAL_PARTY_FIELDS)
+    assert "authority" not in payload["agent"]
 
 
 # --------------------------------------------------------------------------- #
@@ -627,7 +657,7 @@ def test_version_five_loan_draft_leaves_repayment_unconfirmed():
 
 def test_version_six_party_records_gain_the_service_address_source():
     payload = _loan_payload(schema_version=6)
-    record = _party_record()
+    record = _party_record(legacy=True)
     record.pop("service_address_source")
     payload["parties"]["plaintiffs"] = [record]
     document = schema.validate_document(payload)
@@ -711,7 +741,7 @@ def test_repayment_amount_must_be_numeric():
 
 def test_version_six_party_record_already_carrying_the_source_is_rejected():
     payload = _loan_payload(schema_version=6)
-    payload["parties"]["plaintiffs"] = [_party_record()]
+    payload["parties"]["plaintiffs"] = [_party_record(legacy=True)]
     with pytest.raises(DraftValidationError):
         schema.validate_document(payload)
 
@@ -727,30 +757,33 @@ def test_service_address_source_must_be_a_known_value():
 
 def test_agent_record_survives_validation_and_round_trip():
     payload = _loan_payload()
-    payload["agent"] = {"name": "王五（测试）", "type": "律师", "org": "示例律所", "phone": ""}
+    payload["agent"] = {
+        "name": "王五（测试）", "type": "律师", "org": "示例律所", "phone": "",
+        "authority": "代收文书（测试）",
+    }
     document = schema.validate_document(payload)
-    assert document.agent == {"name": "王五（测试）", "type": "律师", "org": "示例律所", "phone": ""}
+    assert document.agent == payload["agent"]
     restored = schema.from_json_bytes(schema.to_json_bytes(document))
     assert restored.agent == document.agent
 
 
 def test_agent_without_a_stated_role_is_valid():
     payload = _loan_payload()
-    payload["agent"] = {"name": "王五（测试）", "type": "", "org": "", "phone": ""}
+    payload["agent"] = {"name": "王五（测试）", "type": "", "org": "", "phone": "", "authority": ""}
     document = schema.validate_document(payload)
     assert document.agent["type"] == ""
 
 
 def test_agent_with_unknown_role_is_rejected():
     payload = _loan_payload()
-    payload["agent"] = {"name": "王五（测试）", "type": "顾问", "org": "", "phone": ""}
+    payload["agent"] = {"name": "王五（测试）", "type": "顾问", "org": "", "phone": "", "authority": ""}
     with pytest.raises(DraftValidationError):
         schema.validate_document(payload)
 
 
 def test_agent_with_extra_key_is_rejected():
     payload = _loan_payload()
-    payload["agent"] = {"name": "", "type": "", "org": "", "phone": "", "id": ""}
+    payload["agent"] = {"name": "", "type": "", "org": "", "phone": "", "authority": "", "id": ""}
     with pytest.raises(DraftValidationError):
         schema.validate_document(payload)
 

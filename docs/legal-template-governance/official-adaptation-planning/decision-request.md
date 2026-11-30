@@ -106,7 +106,7 @@ Each must be made by a named, authorized reviewer and recorded with the evidence
 [ ] new tests cover every new field and every tri-state path
 [ ] DOCX integrity check passes
 [ ] visual inspection of the generated DOCX per the regression plan
-[ ] offline behaviour verifiably intact
+[ ] case data is processed locally and core workflows run without external services
 ```
 
 ## 9. Required rollback conditions

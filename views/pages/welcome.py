@@ -1,7 +1,7 @@
 # File: views/pages/welcome.py
 # Purpose: Wizard welcome page (landing, privacy notes, demo entry).
 # Encoding: UTF-8
-"""The wizard's landing page: one-line lead, three-document strip, offline
+"""The wizard's landing page: one-line lead, three-document strip,
 privacy notes and the demo-mode test-data entry point."""
 
 from PySide6.QtCore import Qt
@@ -71,15 +71,13 @@ class WelcomePage(_TitledPage):
         capability.setWordWrap(True)
         layout.addWidget(capability)
 
-        # Local / offline privacy notes, kept visibly distinct from the flow.
-        offline_note = QLabel(
-            "本地运行：案件信息仅在本机处理，生成文书时不联网上传。\n"
-            "启动时会检测网络状态并给出提示，该提示仅为辅助提醒，不等于系统级防火墙隔离。\n"
-            "生成完成后会尽力清理内存中的敏感信息，但无法保证彻底销毁。"
+        privacy_note = QLabel(
+            "案件信息在本机处理。草稿以加密文件保存到您选择的位置，"
+            "应用不会主动上传案件信息。"
         )
-        offline_note.setObjectName(INFO_LABEL)
-        offline_note.setWordWrap(True)
-        layout.addWidget(offline_note)
+        privacy_note.setObjectName(INFO_LABEL)
+        privacy_note.setWordWrap(True)
+        layout.addWidget(privacy_note)
 
         next_hint = QLabel("点击“下一步”开始填写。")
         next_hint.setWordWrap(True)

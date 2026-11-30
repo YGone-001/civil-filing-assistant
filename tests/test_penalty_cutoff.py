@@ -187,9 +187,8 @@ def test_provenance_hints_present_on_contract_page(qapp):
     """The LPR defaults must be presented as unverified examples (P1-07)."""
     wizard, presenter, page = _prepared_page()
     help_text = page.calc_help.text()
-    assert "示例" in help_text
-    assert "不代表" in help_text
-    assert "核实" in help_text
+    assert "内置示例参数" in help_text
+    assert "核实适用日期和官方利率" in help_text
     assert "核实" in page.lpr_value.placeholderText()
 
 

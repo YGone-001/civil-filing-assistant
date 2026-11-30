@@ -58,6 +58,7 @@ def _fake_view(case_type):
             get_delay_exception=lambda: None,
         ),
         rental_claim_page=SimpleNamespace(
+            get_obligation_rows=lambda: [],
             get_lease_status=lambda: None,
             get_property_returned=lambda: None,
             get_payment_status=lambda: None,

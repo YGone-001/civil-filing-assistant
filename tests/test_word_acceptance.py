@@ -355,7 +355,7 @@ def test_address_form_uses_compact_table_format(qapp, tmp_path, monkeypatch):
         for row in table.rows:
             for cell in row.cells:
                 paragraph = cell.paragraphs[0]
-                assert paragraph.paragraph_format.line_spacing.pt == 20
+                assert paragraph.paragraph_format.line_spacing.pt == 18
                 fonts = _run_fonts(paragraph)
                 assert any(size == 14 for _, size, _ in fonts)
 
@@ -574,7 +574,7 @@ def test_complaint_with_minimal_fields_does_not_fabricate(qapp, tmp_path, monkey
 
 
 def test_evidence_list_empty_evidence_produces_header_only(qapp, tmp_path, monkeypatch):
-    """An empty evidence list should still have the header row but no data rows."""
+    """Keep the editable header and explain the empty state outside the table."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setattr(os.path, "expanduser", lambda *a, **k: str(home))
@@ -589,6 +589,7 @@ def test_evidence_list_empty_evidence_produces_header_only(qapp, tmp_path, monke
     evidence = next(d for d in docs if "证据清单" in d.name)
     doc = Document(str(evidence))
 
+    assert any("本清单暂无证据条目" in paragraph.text for paragraph in doc.paragraphs)
     assert len(doc.tables) >= 1
     table = doc.tables[0]
     assert len(table.rows) == 1, \

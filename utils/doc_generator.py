@@ -8,7 +8,7 @@ from docx.shared import Pt, Cm
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT, WD_LINE_SPACING
 from docx.oxml.ns import qn
 
-from models.case_model import SERVICE_ADDRESS_SOURCE_LABELS
+from models.case_model import RentalCaseModel, SERVICE_ADDRESS_SOURCE_LABELS
 from models.validation import DateStatus, parse_full_date
 
 class DocumentGenerator:
@@ -130,6 +130,9 @@ class DocumentGenerator:
         phone = (getattr(agent, "phone", "") or "").strip()
         if phone:
             content += f"，联系电话{phone}"
+        authority = (getattr(agent, "authority", "") or "").strip()
+        if authority:
+            content += f"，代理权限：{authority}"
         return content + "。"
 
     @classmethod
@@ -147,6 +150,8 @@ class DocumentGenerator:
             segments = [
                 ("统一社会信用代码", text("credit_code")),
                 ("法定代表人", text("legal_representative")),
+                ("单位类型", text("organization_type")),
+                ("登记注册地", text("registered_address")),
                 ("住所地", text("address")),
                 ("联系电话", text("phone")),
             ]
@@ -160,8 +165,12 @@ class DocumentGenerator:
                 text("occupation"),
             ) if part]
             segments = [
-                ("身份证号", text("id_number")),
+                ("证件类型", text("id_type")),
+                ("证件号码" if text("id_type") else "身份证号", text("id_number")),
+                ("工作单位", text("workplace")),
+                ("职务", text("position")),
                 ("住址", text("address")),
+                ("经常居住地", text("habitual_residence")),
                 ("联系电话", text("phone")),
             ]
             parts += [f"{label}：{value}" for label, value in segments if value]
@@ -207,7 +216,7 @@ class DocumentGenerator:
                 first_line_indent=32,
             )
 
-    def add_footer(self, court_name, signer_label="具状人"):
+    def add_footer(self, court_name, signer_label="具状人", *, signature_gap=28):
         # Keep "此致", the recipient and the signature block on the same page.
         # A long multi-party complaint must not leave "此致" orphaned at the
         # bottom of one page while the court name starts the next.
@@ -222,12 +231,18 @@ class DocumentGenerator:
             f"{signer_label}：", "FangSong_GB2312", 16, False,
             WD_PARAGRAPH_ALIGNMENT.RIGHT, 0,
         )
-        p.paragraph_format.space_before = Pt(28)
+        p.paragraph_format.space_before = Pt(signature_gap)
         p.paragraph_format.keep_with_next = True
         self._add_text(
             "年   月   日", "FangSong_GB2312", 16, False,
             WD_PARAGRAPH_ALIGNMENT.RIGHT, 0,
         )
+
+    def _add_gap(self, compact=False):
+        paragraph = self.doc.add_paragraph()
+        if compact:
+            paragraph.paragraph_format.line_spacing = Pt(6)
+            paragraph.paragraph_format.space_after = Pt(0)
 
     @staticmethod
     def _repeat_table_header(table):
@@ -258,6 +273,8 @@ class DocumentGenerator:
                 for paragraph in cell.paragraphs:
                     paragraph.paragraph_format.keep_together = True
                     paragraph.paragraph_format.keep_with_next = True
+                    paragraph.paragraph_format.space_before = Pt(0)
+                    paragraph.paragraph_format.space_after = Pt(0)
 
     @staticmethod
     def _set_table_widths(table, widths):
@@ -334,18 +351,22 @@ class DocumentGenerator:
 
     def export_complaint(self, model, file_path):
         self.reset()
+        compact = isinstance(model, RentalCaseModel)
+        if compact:
+            self.doc.styles["Normal"].paragraph_format.space_after = Pt(4)
         self.add_title("民 事 起 诉 状")
-        self.doc.add_paragraph()
+        self._add_gap(compact)
         self.add_party_block("原告", model.party_manager.plaintiffs)
         self.add_agent_block(getattr(model, "agent", None))
         self.add_party_block("被告", model.party_manager.defendants)
-        self.doc.add_paragraph()
+        self.add_party_block("第三人", getattr(model.party_manager, "third_parties", ()))
+        self._add_gap(compact)
         self.add_claims(model.all_claims())
-        self.doc.add_paragraph()
+        self._add_gap(compact)
         self.add_facts(model.all_facts())
-        self.doc.add_paragraph()
+        self._add_gap(compact)
         self._add_appendix(model)
-        self.add_footer(model.court_name)
+        self.add_footer(model.court_name, signature_gap=12 if compact else 28)
         self._add_pagination(self.doc)
         self.save(file_path)
 
@@ -383,6 +404,9 @@ class DocumentGenerator:
         self.reset()
         self.add_title("证 据 清 单")
         self.doc.add_paragraph()
+        evidences = getattr(model, "evidences", ()) or ()
+        if not evidences:
+            self.add_body("本清单暂无证据条目。可核对后在下表补充。")
 
         table = self.doc.add_table(rows=1, cols=4)
         table.style = "Table Grid"
@@ -393,7 +417,7 @@ class DocumentGenerator:
         self._set_cell_text(hdr[2], "证明对象/目的", "SimHei", 16, True)
         self._set_cell_text(hdr[3], "备注", "SimHei", 16, True)
 
-        for idx, ev in enumerate(getattr(model, "evidences", []) or [], 1):
+        for idx, ev in enumerate(evidences, 1):
             row = table.add_row().cells
             self._set_cell_text(row[0], str(idx), "FangSong_GB2312", 16, False)
             self._set_cell_text(row[1], str(ev.name or ""), "FangSong_GB2312", 16, False)
@@ -416,14 +440,12 @@ class DocumentGenerator:
         self.save(file_path)
 
     def export_address_form(self, model, file_path):
-        # Address blocks contain six fixed rows per party.  A compact table
-        # treatment keeps the common two-party form and its signature together
-        # on one page, without changing the readable body-text specification.
+        # Keep each seven-row table with its own confirmation and date.
         table_font_size = 14
-        table_line_spacing = 20
+        table_line_spacing = 18
         self.reset()
         self.add_title("送 达 地 址 确 认 书")
-        self.doc.add_paragraph()
+        self._add_gap(compact=True)
 
         self.add_body(
             "为便于人民法院依法送达诉讼文书，当事人现确认以下送达地址信息真实、准确。"
@@ -432,12 +454,13 @@ class DocumentGenerator:
             "他人提供线索和未确认；他人提供线索不等于当事人确认。",
             align=WD_PARAGRAPH_ALIGNMENT.JUSTIFY, first_line_indent=32,
         )
-        self.doc.add_paragraph()
+        self._add_gap(compact=True)
 
         entries = []
         for role, members in (
             ("原告", model.party_manager.plaintiffs),
             ("被告", model.party_manager.defendants),
+            ("第三人", getattr(model.party_manager, "third_parties", ())),
         ):
             for idx, party in enumerate(members, 1):
                 label = role if len(members) == 1 else f"{role}{idx}"
@@ -477,6 +500,7 @@ class DocumentGenerator:
 
             table = self.doc.add_table(rows=7, cols=2)
             table.style = "Table Grid"
+            self._set_table_widths(table, (Cm(7.2), Cm(8.4)))
 
             values = [
                 role_text,
@@ -504,13 +528,16 @@ class DocumentGenerator:
                 WD_PARAGRAPH_ALIGNMENT.LEFT, 0,
             )
             confirmation.paragraph_format.keep_with_next = True
+            confirmation.paragraph_format.line_spacing = Pt(22)
+            confirmation.paragraph_format.space_after = Pt(0)
             date_line = self._add_text(
                 "日期：", "FangSong_GB2312", 16, False,
                 WD_PARAGRAPH_ALIGNMENT.LEFT, 0,
             )
             # Small gap after each signature block; the next party's table
             # otherwise starts flush against this date line.
-            date_line.paragraph_format.space_after = Pt(12)
+            date_line.paragraph_format.line_spacing = Pt(22)
+            date_line.paragraph_format.space_after = Pt(8)
 
         self._add_pagination(self.doc)
         self.save(file_path)

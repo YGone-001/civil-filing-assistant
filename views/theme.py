@@ -10,8 +10,6 @@ cohesive, restrained and accessible across every wizard page.
 
 Design language ("静谧法务"): a single deep teal-blue accent over cool slate
 neutrals, a consistent Chinese UI font stack, generous spacing and soft radii.
-The look stays calm and trustworthy for an offline legal-document tool rather
-than flashy.
 """
 
 from PySide6.QtGui import QFont

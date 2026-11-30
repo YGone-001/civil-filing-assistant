@@ -35,6 +35,7 @@ from drafts.schema import (
     SCHEMA_VERSION,
     TEXT_FIELDS,
 )
+from models.case_model import OPTIONAL_PARTY_FIELDS
 from presenters.model_builder import is_supported_case_type
 
 #: Draft page name -> wizard attribute holding the numeric Qt page id.
@@ -106,6 +107,7 @@ PARTY_TEXT_WIDGET_KEYS = (
     "ethnicity_other",
     "occupation",
     "service_address_source",
+    *OPTIONAL_PARTY_FIELDS,
 )
 
 #: Cards the wizard creates per side when the party page is first shown. An
@@ -175,10 +177,6 @@ def _write_text(widget, value):
         widget.setText(value)
 
 
-def _side_widgets(page, kind):
-    return page.plaintiff_widgets if kind == 0 else page.defendant_widgets
-
-
 def claim_page(wizard, case_type):
     """Return the claim page that owns *case_type*'s inputs."""
     return getattr(wizard, CLAIM_PAGE_ATTR_BY_CASE[case_type])
@@ -213,9 +211,9 @@ def _has_party_input(page):
     replacement guard used to lose. A card the wizard created itself stays
     blank, so the pristine page (one blank card per side) reports nothing.
     """
-    for kind in (0, 1):
-        cards = _side_widgets(page, kind)
-        if len(cards) > PRISTINE_PARTY_CARDS:
+    for kind in range(3):
+        cards = page.party_widgets(kind)
+        if len(cards) > (0 if kind == 2 else PRISTINE_PARTY_CARDS):
             # The user added a card; it is their entry even before it is typed.
             return True
         for card in cards:
@@ -362,18 +360,17 @@ def capture_draft(wizard, resume_page=None):
     repayments = (
         wizard.loan_claim_page.get_repayment_rows() if case_type == "loan" else []
     )
+    rental_rows = page.get_obligation_rows(for_draft=True) if case_type == "rental" else []
 
     return {
         "schema_version": SCHEMA_VERSION,
         "case_type": case_type,
         "fields": fields,
-        "parties": {
-            "plaintiffs": parties["plaintiffs"],
-            "defendants": parties["defendants"],
-        },
+        "parties": parties,
         "factual_flags": _capture_flags(page, case_type),
         "evidence": evidence,
         "repayments": repayments,
+        "rental_obligations": rental_rows if any(any(row.values()) for row in rental_rows) else [],
         "resume_page": resume_page or page_name(wizard),
         "agent": wizard.party_page.get_agent_data(),
     }
@@ -406,6 +403,8 @@ def _fill_party_card(widget, record):
     widget["ethnicity"].setCurrentText(record["ethnicity"])
     widget["ethnicity_other"].setText(record["ethnicity_other"])
     widget["occupation"].setText(record["occupation"])
+    for key in OPTIONAL_PARTY_FIELDS:
+        widget[key].setText(record[key])
     source_index = widget["service_address_source"].findData(
         record["service_address_source"]
     )
@@ -425,12 +424,13 @@ def _restore_side(page, kind, records):
     wizard starts in. Every recorded card, including a deliberately blank one,
     is restored verbatim and in order.
     """
-    target = max(1, len(records))
-    while len(_side_widgets(page, kind)) < target:
+    target = max(0 if kind == 2 else 1, len(records))
+    cards = page.party_widgets(kind)
+    while len(cards) < target:
         page.add_party_ui(kind)
-    while len(_side_widgets(page, kind)) > target:
-        page.remove_party_ui(kind, len(_side_widgets(page, kind)) - 1)
-    for record, widget in zip(records, _side_widgets(page, kind)):
+    while len(cards) > target:
+        page.remove_party_ui(kind, len(cards) - 1)
+    for record, widget in zip(records, cards):
         _fill_party_card(widget, record)
 
 
@@ -444,6 +444,7 @@ def _apply_parties(wizard, document):
     page = wizard.party_page
     _restore_side(page, 0, document.plaintiffs)
     _restore_side(page, 1, document.defendants)
+    _restore_side(page, 2, document.third_parties)
     _apply_agent(wizard, document.agent)
 
     # Mark the page as initialised for this case type: the next
@@ -550,7 +551,7 @@ def resolve_resume_page(wizard, document):
     if name in CLAIM_PAGE_NAMES_BY_CASE.values() and name != expected_claim_page:
         return "party", "草稿记录的步骤与案由不一致，已从“当事人”步骤开始。"
 
-    if name in _PARTY_DEPENDENT_PAGES and not wizard.party_page.isComplete():
+    if name in _PARTY_DEPENDENT_PAGES and not wizard.party_page.parties_complete():
         return "party", "草稿中的当事人信息尚未填写完整，已从“当事人”步骤开始。"
 
     if name in _CLAIM_DEPENDENT_PAGES and not claim_page(wizard, document.case_type).isComplete():
@@ -604,6 +605,8 @@ def apply_draft(wizard, document):
     page = claim_page(wizard, document.case_type)
     _apply_fields(page, document)
     _apply_flags(page, document)
+    if document.case_type == "rental":
+        page.restore_obligation_rows(document.rental_obligations)
     if document.case_type == "loan":
         page.set_repayment_rows(document.repayment_rows)
 

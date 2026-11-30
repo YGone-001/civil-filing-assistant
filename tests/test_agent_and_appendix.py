@@ -165,6 +165,7 @@ def test_agent_record_survives_draft_capture(qapp):
         "type": "法律工作者",
         "org": "示例法律服务所",
         "phone": "",
+        "authority": "",
     }
 
     # The captured record restores verbatim into a fresh page.

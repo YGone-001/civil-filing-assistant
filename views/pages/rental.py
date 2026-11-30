@@ -7,6 +7,8 @@ contract-status classification and the conditional termination date."""
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
+    QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -19,14 +21,18 @@ from PySide6.QtWidgets import (
 from models.case_model import (
     RENTAL_LEASE_LABELS,
     RENTAL_LEASE_STATUSES,
+    RENTAL_OBLIGATION_TEXT_LIMITS,
     RENTAL_PAYMENT_LABELS,
     RENTAL_PAYMENT_STATUSES,
+    rental_obligation_issue,
+    rental_obligation_total_hint,
 )
 from models.validation import DateStatus, parse_full_date
 from views.pages.base import _TitledPage
 from views.pages.common import (
     _decimal_validator,
     _section,
+    _set_label_field_accessibility,
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
@@ -194,11 +200,23 @@ class RentalClaimPage(_TitledPage):
         multiple.addRow("多被告说明:", self.defendant_obligations)
 
         multiple_hint = QLabel(
-            "存在多名被告时，本项为必填；只有一名被告时可留空。"
+            "可逐人填写，或使用上方的多被告说明。仅在欠租按不重叠的份额分配时填写核对金额。"
+            "共同义务或金额未确认时，请在义务范围中说明。"
         )
         multiple_hint.setObjectName(INFO_LABEL)
         multiple_hint.setWordWrap(True)
         multiple.addRow("", multiple_hint)
+
+        self._obligation_rows = {}
+        self._obligation_container = QWidget()
+        self._obligation_layout = QVBoxLayout(self._obligation_container)
+        self._obligation_layout.setContentsMargins(0, 0, 0, 0)
+        self._obligation_container.hide()
+        multiple.addRow(self._obligation_container)
+        self._obligation_total = QLabel()
+        self._obligation_total.setObjectName(INFO_LABEL)
+        self._obligation_total.setWordWrap(True)
+        multiple.addRow(self._obligation_total)
 
         add_supplement_section(self, root, "r")
 
@@ -235,6 +253,7 @@ class RentalClaimPage(_TitledPage):
         self.defendant_obligations.textChanged.connect(
             lambda *_: self._refresh_conditional()
         )
+        self.arrears_amount.textChanged.connect(lambda *_: self._refresh_conditional())
         for widget in (
             self.contract_date, self.lease_start, self.lease_end,
             self.arrears_start, self.arrears_end, self.termination_date,
@@ -317,14 +336,14 @@ class RentalClaimPage(_TitledPage):
         ):
             return "欠租截止日期早于起始日期，请核对。", self.arrears_end
 
-        if (
-            self._named_defendant_count() > 1
-            and not self.defendant_obligations.toPlainText().strip()
-        ):
-            return (
-                "存在多名被告时，请分别说明每名被告的签约身份和付款义务。",
-                self.defendant_obligations,
-            )
+        message, index, key = rental_obligation_issue(
+            self.get_obligation_rows(), self.defendant_obligations.toPlainText()
+        )
+        if message:
+            if index is None:
+                return message, self.defendant_obligations
+            card = self._named_defendant_cards()[index]
+            return message, self._obligation_rows[card["group"]][1][key][1]
 
         return "", None
 
@@ -332,6 +351,10 @@ class RentalClaimPage(_TitledPage):
         self._update_status_rows()
         message, _widget = self._conditional_issue()
         _set_status(self.cond_hint, message)
+        _set_status(
+            self._obligation_total,
+            rental_obligation_total_hint(self.get_obligation_rows(), self.arrears_amount.text()),
+        )
         self.completeChanged.emit()
 
     def isComplete(self):
@@ -359,18 +382,73 @@ class RentalClaimPage(_TitledPage):
     def get_payment_status(self):
         return self.payment_status_combo.currentData()
 
-    def _named_defendant_count(self):
-        """Count named defendant cards without depending on page order."""
-        try:
-            page = self.wizard().party_page
-        except Exception:
-            return 1
-        widgets = getattr(page, "defendant_widgets", [])
-        return sum(
-            1
-            for widget in widgets
-            if widget.get("name") is not None and widget["name"].text().strip()
-        )
+    def _defendant_cards(self):
+        wizard = self.wizard()
+        return wizard.party_page.defendant_widgets if wizard is not None else []
+
+    def _named_defendant_cards(self):
+        return [card for card in self._defendant_cards() if card["name"].text().strip()]
+
+    def sync_obligation_rows(self):
+        """Keep input bound to its defendant card when earlier cards are removed."""
+        cards = self._defendant_cards()
+        current = {card["group"] for card in cards}
+        for removed in self._obligation_rows.keys() - current:
+            group, _ = self._obligation_rows.pop(removed)
+            self._obligation_layout.removeWidget(group)
+            group.deleteLater()
+        show = len(self._named_defendant_cards()) > 1
+        named_number = 0
+        for card in cards:
+            if card["group"] not in self._obligation_rows:
+                self._obligation_rows[card["group"]] = self._add_obligation_row()
+            group, edits = self._obligation_rows[card["group"]]
+            name = card["name"].text().strip()
+            group.setVisible(bool(name and show))
+            if name:
+                named_number += 1
+                group.setTitle(f"被告{named_number} · {name}")
+                for label, edit in edits.values():
+                    _set_label_field_accessibility(label, edit, f"被告{named_number}")
+        self._obligation_container.setVisible(show)
+        self._refresh_conditional()
+
+    def _add_obligation_row(self):
+        group = QGroupBox()
+        form = QFormLayout(group)
+        edits = {}
+        for key, caption in (
+            ("capacity", "签约身份"), ("duty", "义务类型"),
+            ("scope", "义务范围"), ("rent_share", "欠租核对金额（元）"),
+        ):
+            label = QLabel(caption)
+            edit = QLineEdit()
+            edit.setMaxLength(RENTAL_OBLIGATION_TEXT_LIMITS[key])
+            edit.textChanged.connect(lambda _: self._refresh_conditional())
+            form.addRow(label, edit)
+            edits[key] = (label, edit)
+        self._obligation_layout.addWidget(group)
+        return group, edits
+
+    def get_obligation_rows(self, *, for_draft=False):
+        cards = self._defendant_cards() if for_draft else self._named_defendant_cards()
+        if not for_draft and len(cards) < 2:
+            return []
+        rows = []
+        for card in cards:
+            state = self._obligation_rows.get(card["group"])
+            rows.append({
+                key: state[1][key][1].text().strip() if state else ""
+                for key in RENTAL_OBLIGATION_TEXT_LIMITS
+            })
+        return rows
+
+    def restore_obligation_rows(self, rows):
+        self.sync_obligation_rows()
+        for card, row in zip(self._defendant_cards(), rows):
+            _, edits = self._obligation_rows[card["group"]]
+            for key, text in row.items():
+                edits[key][1].setText(text)
 
     def get_property_returned(self):
         checked = self.returned_group.checkedId()

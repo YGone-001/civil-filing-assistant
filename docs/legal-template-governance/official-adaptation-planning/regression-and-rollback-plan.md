@@ -65,7 +65,8 @@ tests/test_template_crosswalk.py
 tests/test_template_adaptation_plan.py
 ```
 
-Offline behaviour must remain verifiable: no test may require network access.
+Core workflows must be verifiable without access to external services. Regression tests
+must run without network access.
 
 ## 4. Rollback requirements
 
@@ -96,7 +97,7 @@ A future change is engineering-acceptable only when:
 ```text
 [ ] every existing test still passes unchanged
 [ ] new tests cover the new fields and their tri-state paths
-[ ] the offline guarantee is intact
+[ ] case data is processed locally and core workflows run without external services
 [ ] the DOCX integrity check still passes
 [ ] no official example text appears in any output
 [ ] the rollback requirements above are demonstrably satisfied

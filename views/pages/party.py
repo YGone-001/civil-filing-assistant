@@ -5,7 +5,7 @@
 progressive validation and accessible naming) backing the party page."""
 
 import re
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QComboBox,
@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
 )
 from models.case_model import (
     AGENT_TYPES,
+    AGENT_AUTHORITY_LIMIT,
+    OPTIONAL_PARTY_FIELDS,
     SERVICE_ADDRESS_SOURCE_LABELS,
     SERVICE_ADDRESS_SOURCES,
 )
@@ -58,6 +60,9 @@ ETHNICITY_OPTIONS = (
 )
 
 class PartyPage(_TitledPage):
+    defendantsChanged = Signal()
+    ROLE_LABELS = ("原告", "被告", "第三人")
+
     def __init__(self):
         super().__init__()
         self.set_page_title("填写当事人信息")
@@ -80,6 +85,7 @@ class PartyPage(_TitledPage):
         # Containers for dynamic fields
         self.plaintiff_widgets = []
         self.defendant_widgets = []
+        self.third_party_widgets = []
 
         # Store credit_code_edit and legal_rep_edit as instance variables
         self.credit_code_edit = None
@@ -123,6 +129,18 @@ class PartyPage(_TitledPage):
         self.add_d_btn.clicked.connect(lambda: self.add_party_ui(1))
         self._add_d_row = self._button_row(self.add_d_btn)
         self.scroll_layout.addWidget(self._add_d_row)
+
+        third_party_label = QLabel("第三人（可选，用于民事起诉状和送达地址确认书）")
+        third_party_label.setObjectName(SECTION_LABEL)
+        third_party_label.setWordWrap(True)
+        self.scroll_layout.addWidget(third_party_label)
+        self.add_third_btn = QPushButton("添加第三人")
+        self.add_third_btn.setObjectName(SECONDARY_BUTTON)
+        self.add_third_btn.setAccessibleDescription("填写拟申请法院追加参加诉讼的第三人")
+        self.add_third_btn.setToolTip("拟申请法院追加参加诉讼的第三人")
+        self.add_third_btn.clicked.connect(lambda: self.add_party_ui(2))
+        self._add_third_row = self._button_row(self.add_third_btn)
+        self.scroll_layout.addWidget(self._add_third_row)
 
         self._build_agent_section()
 
@@ -191,8 +209,9 @@ class PartyPage(_TitledPage):
         self.agent_type_label = QLabel("代理类型:")
         self.agent_org_label = QLabel("所在单位/律师事务所:")
         agent_phone_label = QLabel("电话:")
+        agent_authority_label = QLabel("代理权限:")
         for label in (agent_name_label, self.agent_type_label,
-                      self.agent_org_label, agent_phone_label):
+                      self.agent_org_label, agent_phone_label, agent_authority_label):
             label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.agent_name_edit = QLineEdit()
@@ -203,6 +222,9 @@ class PartyPage(_TitledPage):
         self.agent_org_edit = QLineEdit()
         self.agent_phone_edit = QLineEdit()
         self.agent_phone_edit.setValidator(QRegularExpressionValidator(_PHONE_INPUT_PATTERN))
+        self.agent_authority_edit = QLineEdit()
+        self.agent_authority_edit.setMaxLength(AGENT_AUTHORITY_LIMIT)
+        self.agent_authority_edit.setPlaceholderText("按委托文件填写，可留空")
 
         agent_grid.addWidget(agent_name_label, 0, 0)
         agent_grid.addWidget(self.agent_name_edit, 0, 1)
@@ -212,6 +234,8 @@ class PartyPage(_TitledPage):
         agent_grid.addWidget(self.agent_org_edit, 1, 1)
         agent_grid.addWidget(agent_phone_label, 1, 2)
         agent_grid.addWidget(self.agent_phone_edit, 1, 3)
+        agent_grid.addWidget(agent_authority_label, 2, 0)
+        agent_grid.addWidget(self.agent_authority_edit, 2, 1, 1, 3)
 
         self.agent_frame.setVisible(False)
         self.scroll_layout.addWidget(self.agent_frame)
@@ -227,12 +251,14 @@ class PartyPage(_TitledPage):
             "type": self.agent_type_combo,
             "org": self.agent_org_edit,
             "phone": self.agent_phone_edit,
+            "authority": self.agent_authority_edit,
         }
         self._agent_name_fields = [
             (agent_name_label, self.agent_name_edit),
             (self.agent_type_label, self.agent_type_combo),
             (self.agent_org_label, self.agent_org_edit),
             (agent_phone_label, self.agent_phone_edit),
+            (agent_authority_label, self.agent_authority_edit),
         ]
         self._apply_field_names(self._agent_name_fields, "诉讼代理人")
 
@@ -246,6 +272,8 @@ class PartyPage(_TitledPage):
             self.agent_type_combo.setCurrentIndex(0)
             self.agent_org_edit.clear()
             self.agent_phone_edit.clear()
+            self.agent_authority_edit.clear()
+        self._rebuild_party_tab_order()
         self._refresh_validation_message()
 
     def get_agent_data(self):
@@ -261,6 +289,7 @@ class PartyPage(_TitledPage):
             "type": combo_text(self.agent_type_combo),
             "org": self._widget_text(self.agent_org_edit).strip(),
             "phone": self._widget_text(self.agent_phone_edit).strip(),
+            "authority": self.agent_authority_edit.text().strip(),
         }
 
     def set_agent_data(self, data):
@@ -271,6 +300,7 @@ class PartyPage(_TitledPage):
         self.agent_type_combo.setCurrentIndex(index if index >= 0 else 0)
         self.agent_org_edit.setText((data.get("org") or "").strip())
         self.agent_phone_edit.setText((data.get("phone") or "").strip())
+        self.agent_authority_edit.setText((data.get("authority") or "").strip())
         if not self._agent_section_open:
             self._toggle_agent_section()
 
@@ -290,10 +320,13 @@ class PartyPage(_TitledPage):
         for label, field in name_fields:
             _set_label_field_accessibility(label, field, prefix)
 
+    def party_widgets(self, party_type):
+        return (self.plaintiff_widgets, self.defendant_widgets, self.third_party_widgets)[party_type]
+
     def add_party_ui(self, party_type):
-        is_plaintiff = (party_type == 0)
-        kind = "原告" if is_plaintiff else "被告"
-        number = (len(self.plaintiff_widgets) + 1) if is_plaintiff else (len(self.defendant_widgets) + 1)
+        kind = self.ROLE_LABELS[party_type]
+        cards = self.party_widgets(party_type)
+        number = len(cards) + 1
 
         group = QGroupBox(f"{kind}{number}")
         # PARTY_CARD gives the card its rounded, primary-accented treatment in
@@ -304,7 +337,7 @@ class PartyPage(_TitledPage):
 
         name_edit = QLineEdit()
         id_edit = QLineEdit()
-        id_edit.setMaxLength(18)
+        id_edit.setMaxLength(100)
         addr_edit = QLineEdit()
         phone_edit = QLineEdit()
 
@@ -339,7 +372,7 @@ class PartyPage(_TitledPage):
         # Two-column field grid: the identity and contact pairs each share a row
         # so the card stays compact instead of stacking six single-column rows.
         name_label = QLabel("姓名/名称:")
-        id_label = QLabel("身份证号:")
+        id_label = QLabel("证件号码:")
         credit_code_label = QLabel("统一社会信用代码:")
         legal_rep_label = QLabel("法定代表人:")
         addr_label = QLabel("住址/住所地:")
@@ -412,13 +445,26 @@ class PartyPage(_TitledPage):
         grid.addWidget(source_combo, 6, 1)
         group_layout.addLayout(grid)
 
+        optional_edits = {}
+        optional_fields = []
+        for index, (key, (caption, limit, company_only)) in enumerate(OPTIONAL_PARTY_FIELDS.items()):
+            label = QLabel(f"{caption}:")
+            label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            edit = QLineEdit()
+            edit.setMaxLength(limit)
+            row, column = 7 + index // 2, 2 * (index % 2)
+            grid.addWidget(label, row, column)
+            grid.addWidget(edit, row, column + 1)
+            optional_edits[key] = edit
+            optional_fields.append((label, edit, company_only))
+
         phone_validator = QRegularExpressionValidator(_PHONE_INPUT_PATTERN)
         phone_edit.setValidator(phone_validator)
 
         # Defendant cards carry the property-case address hint; its visibility
         # follows the current category so a category switch keeps the card.
         addr_hint = None
-        if not is_plaintiff:
+        if party_type == 1:
             addr_hint = QLabel("提示：若被告搬家，请填写现居住满一年的地址，以便法院送达。")
             addr_hint.setObjectName(REMINDER_LABEL)
             addr_hint.setWordWrap(True)
@@ -477,6 +523,7 @@ class PartyPage(_TitledPage):
             (phone_label, phone_edit),
             (source_label, source_combo),
         ]
+        name_fields.extend((label, edit) for label, edit, _ in optional_fields)
 
         widget = {
             "group": group,
@@ -500,18 +547,15 @@ class PartyPage(_TitledPage):
             "delete_btn": delete_btn,
             "name_fields": name_fields,
             "addr_hint": addr_hint,
+            "optional_fields": optional_fields,
+            **optional_edits,
         }
         delete_btn.clicked.connect(lambda _=False, t=party_type, d=widget: self._remove_party(t, d))
 
         # Insert the card above its side's add button.
-        if is_plaintiff:
-            insert_idx = self.scroll_layout.indexOf(self._add_p_row)
-            self.scroll_layout.insertWidget(insert_idx, group)
-            self.plaintiff_widgets.append(widget)
-        else:
-            insert_idx = self.scroll_layout.indexOf(self._add_d_row)
-            self.scroll_layout.insertWidget(insert_idx, group)
-            self.defendant_widgets.append(widget)
+        add_row = (self._add_p_row, self._add_d_row, self._add_third_row)[party_type]
+        self.scroll_layout.insertWidget(self.scroll_layout.indexOf(add_row), group)
+        cards.append(widget)
 
         # Apply the initial natural-person state to both fields and labels.
         self._toggle_company_fields(
@@ -536,6 +580,9 @@ class PartyPage(_TitledPage):
 
         self._refresh_validation_message()
         self._rebuild_party_tab_order()
+        if party_type == 1:
+            name_edit.textChanged.connect(lambda _: self.defendantsChanged.emit())
+            self.defendantsChanged.emit()
 
     @staticmethod
     def _update_ethnicity_other_visibility(widget):
@@ -574,44 +621,33 @@ class PartyPage(_TitledPage):
         for field_widget in personal_fields:
             field_widget.setVisible(not checked)
         if card is not None:
+            for label, field, company_only in card["optional_fields"]:
+                label.setVisible(checked == company_only)
+                field.setVisible(checked == company_only)
             self._update_ethnicity_other_visibility(card)
         self._refresh_validation_message()
 
     def _renumber_parties(self):
         """Keep card numbers contiguous after additions/removals."""
-        for idx, w in enumerate(self.plaintiff_widgets, 1):
-            w["group"].setTitle(f"原告{idx}")
-            self._apply_field_names(w["name_fields"], f"原告{idx}")
-        for idx, w in enumerate(self.defendant_widgets, 1):
-            w["group"].setTitle(f"被告{idx}")
-            self._apply_field_names(w["name_fields"], f"被告{idx}")
+        for kind, idx, card in self._iter_parties():
+            card["group"].setTitle(f"{kind}{idx}")
+            self._apply_field_names(card["name_fields"], f"{kind}{idx}")
 
     def _rebuild_party_tab_order(self):
         """Keep keyboard traversal aligned with the visible party-card order."""
         sequence = []
-        for card in self.plaintiff_widgets:
-            sequence.extend(
-                card[key]
-                for key in ("name", "id", "addr", "phone", "gender", "birth",
-                            "ethnicity", "ethnicity_other", "occupation",
-                            "credit_code", "legal_rep", "is_company", "delete_btn")
-            )
-        sequence.append(self.add_p_btn)
-        for card in self.defendant_widgets:
-            sequence.extend(
-                card[key]
-                for key in ("name", "id", "addr", "phone", "gender", "birth",
-                            "ethnicity", "ethnicity_other", "occupation",
-                            "credit_code", "legal_rep", "is_company", "delete_btn")
-            )
-        sequence.append(self.add_d_btn)
-        for key in ("name", "type", "org", "phone"):
-            sequence.append(self._agent_widgets[key])
+        for party_type, add_button in enumerate((self.add_p_btn, self.add_d_btn, self.add_third_btn)):
+            for card in self.party_widgets(party_type):
+                sequence.extend(field for _, field in card["name_fields"])
+                sequence.extend((card["is_company"], card["delete_btn"]))
+            sequence.append(add_button)
+        sequence.append(self.agent_toggle_btn)
+        sequence.extend(self._agent_widgets.values())
         for previous, following in zip(sequence, sequence[1:]):
             QWidget.setTabOrder(previous, following)
 
     def _remove_party(self, party_type, widget):
-        widgets = self.plaintiff_widgets if party_type == 0 else self.defendant_widgets
+        widgets = self.party_widgets(party_type)
         try:
             widgets.remove(widget)
         except ValueError:
@@ -620,10 +656,12 @@ class PartyPage(_TitledPage):
         self._renumber_parties()
         self._rebuild_party_tab_order()
         self._refresh_validation_message()
+        if party_type == 1:
+            self.defendantsChanged.emit()
 
     def remove_party_ui(self, party_type, index):
         """Remove the party card at ``index`` (0-based) for tests and scripts."""
-        widgets = self.plaintiff_widgets if party_type == 0 else self.defendant_widgets
+        widgets = self.party_widgets(party_type)
         if 0 <= index < len(widgets):
             self._remove_party(party_type, widgets[index])
 
@@ -633,11 +671,10 @@ class PartyPage(_TitledPage):
         return widget.text() if widget is not None else ""
 
     def _iter_parties(self):
-        """Yield ``(kind, index, widgets)`` for every plaintiff and defendant."""
-        for idx, w in enumerate(self.plaintiff_widgets, 1):
-            yield "原告", idx, w
-        for idx, w in enumerate(self.defendant_widgets, 1):
-            yield "被告", idx, w
+        """Yield ``(kind, index, widgets)`` for every party card."""
+        for party_type, kind in enumerate(self.ROLE_LABELS):
+            for idx, card in enumerate(self.party_widgets(party_type), 1):
+                yield kind, idx, card
 
     def _has_named_party(self, widgets):
         return any(self._widget_text(w["name"]).strip() for w in widgets)
@@ -716,17 +753,17 @@ class PartyPage(_TitledPage):
 
     def _first_invalid_name_widget(self):
         """Return the first empty name field (the one that blocks the page)."""
-        for w in self.plaintiff_widgets + self.defendant_widgets:
+        for _, _, w in self._iter_parties():
             if not self._widget_text(w["name"]).strip():
                 return w["name"]
         return None
 
     def _has_missing_party_name(self):
         """Return whether any existing party card lacks its required name."""
-        return any(
-            not self._widget_text(w["name"]).strip()
-            for w in self.plaintiff_widgets + self.defendant_widgets
-        )
+        return self._first_invalid_name_widget() is not None
+
+    def parties_complete(self):
+        return self.isComplete() and not self._has_missing_party_name()
 
     def focus_first_invalid(self):
         """Move focus to the first blocking field; return whether it existed."""
@@ -747,7 +784,7 @@ class PartyPage(_TitledPage):
         # once each side has a named party. A deliberately added but blank
         # extra card must still block the transition here; otherwise the model
         # builder would silently skip it during export.
-        return self.isComplete() and not self._has_missing_party_name()
+        return self.parties_complete()
 
     def get_party_data(self):
         """Extract all party data to pass to presenter.
@@ -777,10 +814,12 @@ class PartyPage(_TitledPage):
                     "service_address_source": (
                         w["service_address_source"].currentData() or "unconfirmed"
                     ),
+                    **{key: w[key].text().strip() for key in OPTIONAL_PARTY_FIELDS},
                 })
             return result
 
         return {
             "plaintiffs": build(self.plaintiff_widgets),
             "defendants": build(self.defendant_widgets),
+            "third_parties": build(self.third_party_widgets),
         }

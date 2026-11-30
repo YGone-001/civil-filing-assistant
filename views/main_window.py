@@ -42,7 +42,7 @@ class LawsuitWizard(QWizard):
     def __init__(self, demo_mode=False, demo_loan_repayment=False, demo_labor_status=None):
         super().__init__()
         self.setObjectName("wizardBody")
-        self.setWindowTitle("民事立案文书助手（离线版）")
+        self.setWindowTitle("民事立案文书助手")
         # A ~5:4 form-oriented ratio: wide enough for two-column form pages and
         # the case-selection list, tall enough to keep claim/fact pages readable
         # with minimal scrolling.
@@ -119,6 +119,7 @@ class LawsuitWizard(QWizard):
         self.setPage(self.PAGE_LOAN_CLAIM, self.loan_claim_page)
         self.setPage(self.PAGE_CONTRACT_CLAIM, self.contract_claim_page)
         self.setPage(self.PAGE_RENTAL_CLAIM, self.rental_claim_page)
+        self.party_page.defendantsChanged.connect(self.rental_claim_page.sync_obligation_rows)
         self.setPage(self.PAGE_PROPERTY_CLAIM, self.property_claim_page)
         self.setPage(self.PAGE_LABOR_CLAIM, self.labor_claim_page)
         self.setPage(self.PAGE_DIVORCE_CLAIM, self.divorce_claim_page)
@@ -432,7 +433,7 @@ class LawsuitWizard(QWizard):
             self.case_selection_page.case_combo.setCurrentIndex(0)
         self.fill_template_data()
 
-    def fill_template_data(self):
+    def fill_template_data(self, notify=True):
         """Auto-fill data for testing purposes"""
         # A demo scenario owns its case type; otherwise the currently selected
         # category is used unchanged.
@@ -555,4 +556,5 @@ class LawsuitWizard(QWizard):
         # demo fill counts as an explicit clear, not a "reload suggestions" cue).
         self.evidence_page.clear_all_rows()
 
-        dialogs.information(self, "提示", "测试数据已自动填入！您可以直接点击下一步查看并生成文档。")
+        if notify:
+            dialogs.information(self, "提示", "测试数据已自动填入！您可以直接点击下一步查看并生成文档。")

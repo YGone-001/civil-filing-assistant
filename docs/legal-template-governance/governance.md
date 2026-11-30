@@ -321,12 +321,13 @@ not implement court-specific legal rules without independently verified authorit
 
 ---
 
-## 10. Offline and privacy guarantee (§7.9)
+## 10. Local case data and runtime dependencies (§7.9)
 
 - Governance metadata is **separate** from user case data and must never contain user
   identities, real dispute narratives, personal contact details, filing credentials or private
   document content.
-- The application must continue to operate **without network access**.
+- The application must process case data locally. Starting the wizard, editing cases,
+  saving or opening drafts, previewing and exporting require no external service.
 - No runtime network dependency, telemetry, dynamic legal-source fetching or online template
   lookup may be introduced.
 - Source discovery and inspection happen at development time only.

@@ -76,7 +76,7 @@ UNVERIFIED_SOURCE_CONTENT
 
 ---
 
-## 5. Offline and privacy boundary
+## 5. Case data and runtime dependencies
 
 Any future authorized implementation must preserve:
 
@@ -84,7 +84,7 @@ Any future authorized implementation must preserve:
 No runtime source download
 No telemetry
 No cloud processing
-No mandatory network connection
+Local case processing and core workflows without external services
 No user-case data in governance metadata
 No reviewer identity or secret in planning metadata
 ```
@@ -103,4 +103,4 @@ A future implementation is acceptable only if:
 3. no official example text or value appears in any generated document;
 4. all existing factual-confirmation tests still pass unchanged;
 5. new tests cover the UNKNOWN, CONFIRMED_TRUE and CONFIRMED_FALSE paths of every new fact;
-6. the offline guarantee is verifiably intact.
+6. case data stays in local processing and the core workflows run without external services.

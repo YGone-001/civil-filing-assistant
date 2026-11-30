@@ -31,7 +31,7 @@ from views.theme import (
     SUCCESS_LABEL,
 )
 from views.pages.base import _TitledPage
-from views.pages.common import _wrap_in_scroll
+from views.pages.common import _set_status, _wrap_in_scroll
 
 class _PreviewDialog(QDialog):
     """A scrollable, read-only document-style preview of the complaint.
@@ -147,6 +147,10 @@ class ExportPage(_TitledPage):
             self._doc_cards.append((card, icon_label, title_label, desc_label))
 
         doc_outer.addLayout(doc_cards)
+        self.evidence_hint = QLabel()
+        self.evidence_hint.setObjectName(INFO_LABEL)
+        self.evidence_hint.setWordWrap(True)
+        doc_outer.addWidget(self.evidence_hint)
         doc_note = QLabel("以上文书均为辅助生成的可编辑初稿，请人工核对后再行使用。")
         doc_note.setObjectName(INFO_LABEL)
         doc_note.setWordWrap(True)
@@ -252,7 +256,16 @@ class ExportPage(_TitledPage):
             self.preview_btn.setAccessibleName("预览起诉状")
 
     def initializePage(self):
-        self._configure_document_cards(self._arbitration_mode())
+        arbitration_mode = self._arbitration_mode()
+        self._configure_document_cards(arbitration_mode)
+        wizard = self.wizard()
+        messages = []
+        if wizard is not None:
+            if not wizard.evidence_page.get_exportable_evidence_items():
+                messages.append("暂无可导出的证据。可返回上一步确认或添加证据，也可继续导出空白清单。")
+            if arbitration_mode and wizard.party_page.third_party_widgets:
+                messages.append("已填写的第三人信息会保留在草稿中，仅用于民事文书。")
+        _set_status(self.evidence_hint, "\n".join(messages))
 
     # ------------------------------------------------------------------ #
     # Output directory

@@ -23,8 +23,8 @@ def _party_label(role, index, total):
 
 
 def _party_blocks(model, plaintiff_label="原告", defendant_label="被告",
-                  agent_label="诉讼代理人"):
-    """Return ``[(label, line), ...]`` for plaintiffs, agent and defendants."""
+                  agent_label="诉讼代理人", *, include_third_parties=True):
+    """Return the party and agent lines in document order."""
     blocks = []
     plaintiffs = list(model.party_manager.plaintiffs)
     for index, party in enumerate(plaintiffs, 1):
@@ -39,14 +39,14 @@ def _party_blocks(model, plaintiff_label="原告", defendant_label="被告",
     if agent_text:
         blocks.append((agent_label, agent_text))
 
-    defendants = list(model.party_manager.defendants)
-    for index, party in enumerate(defendants, 1):
-        blocks.append(
-            (
-                _party_label(defendant_label, index, len(defendants)),
-                DocumentGenerator.format_party_line(party),
+    recipient_groups = [(defendant_label, model.party_manager.defendants)]
+    if include_third_parties:
+        recipient_groups.append(("第三人", getattr(model.party_manager, "third_parties", ())))
+    for role, parties in recipient_groups:
+        for index, party in enumerate(parties, 1):
+            blocks.append(
+                (_party_label(role, index, len(parties)), DocumentGenerator.format_party_line(party))
             )
-        )
     return blocks
 
 
@@ -94,7 +94,7 @@ def build_arbitration_text(model):
     """Return a plain-text rendering of the labour arbitration application."""
     return _build_text(
         "劳 动 仲 裁 申 请 书",
-        _party_blocks(model, "申请人", "被申请人", "委托代理人"),
+        _party_blocks(model, "申请人", "被申请人", "委托代理人", include_third_parties=False),
         "仲裁请求：",
         model.all_arbitration_claims(),
         model.all_arbitration_facts(),
@@ -225,7 +225,7 @@ def build_arbitration_html(model):
     """Return a self-contained HTML rendering of the arbitration application."""
     return _build_html(
         "劳 动 仲 裁 申 请 书",
-        _party_blocks(model, "申请人", "被申请人", "委托代理人"),
+        _party_blocks(model, "申请人", "被申请人", "委托代理人", include_third_parties=False),
         "仲裁请求：",
         model.all_arbitration_claims(),
         model.all_arbitration_facts(),

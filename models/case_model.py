@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 
 from models.calculations import (  # noqa: F401  (compatibility re-exports)
     CalculationError,
+    MAX_MONETARY_OPERAND,
     calculate_property_fee,
     format_money as _format_money,
     inclusive_month_count,
@@ -39,10 +40,23 @@ SERVICE_ADDRESS_SOURCE_LABELS = {
 }
 
 
+OPTIONAL_PARTY_FIELDS = {
+    "id_type": ("证件类型", 50, False),
+    "workplace": ("工作单位", 200, False),
+    "position": ("职务", 100, False),
+    "habitual_residence": ("经常居住地", 500, False),
+    "registered_address": ("登记注册地", 500, True),
+    "organization_type": ("单位类型", 100, True),
+}
+AGENT_AUTHORITY_LIMIT = 200
+
+
 class PartyInfo:
     def __init__(self, name="", id_number="", address="", phone="", is_company=False,
                  legal_representative="", credit_code="", gender="", birth_date="",
-                 ethnicity="", occupation="", service_address_source="unconfirmed"):
+                 ethnicity="", occupation="", service_address_source="unconfirmed",
+                 *, id_type="", workplace="", position="", habitual_residence="",
+                 registered_address="", organization_type=""):
         self.name = name
         self.id_number = id_number
         self.address = address
@@ -58,6 +72,12 @@ class PartyInfo:
         self.ethnicity = ethnicity
         self.occupation = occupation
         self.service_address_source = service_address_source
+        self.id_type = id_type
+        self.workplace = workplace
+        self.position = position
+        self.habitual_residence = habitual_residence
+        self.registered_address = registered_address
+        self.organization_type = organization_type
 
 #: Agent role vocabulary shared by the party page combo and the draft schema
 #: validation, so the two can never drift apart.
@@ -81,27 +101,82 @@ RENTAL_PAYMENT_LABELS = {
     "unknown": "支付情况未确认",
 }
 
+RENTAL_OBLIGATION_TEXT_LIMITS = {
+    "capacity": 100,
+    "duty": 200,
+    "scope": 500,
+    "rent_share": 40,
+}
+
+
+def rental_obligation_issue(rows, fallback):
+    """Return the first incomplete or invalid entry in a structured breakdown."""
+    if not any(any(row.values()) for row in rows):
+        if len(rows) > 1 and not fallback.strip():
+            return "存在多名被告时，请分别说明每名被告的签约身份和付款义务。", None, None
+        return "", None, None
+    for index, row in enumerate(rows):
+        for key, label in (("capacity", "签约身份"), ("duty", "义务类型")):
+            if not row[key]:
+                return f"请填写被告{index + 1}的{label}。", index, key
+        amount = row["rent_share"]
+        if amount:
+            try:
+                value = _to_decimal(amount)
+                if 0 <= value <= MAX_MONETARY_OPERAND and value == quantize_money(value):
+                    continue
+            except (CalculationError, InvalidOperation):
+                pass
+            return (
+                f"被告{index + 1}的欠租核对金额须为非负金额，最多 12 位整数和两位小数。",
+                index, "rent_share",
+            )
+    return "", None, None
+
+
+def rental_obligation_total_hint(rows, arrears_amount):
+    shares = [row["rent_share"] for row in rows]
+    if not any(shares):
+        return ""
+    if not all(shares):
+        return "各被告的欠租核对金额未填齐，暂无法核对合计。"
+    if rental_obligation_issue(rows, "")[0]:
+        return ""
+    try:
+        expected = _to_decimal(arrears_amount)
+    except CalculationError:
+        return ""
+    if expected is None:
+        return ""
+    total = sum(_to_decimal(amount) for amount in shares)
+    result = "与欠租总额一致" if total == expected else "与欠租总额不一致，请人工核对"
+    return f"各被告的欠租核对金额合计 {_format_money(total)} 元，{result}。"
+
 class AgentInfo:
     """Case-level optional litigation agent standing on the plaintiff's side."""
 
-    def __init__(self, name="", type="", org="", phone=""):
+    def __init__(self, name="", type="", org="", phone="", authority=""):
         self.name = name
         self.type = type
         self.org = org
         self.phone = phone
+        self.authority = authority
 
 class PartyManager:
     def __init__(self):
         self.plaintiffs = [] # List of PartyInfo
         self.defendants = [] # List of PartyInfo
+        self.third_parties = [] # List of PartyInfo
 
     def add_party(self, party_type, data):
         """
-        party_type: 0 for Plaintiff, 1 for Defendant
+        party_type: 0 for plaintiff, 1 for defendant, 2 for third party
         data: PartyInfo instance
         """
         if party_type == 0:
             self.plaintiffs.append(data)
+        elif party_type == 2:
+            self.third_parties.append(data)
         else:
             self.defendants.append(data)
 
@@ -503,6 +578,7 @@ class RentalCaseModel(CaseTemplate):
         self.demand_record = ""
         self.payment_status = None
         self.defendant_obligations = ""
+        self.defendant_obligation_rows = []
         # ``None`` means the user has not classified the contract status.
         self.lease_status = None
         self.termination_date = ""
@@ -535,7 +611,19 @@ class RentalCaseModel(CaseTemplate):
         text = (self.defendant_obligations or "").strip()
         if text and text[-1] not in "。！？.!?":
             text += "。"
-        return text
+        structured = []
+        for party, row in zip(self.party_manager.defendants, self.defendant_obligation_rows):
+            if not row["capacity"] or not row["duty"]:
+                continue
+            segments = [f"签约身份：{row['capacity']}", f"义务类型：{row['duty']}"]
+            if row["scope"]:
+                segments.append(f"义务范围：{row['scope']}")
+            if row["rent_share"]:
+                segments.append(f"主张承担的欠租份额：{row['rent_share']}元")
+            structured.append(f"{party.name}（{'，'.join(segments)}）。")
+        if text and structured:
+            structured.append(f"补充说明：{text}")
+        return "".join(structured) or text
 
     def render_claims(self):
         claims = []

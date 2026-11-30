@@ -1,85 +1,8 @@
 # File: utils/security_check.py
-# Purpose: Advisory offline status check and best-effort in-process cleanup
+# Purpose: Best-effort in-process cleanup of sensitive case fields
 # Encoding: UTF-8
 
-import platform
-import subprocess
-
-
-class NetworkStatus:
-    """Advisory network-route detection results.
-
-    This is a lightweight hint, not a system-level isolation mechanism.
-    """
-
-    ONLINE = "online"
-    OFFLINE = "offline"
-    UNKNOWN = "unknown"
-
-
 class SecurityGuard:
-    def __init__(self):
-        self.status = NetworkStatus.UNKNOWN
-        self.is_offline = False
-
-    def _set(self, status):
-        self.status = status
-        self.is_offline = (status == NetworkStatus.OFFLINE)
-        return status
-
-    @staticmethod
-    def _has_default_route_windows(output):
-        for line in output.splitlines():
-            parts = line.split()
-            if len(parts) >= 2 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
-                return True
-        return False
-
-    @staticmethod
-    def _has_default_route_unix(output):
-        for line in output.splitlines():
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if stripped.startswith("default") or stripped.startswith("0.0.0.0"):
-                return True
-        return False
-
-    def check_network_status(self):
-        """Return an advisory :class:`NetworkStatus` for the default route.
-
-        Only three honest outcomes are reported:
-
-        * ``ONLINE``  - a default network route was detected.
-        * ``OFFLINE`` - no default route was detected.
-        * ``UNKNOWN`` - the check could not be completed (command missing,
-          non-zero exit, or unexpected output).
-
-        A failed check is reported as ``UNKNOWN`` and is never presented as a
-        verified offline state.
-        """
-        try:
-            if platform.system().lower() == "windows":
-                output = subprocess.check_output(
-                    ["route", "print", "0.0.0.0"],
-                    text=True,
-                    stderr=subprocess.DEVNULL,
-                )
-                if self._has_default_route_windows(output):
-                    return self._set(NetworkStatus.ONLINE)
-                return self._set(NetworkStatus.OFFLINE)
-
-            output = subprocess.check_output(
-                ["netstat", "-rn"],
-                text=True,
-                stderr=subprocess.DEVNULL,
-            )
-            if self._has_default_route_unix(output):
-                return self._set(NetworkStatus.ONLINE)
-            return self._set(NetworkStatus.OFFLINE)
-        except Exception:
-            return self._set(NetworkStatus.UNKNOWN)
-
     @staticmethod
     def wipe_memory(model):
         """Best-effort overwrite of sensitive model strings in this process.
@@ -93,27 +16,23 @@ class SecurityGuard:
         if not model:
             return
 
-        # Wipe plaintiff
-        if hasattr(model, 'party_manager'):
-            for p in model.party_manager.plaintiffs:
-                p.name = "X" * len(p.name) if p.name else ""
-                p.id_number = "X" * len(p.id_number) if p.id_number else ""
-                p.address = "X" * len(p.address) if p.address else ""
-                p.phone = "X" * len(p.phone) if p.phone else ""
-                if hasattr(p, 'legal_representative'):
-                    p.legal_representative = "X" * len(p.legal_representative) if p.legal_representative else ""
-                if hasattr(p, 'credit_code'):
-                    p.credit_code = "X" * len(p.credit_code) if p.credit_code else ""
+        def mask(record, fields):
+            for key in fields:
+                value = getattr(record, key, None)
+                if isinstance(value, str):
+                    setattr(record, key, "X" * len(value))
 
-            for d in model.party_manager.defendants:
-                d.name = "X" * len(d.name) if d.name else ""
-                d.id_number = "X" * len(d.id_number) if d.id_number else ""
-                d.address = "X" * len(d.address) if d.address else ""
-                d.phone = "X" * len(d.phone) if d.phone else ""
-                if hasattr(d, 'legal_representative'):
-                    d.legal_representative = "X" * len(d.legal_representative) if d.legal_representative else ""
-                if hasattr(d, 'credit_code'):
-                    d.credit_code = "X" * len(d.credit_code) if d.credit_code else ""
+        if hasattr(model, 'party_manager'):
+            from models.case_model import OPTIONAL_PARTY_FIELDS
+
+            for group in ("plaintiffs", "defendants", "third_parties"):
+                for party in getattr(model.party_manager, group, ()):
+                    mask(party, (
+                        "name", "id_number", "address", "phone", "legal_representative",
+                        "credit_code", "gender", "birth_date", "ethnicity", "occupation",
+                        *OPTIONAL_PARTY_FIELDS,
+                    ))
+        mask(getattr(model, "agent", None), ("name", "type", "org", "phone", "authority"))
 
         # Wipe claims
         if hasattr(model, 'principal_amount'):
@@ -186,6 +105,8 @@ class SecurityGuard:
             "lease_end",
             "monthly_rent",
             "payment_cycle",
+            "defendant_obligations",
+            "defendant_obligation_rows",
             "arrears_start",
             "arrears_end",
             "arrears_amount",
