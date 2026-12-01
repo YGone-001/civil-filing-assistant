@@ -8,6 +8,8 @@ data based suggested-row markers."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -17,7 +19,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from views.theme import COLOR_SUGGESTED_ROW_BG, DANGER_BUTTON, INFO_LABEL, SECONDARY_BUTTON
+from drafts.schema import MAX_EVIDENCE_ROWS
+from views.theme import (
+    COLOR_SUGGESTED_ROW_BG,
+    DANGER_BUTTON,
+    INFO_LABEL,
+    SECTION_BOX,
+    SECONDARY_BUTTON,
+    SPACING_MD,
+    SPACING_SM,
+)
 from views.widgets import content_column
 from views.pages.base import _TitledPage
 
@@ -52,7 +63,7 @@ class EvidencePage(_TitledPage):
         self.add_row_btn = QPushButton("添加证据")
         self.add_row_btn.setObjectName(SECONDARY_BUTTON)
         self.add_row_btn.setAccessibleName("添加证据行")
-        self.add_row_btn.clicked.connect(self.add_row)
+        self.add_row_btn.clicked.connect(self._on_add_blank_row)
         self.remove_row_btn = QPushButton("删除选中行")
         self.remove_row_btn.setObjectName(DANGER_BUTTON)
         self.remove_row_btn.setAccessibleName("删除选中的证据行")
@@ -71,6 +82,36 @@ class EvidencePage(_TitledPage):
         btn_widget = QWidget()
         btn_widget.setLayout(btn_layout)
         layout.addWidget(btn_widget)
+
+        self.linked_candidates_box = QGroupBox("关联证据候选（按补充诉讼请求提示）")
+        self.linked_candidates_box.setObjectName(SECTION_BOX)
+        linked_layout = QVBoxLayout(self.linked_candidates_box)
+        linked_layout.setContentsMargins(SPACING_MD, SPACING_SM, SPACING_MD, SPACING_MD)
+        linked_layout.setSpacing(SPACING_SM)
+
+        self.linked_candidates_hint = QLabel(
+            "以下证据根据当前案由及已填补充请求提示，请勾选后点击“添加选中关联证据”主动加入清单（不会自动修改已有行）："
+        )
+        self.linked_candidates_hint.setObjectName(INFO_LABEL)
+        self.linked_candidates_hint.setWordWrap(True)
+        linked_layout.addWidget(self.linked_candidates_hint)
+
+        self._linked_candidate_layout = QVBoxLayout()
+        self._linked_candidate_layout.setSpacing(SPACING_SM)
+        linked_layout.addLayout(self._linked_candidate_layout)
+
+        linked_btn_row = QHBoxLayout()
+        self.add_linked_btn = QPushButton("添加选中关联证据")
+        self.add_linked_btn.setObjectName(SECONDARY_BUTTON)
+        self.add_linked_btn.setAccessibleName("添加选中的关联证据")
+        self.add_linked_btn.clicked.connect(self.add_selected_linked_candidates)
+        linked_btn_row.addWidget(self.add_linked_btn)
+        linked_btn_row.addStretch(1)
+        linked_layout.addLayout(linked_btn_row)
+
+        self._linked_candidate_checks = []
+        self.linked_candidates_box.setVisible(False)
+        layout.addWidget(self.linked_candidates_box)
 
         self.table = QTableWidget(0, 2)
         self.table.setHorizontalHeaderLabels(["证据名称", "证明目的"])
@@ -104,6 +145,7 @@ class EvidencePage(_TitledPage):
         self.USER_EXPLICITLY_CLEARED = "USER_EXPLICITLY_CLEARED"
         self._loaded_case_type = None
         self._stashed_rows = {}
+        self._stashed_states = {}
         self._case_state = {}
         self._loading_rows = False
         self.table.itemChanged.connect(self._on_item_changed)
@@ -125,13 +167,18 @@ class EvidencePage(_TitledPage):
                         [(name, target) for name, target, _ in current] != expected
                     ):
                         self._reload_suggested_rows(case_type, expected)
+                self.refresh_linked_candidates(case_type)
                 return
             if self._loaded_case_type is not None:
-                # Switching category: stash the current rows under their own
-                # category so nothing leaks into the new one and edits remain
-                # recoverable when the user switches back this session.
+                # Switching category: stash the current rows and their original
+                # state under their own category so untouched suggestions are
+                # never falsely marked as user-modified.
                 self._stashed_rows[self._loaded_case_type] = self._collect_rows()
+                self._stashed_states[self._loaded_case_type] = self._case_state.get(
+                    self._loaded_case_type, self.NOT_INITIALIZED
+                )
             self._load_case_evidence(case_type)
+            self.refresh_linked_candidates(case_type)
         except Exception:
             return
 
@@ -205,13 +252,26 @@ class EvidencePage(_TitledPage):
             self.table.setRowCount(0)
             self._suggested_count = 0
             self._set_case_description(case_type)
-            stashed = self._stashed_rows.get(case_type)
+            stashed = self._stashed_rows.pop(case_type, None)
+            saved_state = self._stashed_states.pop(case_type, None)
             if stashed is not None:
+                if saved_state is None:
+                    saved_state = self._case_state.get(
+                        case_type,
+                        self.USER_EXPLICITLY_CLEARED if not stashed else self.USER_MODIFIED,
+                    )
+                if saved_state == self.INITIALIZED_WITH_SUGGESTIONS:
+                    for name, target in self._default_evidence_for_case(case_type):
+                        self.add_row(name, target, suggested=True, auto_edit=False)
+                    self._case_state[case_type] = (
+                        self.INITIALIZED_WITH_SUGGESTIONS
+                        if self.table.rowCount()
+                        else self.NOT_INITIALIZED
+                    )
+                    return
                 for name, target, suggested in stashed:
                     self.add_row(name, target, suggested=suggested, auto_edit=False)
-                self._case_state[case_type] = (
-                    self.USER_EXPLICITLY_CLEARED if not stashed else self.USER_MODIFIED
-                )
+                self._case_state[case_type] = saved_state
                 return
             for name, target in self._default_evidence_for_case(case_type):
                 self.add_row(name, target, suggested=True, auto_edit=False)
@@ -269,6 +329,7 @@ class EvidencePage(_TitledPage):
             self._case_state[self._loaded_case_type] = self.USER_EXPLICITLY_CLEARED
         else:
             self._case_state[self._loaded_case_type] = self.USER_MODIFIED
+        self._sync_linked_candidate_states()
 
     def get_case_state(self, case_type=None):
         """Return the recorded evidence state for a category (tests/introspection)."""
@@ -280,6 +341,133 @@ class EvidencePage(_TitledPage):
         self._suggested_count = 0
         if self._loaded_case_type is not None:
             self._case_state[self._loaded_case_type] = self.USER_EXPLICITLY_CLEARED
+        self._sync_linked_candidate_states()
+
+    def _on_add_blank_row(self):
+        """Add an empty row from the UI button while respecting the draft row limit."""
+        from views import dialogs
+
+        if self.table.rowCount() >= MAX_EVIDENCE_ROWS:
+            dialogs.warning(
+                self,
+                "证据行数已达上限",
+                f"证据清单最多保存 {MAX_EVIDENCE_ROWS} 行，当前已达上限，无法继续添加。",
+            )
+            return
+        self.add_row()
+
+    _EXTRA_CLAIMS_FIELD_BY_CASE = {
+        "loan": "loan_extra_claims",
+        "contract": "c_extra_claims",
+        "property": "p_extra_claims",
+        "labor": "l_extra_claims",
+        "divorce": "d_extra_claims",
+        "rental": "r_extra_claims",
+    }
+
+    def _extra_claims_for_case(self, case_type):
+        wizard = self.wizard()
+        field_name = self._EXTRA_CLAIMS_FIELD_BY_CASE.get(case_type)
+        if wizard is None or not field_name:
+            return ""
+        return str(wizard.field(field_name) or "")
+
+    def _existing_evidence_names(self):
+        return {name.strip() for name, _, _ in self._collect_rows() if name.strip()}
+
+    def _sync_linked_candidate_states(self):
+        if not self._linked_candidate_checks:
+            return
+        existing_names = self._existing_evidence_names()
+        for checkbox, name, target in self._linked_candidate_checks:
+            if name.strip() in existing_names:
+                checkbox.setText(f"{name}（已在清单中） — {target}")
+                checkbox.setChecked(False)
+                checkbox.setEnabled(False)
+            else:
+                checkbox.setText(f"{name} — {target}")
+                checkbox.setEnabled(True)
+
+    def refresh_linked_candidates(self, case_type=None):
+        """Recompute linked evidence candidates for *case_type* and its extra claims."""
+        from utils.evidence_library import EvidenceLibrary
+
+        resolved_case_type = case_type or self._loaded_case_type
+        if not resolved_case_type and self.wizard() is not None:
+            resolved_case_type = self.wizard().field("case_type")
+
+        while self._linked_candidate_layout.count():
+            item = self._linked_candidate_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._linked_candidate_checks = []
+
+        candidates = EvidenceLibrary.get_linked_evidence_candidates(
+            resolved_case_type, self._extra_claims_for_case(resolved_case_type)
+        )
+        if not candidates:
+            self.linked_candidates_box.setVisible(False)
+            return
+
+        for name, target in candidates:
+            checkbox = QCheckBox(f"{name} — {target}")
+            checkbox.setAccessibleName(f"关联候选证据：{name}")
+            self._linked_candidate_layout.addWidget(checkbox)
+            self._linked_candidate_checks.append((checkbox, name, target))
+
+        self._sync_linked_candidate_states()
+        self.linked_candidates_box.setVisible(True)
+
+    def add_selected_linked_candidates(self):
+        """Add checked linked-evidence candidates as confirmed rows within the row limit."""
+        from views import dialogs
+
+        selected = [
+            (name, target)
+            for checkbox, name, target in self._linked_candidate_checks
+            if checkbox.isEnabled() and checkbox.isChecked()
+        ]
+        if not selected:
+            dialogs.information(self, "提示", "请先勾选需要添加的关联证据。")
+            return 0
+
+        existing_names = self._existing_evidence_names()
+        unique_selected = []
+        seen = set(existing_names)
+        for name, target in selected:
+            clean_name = name.strip()
+            if clean_name in seen:
+                continue
+            seen.add(clean_name)
+            unique_selected.append((name, target))
+
+        if not unique_selected:
+            self._sync_linked_candidate_states()
+            dialogs.information(self, "提示", "所选关联证据已在清单中，无需重复添加。")
+            return 0
+
+        remaining = MAX_EVIDENCE_ROWS - self.table.rowCount()
+        if remaining <= 0:
+            dialogs.warning(
+                self,
+                "证据行数已达上限",
+                f"证据清单最多保存 {MAX_EVIDENCE_ROWS} 行，当前已达上限，无法继续添加。",
+            )
+            return 0
+
+        to_add = unique_selected[:remaining]
+        for name, target in to_add:
+            self.add_row(name, target, suggested=False, auto_edit=False)
+        self._sync_linked_candidate_states()
+
+        if len(unique_selected) > remaining:
+            dialogs.warning(
+                self,
+                "部分未添加",
+                f"证据清单最多保存 {MAX_EVIDENCE_ROWS} 行，已添加 {remaining} 行，其余候选因达到上限未添加。",
+            )
+        return len(to_add)
 
     def add_row(self, name="", target="", suggested=False, auto_edit=True):
         """Append a row and optionally start editing the first cell.
@@ -400,19 +588,27 @@ class EvidencePage(_TitledPage):
         and a page that still holds its library suggestions all render as an
         empty table in some situations but must be restored differently.
 
-        Rows belonging to a *different* category are never reported: switching
-        the case type without visiting this page again leaves the previous
-        category's rows in the table, and those must not travel into the new
-        case's draft.
+        When the user switches back to a category that already has cached
+        evidence without revisiting this page before saving, the snapshot reads
+        that category's stashed rows and state. Unvisited categories still
+        report ``NOT_INITIALIZED`` so rows never leak across categories.
         """
-        if self._loaded_case_type != case_type:
+        if self._loaded_case_type == case_type:
+            raw_rows = self._collect_rows()
+            state = self._case_state.get(case_type, self.NOT_INITIALIZED)
+        elif case_type in self._stashed_rows:
+            raw_rows = self._stashed_rows[case_type]
+            state = self._stashed_states.get(
+                case_type, self._case_state.get(case_type, self.NOT_INITIALIZED)
+            )
+        else:
             return {"state": self.NOT_INITIALIZED, "rows": []}
         rows = [
             {"name": name, "target": target, "suggested": suggested}
-            for name, target, suggested in self._collect_rows()
+            for name, target, suggested in raw_rows
         ]
         return {
-            "state": self._case_state.get(case_type, self.NOT_INITIALIZED),
+            "state": state,
             "rows": rows,
         }
 
@@ -432,6 +628,7 @@ class EvidencePage(_TitledPage):
         self._loading_rows = True
         try:
             self._stashed_rows = {}
+            self._stashed_states = {}
             self.table.setRowCount(0)
             self._suggested_count = 0
             self._set_case_description(case_type)
@@ -447,3 +644,4 @@ class EvidencePage(_TitledPage):
             self._case_state[case_type] = state
         finally:
             self._loading_rows = False
+            self.refresh_linked_candidates(case_type)

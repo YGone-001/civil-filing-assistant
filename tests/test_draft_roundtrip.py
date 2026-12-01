@@ -633,6 +633,94 @@ def test_evidence_from_another_category_never_leaks(qapp, tmp_path):
     assert not any("借条" in name for name in names)
 
 
+def test_cached_evidence_snapshot_survives_switch_back_without_revisit(
+    qapp, tmp_path, dialog_recorder
+):
+    """Switch loan -> contract (visit evidence) -> loan (do NOT revisit), then save."""
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.evidence_page
+    page.table.item(0, 0).setText("缓存中的借条（测试）")
+    page.add_row("缓存补充证据（测试）", "证明借款事实", auto_edit=False)
+    expected_rows = page._collect_rows()
+
+    select_case(wizard, "contract")
+    page.initializePage()
+    assert "买卖合同/采购单/订单" in [n for n, _ in page.get_evidence_items()]
+
+    # Switch back to loan without revisiting EvidencePage, then save immediately.
+    select_case(wizard, "loan")
+    _save(wizard, tmp_path / "cached_modified.cfdraft")
+    restored, _, document, _ = _restore(tmp_path / "cached_modified.cfdraft")
+
+    assert document.case_type == "loan"
+    assert document.evidence_state == page.USER_MODIFIED
+    assert restored.evidence_page.get_case_state("loan") == page.USER_MODIFIED
+    assert restored.evidence_page._collect_rows() == expected_rows
+
+
+def test_cached_cleared_and_untouched_snapshots_preserve_exact_states(
+    qapp, tmp_path, dialog_recorder
+):
+    # Case 1: explicitly cleared loan evidence cached across switch stays cleared.
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.evidence_page
+    page.table.selectAll()
+    page.remove_selected_rows()
+    assert page.get_case_state("loan") == page.USER_EXPLICITLY_CLEARED
+
+    select_case(wizard, "contract")
+    page.initializePage()
+    select_case(wizard, "loan")
+    _save(wizard, tmp_path / "cached_cleared.cfdraft")
+    restored_cleared, _, doc_cleared, _ = _restore(tmp_path / "cached_cleared.cfdraft")
+
+    assert doc_cleared.evidence_state == page.USER_EXPLICITLY_CLEARED
+    assert doc_cleared.evidence_rows == ()
+    assert restored_cleared.evidence_page.table.rowCount() == 0
+    restored_cleared.evidence_page.initializePage()
+    assert restored_cleared.evidence_page.table.rowCount() == 0
+
+    # Case 2: browsing loan -> contract -> loan without edits stays INITIALIZED_WITH_SUGGESTIONS.
+    wizard2, _ = make_wizard()
+    prepare_case(wizard2, "loan")
+    select_case(wizard2, "contract")
+    wizard2.evidence_page.initializePage()
+    select_case(wizard2, "loan")
+    _save(wizard2, tmp_path / "cached_untouched.cfdraft")
+    restored_untouched, _, doc_untouched, _ = _restore(tmp_path / "cached_untouched.cfdraft")
+
+    assert doc_untouched.evidence_state == page.INITIALIZED_WITH_SUGGESTIONS
+    assert restored_untouched.evidence_page.get_case_state("loan") == (
+        page.INITIALIZED_WITH_SUGGESTIONS
+    )
+
+
+def test_linked_candidate_recomputes_on_draft_reopen(qapp, tmp_path):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    wizard.loan_claim_page.extra_claims.setPlainText(
+        "判令被告支付原告律师费人民币4500.00元（依据：借款协议约定）；"
+    )
+    wizard.evidence_page.initializePage()
+    assert wizard.evidence_page.linked_candidates_box.isHidden() is False
+
+    _save(wizard, tmp_path / "linked_unadded.cfdraft", resume_page="evidence")
+    restored, _, _, _ = _restore(tmp_path / "linked_unadded.cfdraft")
+    assert restored.evidence_page.linked_candidates_box.isHidden() is False
+    cb, _, _ = restored.evidence_page._linked_candidate_checks[0]
+    assert cb.isEnabled() is True
+
+    cb.setChecked(True)
+    assert restored.evidence_page.add_selected_linked_candidates() == 1
+    _save(restored, tmp_path / "linked_added.cfdraft", resume_page="evidence")
+    restored2, _, _, _ = _restore(tmp_path / "linked_added.cfdraft")
+    assert restored2.evidence_page.linked_candidates_box.isHidden() is False
+    cb2, _, _ = restored2.evidence_page._linked_candidate_checks[0]
+    assert cb2.isEnabled() is False
+
+
 # --------------------------------------------------------------------------- #
 # Resume behaviour
 # --------------------------------------------------------------------------- #

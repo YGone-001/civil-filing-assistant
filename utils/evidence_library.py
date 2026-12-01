@@ -1,3 +1,20 @@
+import re
+
+LAWYER_FEE_QUICK_CLAIM_PATTERN = re.compile(
+    r"^判令.+支付原告律师费人民币\d{1,12}(?:\.\d{1,2})?元（依据：.+）[；;。]?$"
+)
+LAWYER_FEE_LINKED_EVIDENCE = (
+    "委托代理合同、律师费发票及付款凭证",
+    "证明原告因本案实际委托律师并支出律师费的事实及金额。",
+)
+_LAWYER_FEE_LINKED_CASE_TYPES = frozenset({"loan", "contract"})
+
+
+def is_lawyer_fee_quick_claim(line):
+    """Return True when *line* matches a quick-filled lawyer-fee claim entry."""
+    return bool(LAWYER_FEE_QUICK_CLAIM_PATTERN.match(str(line or "").strip()))
+
+
 class EvidenceLibrary:
     @staticmethod
     def get_default_evidence(case_type, *, include_child_support=False):
@@ -55,3 +72,18 @@ class EvidenceLibrary:
             ("履行凭证/对账材料", "证明履行情况、欠款（或损失）金额。"),
             ("催告材料", "证明催告事实及对方仍未履行。"),
         ]
+
+    @staticmethod
+    def get_linked_evidence_candidates(case_type, extra_claims_text):
+        """Return linked evidence candidates matched by confirmed quick claims.
+
+        Only pilot categories (``loan`` / ``contract``) and explicit quick-fill
+        lawyer-fee statements trigger candidates; bare keywords or negative
+        statements must not trigger suggestions.
+        """
+        if case_type not in _LAWYER_FEE_LINKED_CASE_TYPES:
+            return []
+        lines = str(extra_claims_text or "").splitlines()
+        if any(is_lawyer_fee_quick_claim(line) for line in lines):
+            return [LAWYER_FEE_LINKED_EVIDENCE]
+        return []

@@ -12,8 +12,11 @@ row index. All data is fictional.
 
 import os
 
+from drafts import schema
 from helpers import docx_all_text, make_wizard, prepare_case, select_case, set_parties
 from presenters.model_builder import build_case_model
+from utils.evidence_library import EvidenceLibrary
+from views.draft_io import apply_draft, capture_draft, has_meaningful_session
 
 EXPECTED_SUGGESTIONS = {
     "loan": ("借条/借款协议", "银行转账凭证/现金收据", "催款聊天记录/通话录音/催告函"),
@@ -287,3 +290,199 @@ def test_divorce_child_support_suggestion_tracks_input_and_respects_user_state(
     page.initializePage()
     assert page.table.rowCount() == 0
     assert page.get_case_state() == page.USER_EXPLICITLY_CLEARED
+
+
+def test_browsing_loan_contract_loan_does_not_mark_evidence_modified(qapp):
+    wizard, _ = make_wizard()
+    page = _init(wizard, "loan")
+    assert page.get_case_state("loan") == page.INITIALIZED_WITH_SUGGESTIONS
+
+    _init(wizard, "contract")
+    assert page.get_case_state("contract") == page.INITIALIZED_WITH_SUGGESTIONS
+
+    _init(wizard, "loan")
+    assert page.get_case_state("loan") == page.INITIALIZED_WITH_SUGGESTIONS
+    assert page.has_user_evidence() is False
+    assert has_meaningful_session(wizard) is False
+    assert page._suggested_count == len(EXPECTED_SUGGESTIONS["loan"])
+
+
+def test_all_four_evidence_states_survive_category_switches(qapp, dialog_recorder):
+    wizard, _ = make_wizard()
+    page = wizard.evidence_page
+    assert page.get_case_state("property") is None
+
+    # loan -> untouched suggestions
+    _init(wizard, "loan")
+    assert page.get_case_state("loan") == page.INITIALIZED_WITH_SUGGESTIONS
+
+    # contract -> user modified
+    _init(wizard, "contract")
+    page.add_row("买卖补充证据（测试）", "证明履约", auto_edit=False)
+    assert page.get_case_state("contract") == page.USER_MODIFIED
+
+    # divorce -> explicitly cleared
+    _init(wizard, "divorce")
+    _delete_all(page, dialog_recorder)
+    assert page.get_case_state("divorce") == page.USER_EXPLICITLY_CLEARED
+
+    # Switching back preserves each category's exact state without leaking.
+    _init(wizard, "loan")
+    assert page.get_case_state("loan") == page.INITIALIZED_WITH_SUGGESTIONS
+    assert tuple(_names(page)) == EXPECTED_SUGGESTIONS["loan"]
+
+    _init(wizard, "contract")
+    assert page.get_case_state("contract") == page.USER_MODIFIED
+    assert "买卖补充证据（测试）" in _names(page)
+
+    _init(wizard, "divorce")
+    assert page.get_case_state("divorce") == page.USER_EXPLICITLY_CLEARED
+    assert page.table.rowCount() == 0
+
+
+def test_linked_evidence_candidates_require_explicit_opt_in_and_recompute(
+    qapp, monkeypatch, tmp_path, dialog_recorder
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(os.path, "expanduser", lambda *a, **k: str(home))
+
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan", with_evidence=False)
+    page = wizard.evidence_page
+    linked_name = "委托代理合同、律师费发票及付款凭证"
+
+    # Bare keyword or negative statement must not trigger candidates.
+    wizard.loan_claim_page.extra_claims.setPlainText("暂不主张律师费；仅提示需请律师。")
+    page.initializePage()
+    assert page.linked_candidates_box.isHidden() is True
+
+    # Quick-filled lawyer-fee claim triggers candidate without auto-adding to table.
+    wizard.loan_claim_page.extra_claims.setPlainText(
+        "判令被告支付原告律师费人民币5000.00元（依据：借款协议约定）；"
+    )
+    page.initializePage()
+    assert page.linked_candidates_box.isHidden() is False
+    assert linked_name not in _names(page)
+
+    # Going back and removing the claim recomputes and hides the candidate.
+    wizard.loan_claim_page.extra_claims.setPlainText("")
+    page.initializePage()
+    assert page.linked_candidates_box.isHidden() is True
+
+    # Switching to contract with a quick claim shows candidate; switching to rental hides it.
+    select_case(wizard, "contract")
+    wizard.contract_claim_page.extra_claims.setPlainText(
+        "判令被告支付原告律师费人民币6000.00元（依据：双方合同约定）；"
+    )
+    page.initializePage()
+    assert page.linked_candidates_box.isHidden() is False
+
+    select_case(wizard, "rental")
+    wizard.rental_claim_page.extra_claims.setPlainText(
+        "判令被告支付原告律师费人民币6000.00元（依据：双方合同约定）；"
+    )
+    page.initializePage()
+    assert page.linked_candidates_box.isHidden() is True
+
+    # Switch back to loan with lawyer-fee claim, explicitly clear table, and verify
+    # re-entry stays empty until user checks and adds the candidate.
+    select_case(wizard, "loan")
+    wizard.loan_claim_page.extra_claims.setPlainText(
+        "判令被告支付原告律师费人民币5000.00元（依据：借款协议约定）；"
+    )
+    page.initializePage()
+    _delete_all(page, dialog_recorder)
+    assert page.table.rowCount() == 0
+    assert page.linked_candidates_box.isHidden() is False
+    page.initializePage()
+    assert page.table.rowCount() == 0
+
+    # User explicitly checks and adds the linked candidate.
+    checkbox, _, _ = page._linked_candidate_checks[0]
+    assert checkbox.isEnabled() is True
+    checkbox.setChecked(True)
+    added = page.add_selected_linked_candidates()
+    assert added == 1
+    assert _names(page) == [linked_name]
+    assert page._is_suggested_row(0) is False
+    assert checkbox.isEnabled() is False
+
+    # Adding again does not create duplicates.
+    checkbox.setChecked(True)
+    assert page.add_selected_linked_candidates() == 0
+    assert _names(page) == [linked_name]
+
+    # Confirmed linked evidence exports to DOCX.
+    presenter.on_wizard_accepted()
+    docs = sorted((home / "Desktop").rglob("*.docx"))
+    evidence_doc = next(d for d in docs if "证据清单" in d.name)
+    assert linked_name in docx_all_text(evidence_doc)
+
+
+def test_linked_evidence_candidate_deduplicates_against_existing_row_name(qapp):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "contract", with_evidence=False)
+    wizard.contract_claim_page.extra_claims.setPlainText(
+        "判令被告支付原告律师费人民币3000.00元（依据：双方合同约定）；"
+    )
+    page = wizard.evidence_page
+    page.initializePage()
+    page.add_row("委托代理合同、律师费发票及付款凭证", "已有自定义说明", auto_edit=False)
+
+    checkbox, _, _ = page._linked_candidate_checks[0]
+    assert checkbox.isEnabled() is False
+    assert page.add_selected_linked_candidates() == 0
+
+
+def test_linked_evidence_respects_50_row_limit_and_draft_roundtrip(
+    qapp, monkeypatch, dialog_recorder
+):
+    monkeypatch.setattr(
+        EvidenceLibrary,
+        "get_linked_evidence_candidates",
+        staticmethod(
+            lambda case_type, claims: [
+                ("关联候选证据一（测试）", "证明目的1"),
+                ("关联候选证据二（测试）", "证明目的2"),
+            ]
+        ),
+    )
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.evidence_page
+
+    # Fill table up to 49 rows (MAX_EVIDENCE_ROWS - 1).
+    while page.table.rowCount() < schema.MAX_EVIDENCE_ROWS - 1:
+        page.add_row(f"测试证据_{page.table.rowCount() + 1}", "证明目的", auto_edit=False)
+    assert page.table.rowCount() == 49
+
+    # Check both candidates: only 1 may be added to reach 50 rows.
+    for cb, _, _ in page._linked_candidate_checks:
+        cb.setChecked(True)
+    dialog_recorder.clear()
+    added = page.add_selected_linked_candidates()
+    assert added == 1
+    assert page.table.rowCount() == 50
+    assert "关联候选证据一（测试）" in _names(page)
+    assert "关联候选证据二（测试）" not in _names(page)
+    assert any(item["kind"] == "warning" for item in dialog_recorder)
+
+    # At 50 rows, attempting to add row 51 warns and keeps table at 50 rows.
+    dialog_recorder.clear()
+    page._linked_candidate_checks[1][0].setChecked(True)
+    assert page.add_selected_linked_candidates() == 0
+    assert page.table.rowCount() == 50
+    assert any(item["kind"] == "warning" for item in dialog_recorder)
+
+    dialog_recorder.clear()
+    page._on_add_blank_row()
+    assert page.table.rowCount() == 50
+    assert any(item["kind"] == "warning" for item in dialog_recorder)
+
+    # The 50-row table remains valid for draft capture and restore.
+    doc = schema.validate_document(capture_draft(wizard, resume_page="evidence"))
+    restored, _ = make_wizard()
+    apply_draft(restored, doc)
+    assert restored.evidence_page.table.rowCount() == 50

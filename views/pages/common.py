@@ -36,6 +36,10 @@ from models.calculations import (
     format_money,
     parse_decimal,
 )
+from utils.evidence_library import (
+    LAWYER_FEE_QUICK_CLAIM_PATTERN,
+    is_lawyer_fee_quick_claim,
+)
 from views.theme import (
     ERROR_LABEL,
     INFO_LABEL,
@@ -257,9 +261,7 @@ def has_amount_placeholder(text):
 
 
 _STRICT_AMOUNT_PATTERN = re.compile(r"^\d{1,12}(?:\.\d{1,2})?$")
-_LAWYER_FEE_QUICK_CLAIM_PATTERN = re.compile(
-    r"^判令.+支付原告律师费人民币\d{1,12}(?:\.\d{1,2})?元（依据：.+）[；;。]?$"
-)
+_LAWYER_FEE_QUICK_CLAIM_PATTERN = LAWYER_FEE_QUICK_CLAIM_PATTERN
 
 
 def validate_positive_money_amount(raw_text):
@@ -289,11 +291,6 @@ def normalize_extra_claim_line(line):
     """Normalize trailing punctuation to match ``CaseTemplate._normalized_extra_claims``."""
     text = str(line or "").strip().rstrip("；;。")
     return f"{text}；" if text else ""
-
-
-def is_lawyer_fee_quick_claim(line):
-    """Return True when *line* matches a quick-filled lawyer-fee claim entry."""
-    return bool(_LAWYER_FEE_QUICK_CLAIM_PATTERN.match(str(line or "").strip()))
 
 
 def plan_lawyer_fee_claim_update(existing_text, new_claim, *, max_length=LONG_TEXT_LIMIT):
