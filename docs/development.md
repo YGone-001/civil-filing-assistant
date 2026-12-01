@@ -69,7 +69,7 @@ git diff --check
 powershell -ExecutionPolicy Bypass -File .\tools\exe_ui_smoke.ps1
 ```
 
-脚本在演示模式下检查默认借贷、部分还款、仲裁前与非终局裁决四条路径，还会运行打包自检，覆盖草稿保存与恢复和劳动程序九状态切换。生成的测试文件写入临时目录。Windows CI 的检查项见 [工作流](../.github/workflows/ci.yml)。
+脚本在演示模式下检查默认借贷、部分还款、仲裁前与非终局裁决四条路径，还会运行打包自检，覆盖草稿保存与恢复、劳动程序九状态切换以及抚养费 v11 草稿与路由回放。生成的测试文件写入临时目录。Windows CI 的检查项见 [工作流](../.github/workflows/ci.yml)。
 
 ### 组装 Windows 发布 ZIP
 
@@ -102,7 +102,7 @@ SignTool 未加入 PATH 时可用 `-SignToolPath` 指定完整路径。脚本先
 civil-filing-assistant/
 ├── main.py                     # 桌面应用入口
 ├── models/
-│   ├── case_model.py           # 当事人、证据与六类案件模型
+│   ├── case_model.py           # 当事人、法定代理人、证据与七类案件模型
 │   ├── calculations.py         # 金额、月份与日期计算
 │   └── validation.py           # 共享字段校验
 ├── presenters/
@@ -126,6 +126,7 @@ civil-filing-assistant/
 │   └── pages/                  # 欢迎页、案由、当事人、案情、证据与导出
 ├── utils/
 │   ├── batch_manager.py        # 输出目录、文件名与批量导出
+│   ├── child_support_security.py # 抚养费纠纷准入门禁评估
 │   ├── doc_generator.py        # Word 排版与保存
 │   ├── document_preview.py     # 文书预览
 │   ├── evidence_library.py     # 证据建议
