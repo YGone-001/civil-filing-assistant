@@ -21,14 +21,24 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QRadioButton,
     QVBoxLayout,
     QWidget,
 )
-from views.theme import REMINDER_LABEL, WARNING_LABEL
+from views.theme import (
+    INFO_LABEL,
+    REMINDER_LABEL,
+    SECTION_BOX,
+    SECONDARY_BUTTON,
+    SPACING_MD,
+    SPACING_SM,
+    WARNING_LABEL,
+)
 from views.pages.base import _TitledPage
 from views.pages.common import (
     _decimal_validator,
@@ -53,9 +63,20 @@ from utils.labor_security import (
     PROCEDURE_NOT_ACCEPTED,
     PROCEDURE_NOT_APPLIED,
     REFUSAL_GROUND_LABELS,
+    ROLE_EMPLOYEE,
     ROLE_LABELS,
     LaborProcedureGuard,
     evaluate_labor_eligibility,
+)
+
+
+EMPLOYEE_WAGE_EVIDENCE_TIPS = (
+    "【欠薪举证核对清单（仅页面参考，不写入导出文书）】\n"
+    "1. 劳动关系材料：劳动合同、入职通知、工牌/工作证、考勤或排班记录、工作沟通记录、社保/个税缴纳记录等。\n"
+    "2. 工资期间与标准：核对入职及离职（或截止）日期、约定月工资标准、欠薪月份区间及加班时间记录。\n"
+    "3. 工资发放凭证：工资条、银行发薪流水、微信/支付宝转账记录或用人单位出具的结算凭证。\n"
+    "4. 已有催讨记录：向用人单位催要工资的聊天记录、短信、邮件、通话录音或书面催告材料。\n"
+    "5. 用人单位掌握的材料：如考勤表、工资台账、员工花名册等由用人单位保管，可在自行整理证据时注明“该材料由用人单位掌握”及具体线索。"
 )
 
 
@@ -228,6 +249,33 @@ class LaborClaimPage(_TitledPage):
 
         arbitration.addRow("", self.arbitration_hint)
         arbitration.addRow("", self.procedure_warning)
+
+        # Collapsible page-only checklist for confirmed eligible employees.
+        self.employee_evidence_tips_panel = QGroupBox("欠薪举证提示（员工侧参考）")
+        self.employee_evidence_tips_panel.setObjectName(SECTION_BOX)
+        tips_layout = QVBoxLayout(self.employee_evidence_tips_panel)
+        tips_layout.setContentsMargins(SPACING_MD, SPACING_SM, SPACING_MD, SPACING_MD)
+        tips_layout.setSpacing(SPACING_SM)
+
+        tips_header = QHBoxLayout()
+        self.employee_evidence_tips_toggle = QPushButton("展开欠薪举证核对清单")
+        self.employee_evidence_tips_toggle.setObjectName(SECONDARY_BUTTON)
+        self.employee_evidence_tips_toggle.setCheckable(True)
+        self.employee_evidence_tips_toggle.setChecked(False)
+        self.employee_evidence_tips_toggle.setAccessibleName("展开或收起员工欠薪举证核对清单")
+        self.employee_evidence_tips_toggle.toggled.connect(self._on_evidence_tips_toggled)
+        tips_header.addWidget(self.employee_evidence_tips_toggle)
+        tips_header.addStretch(1)
+        tips_layout.addLayout(tips_header)
+
+        self.employee_evidence_tips_body = QLabel(EMPLOYEE_WAGE_EVIDENCE_TIPS)
+        self.employee_evidence_tips_body.setObjectName(INFO_LABEL)
+        self.employee_evidence_tips_body.setWordWrap(True)
+        self.employee_evidence_tips_body.setVisible(False)
+        tips_layout.addWidget(self.employee_evidence_tips_body)
+
+        self.employee_evidence_tips_panel.setVisible(False)
+        root.addWidget(self.employee_evidence_tips_panel)
 
         # --- 二、劳动关系基本事实 -------------------------------------------
         basic = _section(root, "二、劳动关系基本事实")
@@ -477,7 +525,18 @@ class LaborClaimPage(_TitledPage):
             _set_status(self.arbitration_hint, "")
             self.procedure_warning.setText(eligibility.warning)
             self.procedure_warning.setVisible(bool(eligibility.warning))
+        show_tips = self.get_labor_role() == ROLE_EMPLOYEE and bool(eligibility.eligible)
+        self.employee_evidence_tips_panel.setVisible(show_tips)
+        if not show_tips and self.employee_evidence_tips_toggle.isChecked():
+            self.employee_evidence_tips_toggle.setChecked(False)
         self.completeChanged.emit()
+
+    def _on_evidence_tips_toggled(self, checked):
+        expanded = bool(checked)
+        self.employee_evidence_tips_body.setVisible(expanded)
+        self.employee_evidence_tips_toggle.setText(
+            "收起欠薪举证核对清单" if expanded else "展开欠薪举证核对清单"
+        )
 
     def isComplete(self):
         if not super().isComplete():

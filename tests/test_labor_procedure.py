@@ -27,12 +27,14 @@ import pytest
 from PySide6.QtWidgets import QWizard
 
 from helpers import (
+    docx_all_text,
     fill_case_facts,
     make_wizard,
     prepare_case,
     select_case,
     set_labor_non_final_award,
 )
+from utils.document_preview import build_complaint_text
 from utils.labor_security import (
     GROUND_NOT_LABOR_DISPUTE,
     GROUND_NO_JURISDICTION,
@@ -1087,3 +1089,118 @@ def test_not_applied_requires_the_commission_and_role(qapp):
 
     page.arb_commission.setText(COMMISSION)
     assert page._conditional_issue() == ""
+
+
+def test_employee_evidence_tips_visibility_and_collapse_across_roles_and_states(qapp):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "labor")
+    page = wizard.labor_claim_page
+    page.initializePage()
+
+    # Unconfirmed role must keep tips panel hidden even when procedure fields are filled.
+    fresh, _ = make_wizard()
+    select_case(fresh, "labor")
+    fresh_page = fresh.labor_claim_page
+    _select(fresh_page, PROCEDURE_NOT_APPLIED)
+    fresh_page.arb_commission.setText(COMMISSION)
+    assert fresh_page.get_labor_role() is None
+    assert fresh_page.employee_evidence_tips_panel.isHidden() is True
+
+    # Eligible pre-arbitration employee shows panel collapsed by default and toggles cleanly.
+    _select(page, PROCEDURE_NOT_APPLIED)
+    page._role_buttons[ROLE_EMPLOYEE].setChecked(True)
+    page.arb_commission.setText(COMMISSION)
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    assert page.employee_evidence_tips_toggle.isChecked() is False
+    assert page.employee_evidence_tips_body.isHidden() is True
+    assert "展开" in page.employee_evidence_tips_toggle.text()
+
+    page.employee_evidence_tips_toggle.click()
+    assert page.employee_evidence_tips_toggle.isChecked() is True
+    assert page.employee_evidence_tips_body.isHidden() is False
+    assert "收起" in page.employee_evidence_tips_toggle.text()
+    tips_text = page.employee_evidence_tips_body.text()
+    for keyword in (
+        "劳动关系材料",
+        "工资期间与标准",
+        "工资条",
+        "银行发薪流水",
+        "催讨记录",
+        "用人单位掌握",
+    ):
+        assert keyword in tips_text
+
+    page.employee_evidence_tips_toggle.click()
+    assert page.employee_evidence_tips_body.isHidden() is True
+
+    # Eligible post-arbitration employee shows panel and allows expanding.
+    _select(page, PROCEDURE_NON_FINAL_AWARD)
+    page.arb_receipt_date.setText("2024-06-01")
+    page.court_name.setText("北京市朝阳区人民法院")
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    page.employee_evidence_tips_toggle.click()
+    assert page.employee_evidence_tips_body.isHidden() is False
+
+    # Switching to employer hides and collapses the panel.
+    page._role_buttons[ROLE_EMPLOYER].setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is True
+    assert page.employee_evidence_tips_toggle.isChecked() is False
+    assert page.employee_evidence_tips_body.isHidden() is True
+
+    # Back to employee, but company-form plaintiff contradicts employee role -> hidden & collapsed.
+    page._role_buttons[ROLE_EMPLOYEE].setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    page.employee_evidence_tips_toggle.click()
+    assert page.employee_evidence_tips_body.isHidden() is False
+    wizard.party_page.plaintiff_widgets[0]["is_company"].setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is True
+    assert page.employee_evidence_tips_toggle.isChecked() is False
+
+    # Restoring natural-person plaintiff re-shows panel; ineligible procedure hides it.
+    wizard.party_page.plaintiff_widgets[0]["is_company"].setChecked(False)
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    for blocked_state in (
+        PROCEDURE_APPLICATION_PENDING,
+        PROCEDURE_MEDIATION_EFFECTIVE,
+        PROCEDURE_OTHER_OR_UNCERTAIN,
+    ):
+        _select(page, blocked_state)
+        assert page.employee_evidence_tips_panel.isHidden() is True
+
+
+def test_employee_evidence_tips_never_enter_arbitration_complaint_or_evidence_docs(
+    qapp, monkeypatch, tmp_path
+):
+    from presenters.model_builder import build_case_model
+
+    for idx, state in enumerate((PROCEDURE_NOT_APPLIED, PROCEDURE_NON_FINAL_AWARD), 1):
+        desktop = _redirect_desktop(monkeypatch, tmp_path / f"home_{idx}")
+        wizard, presenter = make_wizard()
+        prepare_case(wizard, "labor")
+        page = wizard.labor_claim_page
+        _select(page, state)
+        page._role_buttons[ROLE_EMPLOYEE].setChecked(True)
+        page.arb_commission.setText(COMMISSION)
+        if state == PROCEDURE_NON_FINAL_AWARD:
+            page.arb_receipt_date.setText("2024-06-01")
+        wizard.evidence_page.confirm_all_suggestions()
+
+        # Expand the checklist and validate draft v10 remains valid.
+        assert page.employee_evidence_tips_panel.isHidden() is False
+        page.employee_evidence_tips_toggle.click()
+        assert page.employee_evidence_tips_body.isHidden() is False
+        schema.validate_document(capture_draft(wizard, "labor_claim"))
+
+        model = build_case_model(wizard)
+        preview = build_complaint_text(model)
+        assert "欠薪举证核对清单" not in preview
+        assert "该材料由用人单位掌握" not in preview
+
+        presenter.on_wizard_accepted()
+        docs = sorted(desktop.rglob("*.docx"))
+        expected_count = 2 if state == PROCEDURE_NOT_APPLIED else 3
+        assert len(docs) == expected_count
+        for doc_path in docs:
+            doc_text = docx_all_text(doc_path)
+            assert "欠薪举证核对清单" not in doc_text
+            assert "该材料由用人单位掌握" not in doc_text
