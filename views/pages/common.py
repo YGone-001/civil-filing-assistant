@@ -14,6 +14,8 @@ import re
 from PySide6.QtCore import QRegularExpression, Qt
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -27,8 +29,17 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from drafts.schema import LONG_TEXT_LIMIT
+from models.calculations import (
+    CalculationError,
+    MAX_MONETARY_OPERAND,
+    format_money,
+    parse_decimal,
+)
 from views.theme import (
+    ERROR_LABEL,
     INFO_LABEL,
+    PRIMARY_BUTTON,
     REMINDER_LABEL,
     SECTION_BOX,
     SECONDARY_BUTTON,
@@ -245,7 +256,232 @@ def has_amount_placeholder(text):
     return bool(text and _AMOUNT_PLACEHOLDER_PATTERN.search(text))
 
 
-def add_supplement_section(page, root, field_prefix):
+_STRICT_AMOUNT_PATTERN = re.compile(r"^\d{1,12}(?:\.\d{1,2})?$")
+_LAWYER_FEE_QUICK_CLAIM_PATTERN = re.compile(
+    r"^判令.+支付原告律师费人民币\d{1,12}(?:\.\d{1,2})?元（依据：.+）[；;。]?$"
+)
+
+
+def validate_positive_money_amount(raw_text):
+    """Validate a complete positive monetary amount with up to 2 decimal places."""
+    text = "" if raw_text is None else str(raw_text).strip()
+    if not text:
+        return None, "请输入律师费金额。"
+    if not _STRICT_AMOUNT_PATTERN.match(text):
+        return None, "金额格式不正确，请输入正数（最多12位整数和2位小数）。"
+    try:
+        value = parse_decimal(text, "律师费金额")
+    except CalculationError:
+        return None, "金额格式不正确，请输入正数（最多12位整数和2位小数）。"
+    if value is None or value <= 0:
+        return None, "律师费金额必须大于 0。"
+    if value > MAX_MONETARY_OPERAND:
+        return None, "律师费金额超出支持范围（最多12位整数和2位小数）。"
+    return format_money(value), ""
+
+
+def format_lawyer_fee_claim(liable_party, formatted_amount, basis_text):
+    """Format the single-line lawyer-fee claim inserted into ``extra_claims``."""
+    return f"判令{liable_party}支付原告律师费人民币{formatted_amount}元（依据：{basis_text}）；"
+
+
+def normalize_extra_claim_line(line):
+    """Normalize trailing punctuation to match ``CaseTemplate._normalized_extra_claims``."""
+    text = str(line or "").strip().rstrip("；;。")
+    return f"{text}；" if text else ""
+
+
+def is_lawyer_fee_quick_claim(line):
+    """Return True when *line* matches a quick-filled lawyer-fee claim entry."""
+    return bool(_LAWYER_FEE_QUICK_CLAIM_PATTERN.match(str(line or "").strip()))
+
+
+def plan_lawyer_fee_claim_update(existing_text, new_claim, *, max_length=LONG_TEXT_LIMIT):
+    """Plan how *new_claim* should be merged into *existing_text* safely."""
+    existing = existing_text or ""
+    lines = existing.splitlines()
+    new_norm = normalize_extra_claim_line(new_claim)
+    for line in lines:
+        if normalize_extra_claim_line(line) == new_norm:
+            return {"action": "duplicate", "text": existing, "matched_line": ""}
+
+    for index, line in enumerate(lines):
+        if is_lawyer_fee_quick_claim(line):
+            updated_lines = list(lines)
+            updated_lines[index] = new_claim
+            replaced_text = "\n".join(updated_lines)
+            if len(replaced_text) > max_length:
+                return {"action": "too_long", "text": existing, "matched_line": line.strip()}
+            return {"action": "replace", "text": replaced_text, "matched_line": line.strip()}
+
+    if not existing.strip():
+        appended_text = new_claim
+    else:
+        appended_text = f"{existing.rstrip(chr(10)).rstrip(chr(13))}\n{new_claim}"
+    if len(appended_text) > max_length:
+        return {"action": "too_long", "text": existing, "matched_line": ""}
+    return {"action": "append", "text": appended_text, "matched_line": ""}
+
+
+class LawyerFeeQuickDialog(QDialog):
+    """Modal helper dialog for filling a single lawyer-fee claim into ``extra_claims``."""
+
+    def __init__(self, case_type, defendant_names=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("律师费快捷填写（试点）")
+        self.setMinimumWidth(460)
+        self.generated_claim = ""
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(SPACING_LG, SPACING_LG, SPACING_LG, SPACING_LG)
+        layout.setSpacing(SPACING_MD)
+
+        intro = QLabel(
+            "将根据您确认的责任主体、金额和依据生成一条补充诉讼请求，写入“其他诉讼请求”。"
+            "律师费是否支持以及具体金额由法院结合合同约定与实际情况认定。"
+        )
+        intro.setObjectName(INFO_LABEL)
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        form = QFormLayout()
+        form.setSpacing(SPACING_MD)
+
+        self.party_combo = QComboBox()
+        names = [str(name or "").strip() for name in (defendant_names or [])]
+        self.multi_defendant_hint = QLabel("")
+        self.multi_defendant_hint.setObjectName(INFO_LABEL)
+        self.multi_defendant_hint.setWordWrap(True)
+        self.multi_defendant_hint.setVisible(False)
+        if len(names) >= 2:
+            self.party_combo.addItem("请选择责任主体（无法明确请取消并手动填写）", "")
+            for idx, name in enumerate(names, 1):
+                if name:
+                    value = name if name.startswith("被告") else f"被告{name}"
+                    self.party_combo.addItem(f"被告：{name}", value)
+                else:
+                    self.party_combo.addItem(f"被告{idx}", f"被告{idx}")
+            self.party_combo.addItem("被告方（需自行核对各自承担方式）", "被告方")
+            self.multi_defendant_hint.setText(
+                "当前存在多名被告：如各被告承担方式尚未明确，可点击“取消”并在“其他诉讼请求”中自行填写。"
+            )
+            self.multi_defendant_hint.setVisible(True)
+        else:
+            self.party_combo.addItem("被告", "被告")
+
+        self.amount_edit = QLineEdit()
+        _decimal_validator(self.amount_edit)
+        self.amount_edit.setPlaceholderText("单位：元，如 5000")
+
+        self.basis_combo = QComboBox()
+        if case_type == "loan":
+            self.basis_combo.addItem("依据借款协议/借条约定", "借款协议约定")
+        else:
+            self.basis_combo.addItem("依据双方买卖合同约定", "双方合同约定")
+        self.basis_combo.addItem("其他具体依据（请下方填写）", "other")
+
+        self.basis_detail_edit = QLineEdit()
+        self.basis_detail_edit.setPlaceholderText(
+            "选填具体条款（如合同第X条）；选择“其他具体依据”时必填"
+        )
+
+        form.addRow("责任主体:", self.party_combo)
+        form.addRow("主张金额(元):", self.amount_edit)
+        form.addRow("主张依据:", self.basis_combo)
+        form.addRow("具体依据说明:", self.basis_detail_edit)
+        _set_form_accessibility(form)
+        layout.addLayout(form)
+        layout.addWidget(self.multi_defendant_hint)
+
+        self.error_label = QLabel("")
+        self.error_label.setObjectName(ERROR_LABEL)
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch(1)
+        self.cancel_btn = QPushButton("取消")
+        self.cancel_btn.setObjectName(SECONDARY_BUTTON)
+        self.cancel_btn.clicked.connect(self.reject)
+        self.submit_btn = QPushButton("填入请求")
+        self.submit_btn.setObjectName(PRIMARY_BUTTON)
+        self.submit_btn.setDefault(True)
+        self.submit_btn.clicked.connect(self._on_submit)
+        btn_row.addWidget(self.cancel_btn)
+        btn_row.addWidget(self.submit_btn)
+        layout.addLayout(btn_row)
+
+        self.party_combo.currentIndexChanged.connect(lambda *_: _set_status(self.error_label, ""))
+        self.basis_combo.currentIndexChanged.connect(lambda *_: _set_status(self.error_label, ""))
+        self.amount_edit.textChanged.connect(lambda *_: _set_status(self.error_label, ""))
+        self.basis_detail_edit.textChanged.connect(lambda *_: _set_status(self.error_label, ""))
+
+    def _on_submit(self):
+        party_data = self.party_combo.currentData()
+        if not party_data:
+            _set_status(
+                self.error_label,
+                "多被告情形请先明确责任主体；如无法明确承担方式，请点击“取消”并在“其他诉讼请求”框内自行填写。",
+            )
+            self.party_combo.setFocus()
+            return
+
+        formatted_amount, amount_error = validate_positive_money_amount(self.amount_edit.text())
+        if amount_error:
+            _set_status(self.error_label, amount_error)
+            self.amount_edit.setFocus()
+            return
+
+        basis_kind = self.basis_combo.currentData()
+        detail = self.basis_detail_edit.text().strip()
+        if basis_kind == "other":
+            if not detail:
+                _set_status(self.error_label, "请填写具体的律师费主张依据。")
+                self.basis_detail_edit.setFocus()
+                return
+            basis_text = detail
+        else:
+            basis_text = detail or basis_kind
+
+        self.generated_claim = format_lawyer_fee_claim(party_data, formatted_amount, basis_text)
+        self.accept()
+
+
+def apply_lawyer_fee_quick_claim(parent, claims_edit, claim_text):
+    """Apply a generated lawyer-fee claim to *claims_edit* with dedup, confirm & bound checks."""
+    from views import dialogs
+
+    plan = plan_lawyer_fee_claim_update(
+        claims_edit.toPlainText(),
+        claim_text,
+        max_length=LONG_TEXT_LIMIT,
+    )
+    action = plan["action"]
+    if action == "duplicate":
+        dialogs.information(parent, "提示", "补充请求中已存在相同条目，无需重复添加。")
+        return False
+    if action == "too_long":
+        dialogs.warning(
+            parent,
+            "超出长度限制",
+            f"写入后“其他诉讼请求”将超过草稿保存上限（{LONG_TEXT_LIMIT} 字），已保留原有内容。",
+        )
+        return False
+    if action == "replace":
+        if not dialogs.confirm(
+            parent,
+            "替换已有律师费请求",
+            f"检测到已有同类律师费请求：\n{plan['matched_line']}\n\n是否替换为新填写的内容？（其余手写请求将保留）",
+            positive="替换该条",
+            destructive=True,
+        ):
+            return False
+    claims_edit.setPlainText(plan["text"])
+    return True
+
+
+def add_supplement_section(page, root, field_prefix, *, enable_lawyer_fee_quick_fill=False):
     """Append the optional user-supplied claim/fact section to a claim page.
 
     The section is deliberately separate from the structured inputs: generated
@@ -305,6 +541,36 @@ def add_supplement_section(page, root, field_prefix):
     hint.setWordWrap(True)
 
     layout.addWidget(claims_label)
+    if enable_lawyer_fee_quick_fill:
+        case_type = "loan" if field_prefix == "loan" else "contract"
+        quick_row = QHBoxLayout()
+        quick_row.setContentsMargins(0, 0, 0, 0)
+        lawyer_fee_btn = QPushButton("快捷填写：律师费")
+        lawyer_fee_btn.setObjectName(SECONDARY_BUTTON)
+        lawyer_fee_btn.setAccessibleName("快捷填写律师费诉讼请求")
+        quick_row.addWidget(lawyer_fee_btn)
+        quick_row.addStretch(1)
+        quick_widget = QWidget()
+        quick_widget.setLayout(quick_row)
+        layout.addWidget(quick_widget)
+
+        def _open_lawyer_fee_quick_fill():
+            defendant_names = []
+            wizard = page.wizard() if hasattr(page, "wizard") else None
+            if wizard is not None and hasattr(wizard, "party_page"):
+                party_data = wizard.party_page.get_party_data()
+                defendant_names = [
+                    str(item.get("name", "") or "").strip()
+                    for item in party_data.get("defendants", [])
+                ]
+            dialog = LawyerFeeQuickDialog(case_type, defendant_names=defendant_names, parent=page)
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.generated_claim:
+                apply_lawyer_fee_quick_claim(page, claims_edit, dialog.generated_claim)
+
+        lawyer_fee_btn.clicked.connect(_open_lawyer_fee_quick_fill)
+        page.lawyer_fee_quick_btn = lawyer_fee_btn
+        page._open_lawyer_fee_quick_fill = _open_lawyer_fee_quick_fill
+
     layout.addWidget(claims_edit)
     layout.addWidget(claims_placeholder_hint)
     layout.addWidget(facts_label)

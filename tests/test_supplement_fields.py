@@ -4,7 +4,9 @@
 
 import pytest
 from docx import Document
-from PySide6.QtWidgets import QPlainTextEdit
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QDialog, QPlainTextEdit
 
 from drafts import schema
 from helpers import make_wizard, prepare_case
@@ -12,8 +14,15 @@ from models.case_model import LoanCaseModel
 from presenters.model_builder import build_case_model
 from utils.doc_generator import DocumentGenerator
 from utils.document_preview import build_complaint_html, build_complaint_text
+from views import dialogs
 from views.draft_io import apply_draft, capture_draft
-from views.pages.common import find_amount_placeholders, has_amount_placeholder
+from views.pages.common import (
+    LawyerFeeQuickDialog,
+    apply_lawyer_fee_quick_claim,
+    find_amount_placeholders,
+    has_amount_placeholder,
+    validate_positive_money_amount,
+)
 
 
 @pytest.mark.parametrize(
@@ -217,3 +226,202 @@ def test_placeholder_reminder_is_non_blocking_and_tracks_both_fields(qapp, tmp_p
     restored_page.extra_facts.setPlainText("详见附件evidence_01.pdf。")
     assert restored_page.extra_claims_placeholder_hint.isHidden() is True
     assert restored_page.extra_facts_placeholder_hint.isHidden() is True
+
+
+def test_lawyer_fee_quick_fill_pilot_scope_is_limited_to_loan_and_contract(qapp):
+    wizard, _ = make_wizard()
+    assert hasattr(wizard.loan_claim_page, "lawyer_fee_quick_btn")
+    assert hasattr(wizard.contract_claim_page, "lawyer_fee_quick_btn")
+    for attr in (
+        "property_claim_page",
+        "labor_claim_page",
+        "divorce_claim_page",
+        "rental_claim_page",
+    ):
+        assert not hasattr(getattr(wizard, attr), "lawyer_fee_quick_btn")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "   ",
+        "0",
+        "0.00",
+        "1.",
+        ".5",
+        "-100",
+        "+100",
+        "100.123",
+        "1000000000000",
+        "1e3",
+        "五千",
+    ],
+)
+def test_lawyer_fee_amount_validation_rejects_invalid_values(raw):
+    formatted, err = validate_positive_money_amount(raw)
+    assert formatted is None
+    assert err
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("1", "1.00"),
+        ("5000", "5000.00"),
+        ("5000.5", "5000.50"),
+        ("5000.50", "5000.50"),
+        ("0.01", "0.01"),
+        ("999999999999.99", "999999999999.99"),
+    ],
+)
+def test_lawyer_fee_amount_validation_accepts_positive_values(raw, expected):
+    formatted, err = validate_positive_money_amount(raw)
+    assert formatted == expected
+    assert err == ""
+
+
+def test_lawyer_fee_dialog_labels_validation_cancel_and_esc(qapp):
+    dialog = LawyerFeeQuickDialog("loan")
+    assert dialog.submit_btn.text() == "填入请求"
+    assert dialog.cancel_btn.text() == "取消"
+    assert dialog.error_label.isHidden() is True
+
+    # Invalid/incomplete submission stays open and leaves generated_claim empty.
+    for bad in ("", "0", "1.", "100.123"):
+        dialog.amount_edit.setText(bad)
+        dialog.submit_btn.click()
+        assert dialog.generated_claim == ""
+        assert dialog.error_label.isHidden() is False
+
+    # Other basis requires explicit detail.
+    dialog.amount_edit.setText("5000")
+    dialog.basis_combo.setCurrentIndex(dialog.basis_combo.findData("other"))
+    dialog.basis_detail_edit.setText("   ")
+    dialog.submit_btn.click()
+    assert dialog.generated_claim == ""
+    assert "依据" in dialog.error_label.text()
+
+    # Esc and Cancel both reject without modifying generated_claim.
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert dialog.result() == QDialog.DialogCode.Rejected
+    assert dialog.generated_claim == ""
+
+    dialog2 = LawyerFeeQuickDialog("contract")
+    dialog2.amount_edit.setText("3000")
+    dialog2.cancel_btn.click()
+    assert dialog2.result() == QDialog.DialogCode.Rejected
+    assert dialog2.generated_claim == ""
+
+
+def test_lawyer_fee_dialog_handles_multi_defendant_selection(qapp):
+    dialog = LawyerFeeQuickDialog("contract", defendant_names=["甲公司（测试）", "乙公司（测试）"])
+    assert dialog.multi_defendant_hint.isHidden() is False
+    # Unselected multi-defendant must not accept.
+    dialog.amount_edit.setText("8000")
+    dialog.submit_btn.click()
+    assert dialog.generated_claim == ""
+    assert "责任主体" in dialog.error_label.text()
+
+    # Selecting a specific defendant generates a targeted claim.
+    idx = dialog.party_combo.findData("被告甲公司（测试）")
+    assert idx > 0
+    dialog.party_combo.setCurrentIndex(idx)
+    dialog.basis_detail_edit.setText("《买卖合同》第8.2条")
+    dialog.submit_btn.click()
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert (
+        dialog.generated_claim
+        == "判令被告甲公司（测试）支付原告律师费人民币8000.00元（依据：《买卖合同》第8.2条）；"
+    )
+
+
+def test_lawyer_fee_quick_fill_dedup_replace_limit_and_roundtrip(
+    qapp, monkeypatch, tmp_path, dialog_recorder
+):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.loan_claim_page
+
+    # Cancel in quick-fill dialog leaves existing extra_claims untouched.
+    page.extra_claims.setPlainText("判令被告承担本案保全费1200元")
+    monkeypatch.setattr(
+        LawyerFeeQuickDialog,
+        "exec",
+        lambda self: QDialog.DialogCode.Rejected,
+    )
+    page.lawyer_fee_quick_btn.click()
+    assert page.extra_claims.toPlainText() == "判令被告承担本案保全费1200元"
+
+    # Quick-fill appends a new entry via the real button callback.
+    def _accept_5000(self):
+        self.amount_edit.setText("5000")
+        self._on_submit()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(LawyerFeeQuickDialog, "exec", _accept_5000)
+    page.lawyer_fee_quick_btn.click()
+    expected_5000 = "判令被告支付原告律师费人民币5000.00元（依据：借款协议约定）；"
+    assert page.extra_claims.toPlainText() == f"判令被告承担本案保全费1200元\n{expected_5000}"
+
+    # Duplicate entry (even with different trailing punctuation) is deduplicated.
+    dialog_recorder.clear()
+    page.extra_claims.setPlainText(
+        "判令被告承担本案保全费1200元\n判令被告支付原告律师费人民币5000.00元（依据：借款协议约定）。"
+    )
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, expected_5000) is False
+    assert any(item["kind"] == "information" for item in dialog_recorder)
+    assert page.extra_claims.toPlainText().count("律师费") == 1
+
+    # Different amount prompts replacement: declining preserves original text.
+    updated_8000 = "判令被告支付原告律师费人民币8000.00元（依据：借款协议第5条）；"
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **kw: False)
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, updated_8000) is False
+    assert "5000.00" in page.extra_claims.toPlainText()
+    assert "8000.00" not in page.extra_claims.toPlainText()
+
+    # Confirming replacement updates only the lawyer-fee line and keeps handwritten lines.
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **kw: True)
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, updated_8000) is True
+    assert page.extra_claims.toPlainText() == f"判令被告承担本案保全费1200元\n{updated_8000}"
+
+    # Exceeding schema LONG_TEXT_LIMIT preserves original text so draft remains valid.
+    dialog_recorder.clear()
+    near_limit = "手写请求：" + ("测" * (schema.LONG_TEXT_LIMIT - 10))
+    page.extra_claims.setPlainText(near_limit)
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, updated_8000) is False
+    assert page.extra_claims.toPlainText() == near_limit
+    assert any(item["kind"] == "warning" for item in dialog_recorder)
+    schema.validate_document(capture_draft(wizard, resume_page="loan_claim"))
+
+    # Contract page quick-fill survives draft round-trip, preview, and DOCX before cost claim.
+    wizard_c, _ = make_wizard()
+    prepare_case(wizard_c, "contract")
+    contract_page = wizard_c.contract_claim_page
+
+    def _accept_contract_6000(self):
+        self.amount_edit.setText("6000")
+        self.basis_detail_edit.setText("买卖合同第10条")
+        self._on_submit()
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(LawyerFeeQuickDialog, "exec", _accept_contract_6000)
+    contract_page.lawyer_fee_quick_btn.click()
+    expected_contract = "判令被告支付原告律师费人民币6000.00元（依据：买卖合同第10条）；"
+    assert contract_page.extra_claims.toPlainText() == expected_contract
+
+    doc = schema.validate_document(capture_draft(wizard_c, resume_page="contract_claim"))
+    restored, _ = make_wizard()
+    apply_draft(restored, doc)
+    assert restored.contract_claim_page.extra_claims.toPlainText() == expected_contract
+
+    model = build_case_model(restored)
+    preview_text = build_complaint_text(model)
+    preview_html = build_complaint_html(model)
+    assert preview_text.index(expected_contract) < preview_text.index("本案诉讼费由被告承担")
+    assert preview_html.index(expected_contract) < preview_html.index("本案诉讼费由被告承担")
+
+    out_path = tmp_path / "contract_lawyer_fee.docx"
+    DocumentGenerator().export_complaint(model, str(out_path))
+    exported = "\n".join(p.text for p in Document(str(out_path)).paragraphs)
+    assert exported.index(expected_contract) < exported.index("本案诉讼费由被告承担")

@@ -181,7 +181,7 @@ class ContractClaimPage(_TitledPage):
         amounts.addRow(self.calc_help)
         add_facts_examples_button(self, amounts)
 
-        add_supplement_section(self, root, "c")
+        add_supplement_section(self, root, "c", enable_lawyer_fee_quick_fill=True)
 
         # --- 四、建议管辖法院 ------------------------------------------------
         court = _section(root, "四、建议管辖法院")

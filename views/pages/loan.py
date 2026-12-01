@@ -198,7 +198,7 @@ class LoanClaimPage(_TitledPage):
         demand.addRow("", self.cond_hint)
         add_facts_examples_button(self, demand)
 
-        add_supplement_section(self, root, "loan")
+        add_supplement_section(self, root, "loan", enable_lawyer_fee_quick_fill=True)
 
         # --- 四、建议管辖法院 ------------------------------------------------
         court = _section(root, "四、建议管辖法院")

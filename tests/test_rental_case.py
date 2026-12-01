@@ -8,6 +8,7 @@ from drafts import schema
 from helpers import make_wizard, prepare_case
 from presenters.model_builder import build_case_model
 from utils.doc_generator import DocumentGenerator
+from utils.document_preview import build_complaint_html, build_complaint_text
 from utils.evidence_library import EvidenceLibrary
 from views.draft_io import apply_draft, capture_draft
 
@@ -252,3 +253,40 @@ def test_multiple_defendants_require_obligation_description(qapp):
 
     assert page.isComplete() is False
     assert "多名被告" in page.cond_hint.text()
+
+
+def test_single_and_multi_defendant_rental_keep_extra_claims_before_litigation_cost(
+    qapp, tmp_path
+):
+    extra_claim = "判令赔偿房屋修复费用人民币2000元"
+
+    # Single defendant: "本案诉讼费由被告承担。" stays last.
+    wizard_single, _ = make_wizard()
+    prepare_case(wizard_single, "rental")
+    wizard_single.rental_claim_page.extra_claims.setPlainText(extra_claim)
+    single_model = build_case_model(wizard_single)
+    single_claims = single_model.all_claims()
+    assert single_claims[-1] == "本案诉讼费由被告承担。"
+    assert single_claims.index(f"{extra_claim}；") < len(single_claims) - 1
+
+    # Multiple defendants: "本案诉讼费由被告方承担。" also stays last in model, preview, and DOCX.
+    wizard_multi, _ = make_wizard()
+    prepare_case(wizard_multi, "rental", defendants=TWO_DEFENDANTS)
+    page_multi = wizard_multi.rental_claim_page
+    page_multi.defendant_obligations.setPlainText("被告1与被告2共同承担租赁合同义务。")
+    page_multi.extra_claims.setPlainText(extra_claim)
+    multi_model = build_case_model(wizard_multi)
+
+    multi_claims = multi_model.all_claims()
+    assert multi_claims[-1] == "本案诉讼费由被告方承担。"
+    assert multi_claims.index(f"{extra_claim}；") < len(multi_claims) - 1
+
+    preview_text = build_complaint_text(multi_model)
+    preview_html = build_complaint_html(multi_model)
+    assert preview_text.index(f"{extra_claim}；") < preview_text.index("本案诉讼费由被告方承担。")
+    assert preview_html.index(f"{extra_claim}；") < preview_html.index("本案诉讼费由被告方承担。")
+
+    docx_path = tmp_path / "rental_multi_extra.docx"
+    DocumentGenerator().export_complaint(multi_model, str(docx_path))
+    exported = "\n".join(p.text for p in Document(str(docx_path)).paragraphs)
+    assert exported.index(f"{extra_claim}；") < exported.index("本案诉讼费由被告方承担。")

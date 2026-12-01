@@ -192,6 +192,7 @@ class CaseTemplate:
     #: claims are inserted before it so it stays last, as court templates
     #: conventionally place the litigation-cost request at the end.
     LITIGATION_COST_CLAIM = "本案诉讼费由被告承担。"
+    LITIGATION_COST_CLAIMS = (LITIGATION_COST_CLAIM, "本案诉讼费由被告方承担。")
 
     def __init__(self):
         self.case_type_name = "未命名案由"
@@ -233,7 +234,7 @@ class CaseTemplate:
         extras = self._normalized_extra_claims()
         if not extras:
             return claims
-        if claims and claims[-1] == self.LITIGATION_COST_CLAIM:
+        if claims and claims[-1] in self.LITIGATION_COST_CLAIMS:
             return claims[:-1] + extras + [claims[-1]]
         return claims + extras
 
