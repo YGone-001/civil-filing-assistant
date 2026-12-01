@@ -218,7 +218,7 @@ class RentalClaimPage(_TitledPage):
         self._obligation_total.setWordWrap(True)
         multiple.addRow(self._obligation_total)
 
-        add_supplement_section(self, root, "r")
+        add_supplement_section(self, root, "r", enable_lawyer_fee_quick_fill=True)
 
         # --- 五、建议管辖法院 ------------------------------------------------
         court = _section(root, "五、建议管辖法院")

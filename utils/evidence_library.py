@@ -7,7 +7,7 @@ LAWYER_FEE_LINKED_EVIDENCE = (
     "委托代理合同、律师费发票及付款凭证",
     "证明原告因本案实际委托律师并支出律师费的事实及金额。",
 )
-_LAWYER_FEE_LINKED_CASE_TYPES = frozenset({"loan", "contract", "property"})
+_LAWYER_FEE_LINKED_CASE_TYPES = frozenset({"loan", "contract", "property", "rental"})
 
 
 def is_lawyer_fee_quick_claim(line):
@@ -77,9 +77,9 @@ class EvidenceLibrary:
     def get_linked_evidence_candidates(case_type, extra_claims_text):
         """Return linked evidence candidates matched by confirmed quick claims.
 
-        Only pilot categories (``loan`` / ``contract`` / ``property``) and explicit quick-fill
-        lawyer-fee statements trigger candidates; bare keywords or negative
-        statements must not trigger suggestions.
+        Only pilot categories (``loan`` / ``contract`` / ``property`` / ``rental``)
+        and explicit quick-fill lawyer-fee statements trigger candidates; bare
+        keywords or negative statements must not trigger suggestions.
         """
         if case_type not in _LAWYER_FEE_LINKED_CASE_TYPES:
             return []

@@ -343,6 +343,8 @@ class LawyerFeeQuickDialog(QDialog):
         )
         if case_type == "property":
             intro_text += "请先确认《物业服务合同》中确有律师费承担约定。"
+        elif case_type == "rental":
+            intro_text += "请先确认《房屋租赁合同》中确有律师费承担约定。"
         intro = QLabel(intro_text)
         intro.setObjectName(INFO_LABEL)
         intro.setWordWrap(True)
@@ -358,15 +360,16 @@ class LawyerFeeQuickDialog(QDialog):
         self.multi_defendant_hint.setObjectName(INFO_LABEL)
         self.multi_defendant_hint.setWordWrap(True)
         self.multi_defendant_hint.setVisible(False)
+        strict_case = case_type in ("property", "rental")
         if len(names) >= 2:
             self.party_combo.addItem("请选择责任主体（无法明确请取消并手动填写）", "")
             for idx, name in enumerate(names, 1):
                 if name:
                     value = name if name.startswith("被告") else f"被告{name}"
                     self.party_combo.addItem(f"被告：{name}", value)
-                elif case_type != "property":
+                elif not strict_case:
                     self.party_combo.addItem(f"被告{idx}", f"被告{idx}")
-            if case_type != "property":
+            if not strict_case:
                 self.party_combo.addItem("被告方（需自行核对各自承担方式）", "被告方")
             self.multi_defendant_hint.setText(
                 "当前存在多名被告：如各被告承担方式尚未明确，可点击“取消”并在“其他诉讼请求”中自行填写。"
@@ -384,16 +387,22 @@ class LawyerFeeQuickDialog(QDialog):
             self.basis_combo.addItem("依据借款协议/借条约定", "借款协议约定")
         elif case_type == "property":
             self.basis_combo.addItem("依据物业服务合同约定", "物业服务合同约定")
+        elif case_type == "rental":
+            self.basis_combo.addItem("依据房屋租赁合同约定", "房屋租赁合同约定")
         else:
             self.basis_combo.addItem("依据双方买卖合同约定", "双方合同约定")
         self.basis_combo.addItem("其他具体依据（请下方填写）", "other")
 
         self.basis_detail_edit = QLineEdit()
         self.basis_detail_edit.setPlaceholderText(
-            "请填写具体条款（如第八条）或其他依据" if case_type == "property"
+            "请填写具体条款（如第八条）或其他依据" if strict_case
             else "选填具体条款（如合同第X条）；选择“其他具体依据”时必填"
         )
-        self._requires_specific_basis = case_type == "property"
+        self._requires_specific_basis = strict_case
+        self._contract_keyword = (
+            "物业服务合同" if case_type == "property"
+            else ("租赁合同" if case_type == "rental" else "")
+        )
 
         form.addRow("责任主体:", self.party_combo)
         form.addRow("主张金额(元):", self.amount_edit)
@@ -456,7 +465,11 @@ class LawyerFeeQuickDialog(QDialog):
                 _set_status(self.error_label, "请填写具体的律师费主张依据。")
                 self.basis_detail_edit.setFocus()
                 return
-            basis_text = detail if "物业服务合同" in detail else f"{basis_kind}（{detail}）"
+            basis_text = (
+                detail
+                if (self._contract_keyword and self._contract_keyword in detail)
+                else f"{basis_kind}（{detail}）"
+            )
         else:
             basis_text = detail or basis_kind
 
@@ -561,7 +574,7 @@ def add_supplement_section(page, root, field_prefix, *, enable_lawyer_fee_quick_
 
     layout.addWidget(claims_label)
     if enable_lawyer_fee_quick_fill:
-        case_type = {"loan": "loan", "c": "contract", "p": "property"}[field_prefix]
+        case_type = {"loan": "loan", "c": "contract", "p": "property", "r": "rental"}[field_prefix]
         quick_row = QHBoxLayout()
         quick_row.setContentsMargins(0, 0, 0, 0)
         lawyer_fee_btn = QPushButton("快捷填写：律师费")

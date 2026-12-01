@@ -370,7 +370,7 @@ def test_linked_evidence_candidates_require_explicit_opt_in_and_recompute(
     page.initializePage()
     assert page.linked_candidates_box.isHidden() is True
 
-    # Switching to contract with a quick claim shows candidate; switching to rental hides it.
+    # Switching to contract with a quick claim shows candidate; switching to divorce hides it.
     select_case(wizard, "contract")
     wizard.contract_claim_page.extra_claims.setPlainText(
         "判令被告支付原告律师费人民币6000.00元（依据：双方合同约定）；"
@@ -378,9 +378,9 @@ def test_linked_evidence_candidates_require_explicit_opt_in_and_recompute(
     page.initializePage()
     assert page.linked_candidates_box.isHidden() is False
 
-    select_case(wizard, "rental")
-    wizard.rental_claim_page.extra_claims.setPlainText(
-        "判令被告支付原告律师费人民币6000.00元（依据：双方合同约定）；"
+    select_case(wizard, "divorce")
+    wizard.divorce_claim_page.extra_claims.setPlainText(
+        "判令被告支付原告律师费人民币6000.00元（依据：双方协议约定）；"
     )
     page.initializePage()
     assert page.linked_candidates_box.isHidden() is True

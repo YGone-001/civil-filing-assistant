@@ -230,15 +230,15 @@ def test_placeholder_reminder_is_non_blocking_and_tracks_both_fields(qapp, tmp_p
     assert restored_page.extra_facts_placeholder_hint.isHidden() is True
 
 
-def test_lawyer_fee_quick_fill_pilot_scope_includes_property(qapp):
+def test_lawyer_fee_quick_fill_pilot_scope_includes_property_and_rental(qapp):
     wizard, _ = make_wizard()
     assert hasattr(wizard.loan_claim_page, "lawyer_fee_quick_btn")
     assert hasattr(wizard.contract_claim_page, "lawyer_fee_quick_btn")
     assert hasattr(wizard.property_claim_page, "lawyer_fee_quick_btn")
+    assert hasattr(wizard.rental_claim_page, "lawyer_fee_quick_btn")
     for attr in (
         "labor_claim_page",
         "divorce_claim_page",
-        "rental_claim_page",
     ):
         assert not hasattr(getattr(wizard, attr), "lawyer_fee_quick_btn")
 
@@ -657,3 +657,51 @@ def test_visitation_dialog_custody_reminder_and_non_1v1_party_block(qapp, monkey
     wizard.party_page.defendant_widgets[0]["is_company"].setChecked(True)
     page.visitation_quick_btn.click()
     assert len(info_calls) == 2
+
+
+def test_rental_lawyer_fee_quick_fill_strict_basis_multi_defendant_and_order(
+    qapp, monkeypatch, tmp_path
+):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "rental")
+    wizard.party_page.add_party_ui(1)
+    wizard.party_page.defendant_widgets[1]["name"].setText("丙（测试）")
+    page = wizard.rental_claim_page
+    page.defendant_obligations.setPlainText("被告乙为承租人，承担租金及违约责任；被告丙为保证人。")
+
+    def fill(dialog):
+        assert "房屋租赁合同" in dialog.intro_label.text()
+        assert dialog.party_combo.findData("被告方") == -1
+        assert "房屋租赁合同" in dialog.basis_combo.itemText(0)
+        dialog.amount_edit.setText("5000")
+        dialog.basis_detail_edit.setText("第十二条")
+        dialog.submit_btn.click()
+        assert dialog.generated_claim == ""  # Multi-defendant requires explicit selection.
+        dialog.party_combo.setCurrentIndex(1)
+        dialog.submit_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(LawyerFeeQuickDialog, "exec", fill)
+    page.lawyer_fee_quick_btn.click()
+    expected = "判令被告乙（测试）支付原告律师费人民币5000.00元（依据：房屋租赁合同约定（第十二条））；"
+    assert page.extra_claims.toPlainText().strip() == expected
+
+    wizard.evidence_page.initializePage()
+    checkbox, name, _ = wizard.evidence_page._linked_candidate_checks[0]
+    assert name == "委托代理合同、律师费发票及付款凭证"
+    checkbox.setChecked(True)
+    assert wizard.evidence_page.add_selected_linked_candidates() == 1
+
+    restored, _ = make_wizard()
+    draft = schema.validate_document(capture_draft(wizard, "rental_claim"))
+    assert draft.schema_version == 10
+    apply_draft(restored, draft)
+    model = build_case_model(restored)
+    preview = build_complaint_text(model)
+    assert preview.index(expected) < preview.index("本案诉讼费由被告方承担。")
+    assert any(name == item[0] for item in restored.evidence_page.get_exportable_evidence_items())
+
+    out_path = tmp_path / "rental_lawyer_fee.docx"
+    DocumentGenerator().export_complaint(model, str(out_path))
+    exported = "\n".join(p.text for p in Document(str(out_path)).paragraphs)
+    assert exported.index(expected) < exported.index("本案诉讼费由被告方承担。")
