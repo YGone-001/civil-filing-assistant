@@ -9,6 +9,8 @@ layout construction used by every claim page. Imported by the page modules
 and re-exported through the ``views/wizard_pages.py`` compatibility facade.
 """
 
+import re
+
 from PySide6.QtCore import QRegularExpression, Qt
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
@@ -27,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 from views.theme import (
     INFO_LABEL,
+    REMINDER_LABEL,
     SECTION_BOX,
     SECONDARY_BUTTON,
     SPACING_LG,
@@ -216,6 +219,32 @@ def add_facts_examples_button(page, form):
     form.addRow("", row)
 
 
+# Explicit money-placeholder patterns in user-supplied supplement fields.
+# Avoid matching ordinary underscores in evidence IDs or filenames (e.g.
+# "证据_1", "attachment_01.pdf", "file_name_元.txt").
+_AMOUNT_PLACEHOLDER_PATTERN = re.compile(
+    r"(?:"
+    r"(?:人民币|RMB|rmb|￥|¥)\s*(?:[Xx×＊*]{2,}|[_＿]{2,}|[□▢]{2,})"
+    r"|"
+    r"(?<![A-Za-z0-9_])(?:[Xx×＊*]{2,}|[_＿]{2,}|[□▢]{2,})\s*(?:万)?元(?![A-Za-z0-9_]|\.[A-Za-z0-9]{1,6}(?![A-Za-z0-9])|器件|素)"
+    r"|"
+    r"[\[【（(]\s*(?:金额|数额|待填|待补|填写金额|具体金额)\s*[\]】）)]\s*(?:万)?元"
+    r")"
+)
+
+
+def find_amount_placeholders(text):
+    """Return all unambiguous money-placeholder spans found in *text*."""
+    if not text:
+        return []
+    return [match.group(0) for match in _AMOUNT_PLACEHOLDER_PATTERN.finditer(text)]
+
+
+def has_amount_placeholder(text):
+    """Return whether *text* contains an unambiguous money placeholder."""
+    return bool(text and _AMOUNT_PLACEHOLDER_PATTERN.search(text))
+
+
 def add_supplement_section(page, root, field_prefix):
     """Append the optional user-supplied claim/fact section to a claim page.
 
@@ -235,11 +264,38 @@ def add_supplement_section(page, root, field_prefix):
         "如：判令被告支付律师费人民币XXX元（请自行核对是否属于本案审理范围）"
     )
     claims_edit.setMaximumHeight(88)
+    claims_placeholder_hint = QLabel("")
+    claims_placeholder_hint.setObjectName(REMINDER_LABEL)
+    claims_placeholder_hint.setWordWrap(True)
+    claims_placeholder_hint.setVisible(False)
 
     facts_label = QLabel("补充事实与理由:")
     facts_edit = QPlainTextEdit()
     facts_edit.setPlaceholderText("可补充结构化字段未覆盖的事实经过或说明。")
     facts_edit.setMaximumHeight(108)
+    facts_placeholder_hint = QLabel("")
+    facts_placeholder_hint.setObjectName(REMINDER_LABEL)
+    facts_placeholder_hint.setWordWrap(True)
+    facts_placeholder_hint.setVisible(False)
+
+    def _refresh_claims_placeholder_hint():
+        msg = (
+            "提醒：检测到疑似未替换的金额占位符，请核对并替换为实际金额（不会阻止保存草稿或导出文书）。"
+            if has_amount_placeholder(claims_edit.toPlainText())
+            else ""
+        )
+        _set_status(claims_placeholder_hint, msg)
+
+    def _refresh_facts_placeholder_hint():
+        msg = (
+            "提醒：补充事实与理由中检测到疑似未替换的金额占位符，请核对并替换为实际金额（不会阻止保存草稿或导出文书）。"
+            if has_amount_placeholder(facts_edit.toPlainText())
+            else ""
+        )
+        _set_status(facts_placeholder_hint, msg)
+
+    claims_edit.textChanged.connect(_refresh_claims_placeholder_hint)
+    facts_edit.textChanged.connect(_refresh_facts_placeholder_hint)
 
     hint = QLabel(
         "说明：补充内容将原样写入文书，不会替换上方按模板生成的请求和事实；"
@@ -250,8 +306,10 @@ def add_supplement_section(page, root, field_prefix):
 
     layout.addWidget(claims_label)
     layout.addWidget(claims_edit)
+    layout.addWidget(claims_placeholder_hint)
     layout.addWidget(facts_label)
     layout.addWidget(facts_edit)
+    layout.addWidget(facts_placeholder_hint)
     layout.addWidget(hint)
     root.addWidget(box)
 
@@ -259,6 +317,8 @@ def add_supplement_section(page, root, field_prefix):
     # fields keep the same values reachable through ``view.field``.
     page.extra_claims = claims_edit
     page.extra_facts = facts_edit
+    page.extra_claims_placeholder_hint = claims_placeholder_hint
+    page.extra_facts_placeholder_hint = facts_placeholder_hint
     _set_label_field_accessibility(claims_label, claims_edit)
     _set_label_field_accessibility(facts_label, facts_edit)
     page.registerField(f"{field_prefix}_extra_claims", claims_edit, "plainText")

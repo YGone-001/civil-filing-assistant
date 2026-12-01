@@ -41,7 +41,8 @@ class EvidencePage(_TitledPage):
         layout.addWidget(self.edit_hint)
 
         self.confirm_hint = QLabel(
-            "带底色的行是建议证据；点击“确认建议证据”或自行添加证据后，才会写入导出清单。"
+            "带底色的行是建议证据（直接修改文字后仍为建议状态）；"
+            "点击“确认建议证据”或自行添加证据后，才会写入导出清单。"
         )
         self.confirm_hint.setObjectName(INFO_LABEL)
         self.confirm_hint.setWordWrap(True)
@@ -114,9 +115,16 @@ class EvidencePage(_TitledPage):
         try:
             case_type = self.wizard().field("case_type")
             if case_type == self._loaded_case_type:
-                # Same-category re-entry (e.g. Back then Next): keep the rows
-                # exactly as they are, so a deliberately emptied list stays
-                # empty and user edits are never restored over.
+                # Same-category re-entry (e.g. Back then Next): keep user edits
+                # and deliberate clears intact. Only refresh untouched library
+                # suggestions when case inputs toggle conditional suggestions.
+                if self._case_state.get(case_type) == self.INITIALIZED_WITH_SUGGESTIONS:
+                    current = self._collect_rows()
+                    expected = self._default_evidence_for_case(case_type)
+                    if all(suggested for _, _, suggested in current) and (
+                        [(name, target) for name, target, _ in current] != expected
+                    ):
+                        self._reload_suggested_rows(case_type, expected)
                 return
             if self._loaded_case_type is not None:
                 # Switching category: stash the current rows under their own
@@ -126,6 +134,48 @@ class EvidencePage(_TitledPage):
             self._load_case_evidence(case_type)
         except Exception:
             return
+
+    def _include_divorce_child_support_evidence(self):
+        """Return True when the divorce form identifies a child and positive support."""
+        wizard = self.wizard()
+        if wizard is None:
+            return False
+        child_name = str(wizard.field("d_child_name") or "").strip()
+        support_text = str(wizard.field("d_support_monthly") or "").strip()
+        if not child_name or not support_text:
+            return False
+        from models.calculations import CalculationError, parse_decimal
+
+        try:
+            return parse_decimal(support_text, "月抚养费金额") > 0
+        except CalculationError:
+            return False
+
+    def _default_evidence_for_case(self, case_type):
+        from utils.evidence_library import EvidenceLibrary
+
+        if case_type == "divorce":
+            return EvidenceLibrary.get_default_evidence(
+                case_type,
+                include_child_support=self._include_divorce_child_support_evidence(),
+            )
+        return EvidenceLibrary.get_default_evidence(case_type)
+
+    def _reload_suggested_rows(self, case_type, suggestions):
+        """Replace untouched suggestion rows for *case_type* without stashing."""
+        self._loading_rows = True
+        try:
+            self.table.setRowCount(0)
+            self._suggested_count = 0
+            for name, target in suggestions:
+                self.add_row(name, target, suggested=True, auto_edit=False)
+            self._case_state[case_type] = (
+                self.INITIALIZED_WITH_SUGGESTIONS
+                if self.table.rowCount()
+                else self.NOT_INITIALIZED
+            )
+        finally:
+            self._loading_rows = False
 
     def _set_case_description(self, case_type):
         if case_type == "contract":
@@ -149,8 +199,6 @@ class EvidencePage(_TitledPage):
         library suggestions are loaded. Rows from another category are never
         carried over.
         """
-        from utils.evidence_library import EvidenceLibrary
-
         self._loading_rows = True
         try:
             self._loaded_case_type = case_type
@@ -165,7 +213,7 @@ class EvidencePage(_TitledPage):
                     self.USER_EXPLICITLY_CLEARED if not stashed else self.USER_MODIFIED
                 )
                 return
-            for name, target in EvidenceLibrary.get_default_evidence(case_type):
+            for name, target in self._default_evidence_for_case(case_type):
                 self.add_row(name, target, suggested=True, auto_edit=False)
             self._case_state[case_type] = (
                 self.INITIALIZED_WITH_SUGGESTIONS if self.table.rowCount() else self.NOT_INITIALIZED

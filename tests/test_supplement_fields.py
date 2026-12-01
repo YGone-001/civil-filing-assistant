@@ -13,6 +13,7 @@ from presenters.model_builder import build_case_model
 from utils.doc_generator import DocumentGenerator
 from utils.document_preview import build_complaint_html, build_complaint_text
 from views.draft_io import apply_draft, capture_draft
+from views.pages.common import find_amount_placeholders, has_amount_placeholder
 
 
 @pytest.mark.parametrize(
@@ -125,3 +126,94 @@ def test_supplements_survive_draft_capture_and_restore(qapp):
     assert restored.loan_claim_page.extra_facts.toPlainText() == (
         "另：被告曾书面承诺还款。"
     )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "XXX元",
+        "XX元",
+        "xxx万元",
+        "×××元",
+        "____元",
+        "____元整",
+        "＿＿＿万元",
+        "人民币XXX",
+        "人民币____",
+        "￥XXX",
+        "¥____",
+        "[金额]元",
+        "【待填】元",
+        "（金额）万元",
+        "判令被告支付律师费人民币XXX元整；",
+    ],
+)
+def test_amount_placeholder_detection_positive(text):
+    assert has_amount_placeholder(text) is True
+    assert len(find_amount_placeholders(text)) >= 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "判令被告支付律师费1000元",
+        "人民币5000.00元",
+        "证据_1：合同复印件",
+        "attachment_01.pdf",
+        "contract_2026_v1.docx",
+        "file_name_元.txt",
+        "file__元.txt",
+        "evidence__01",
+        "doc___2026.pdf",
+        "XX公司确认欠款5000元",
+        "采购Model X元器件一批",
+    ],
+)
+def test_amount_placeholder_detection_ignores_normal_text_and_filenames(text):
+    assert has_amount_placeholder(text) is False
+    assert find_amount_placeholders(text) == []
+
+
+def test_placeholder_reminder_is_non_blocking_and_tracks_both_fields(qapp, tmp_path):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.loan_claim_page
+
+    assert page.extra_claims_placeholder_hint.isHidden() is True
+    assert page.extra_facts_placeholder_hint.isHidden() is True
+
+    page.extra_claims.setPlainText("判令被告支付律师费人民币XXX元；")
+    assert page.extra_claims_placeholder_hint.isHidden() is False
+    assert "金额占位符" in page.extra_claims_placeholder_hint.text()
+    assert page.extra_facts_placeholder_hint.isHidden() is True
+    assert page.isComplete() is True
+    assert page.validatePage() is True
+
+    page.extra_facts.setPlainText("另有违约损失____元待核算，详见附件evidence_01.pdf。")
+    assert page.extra_facts_placeholder_hint.isHidden() is False
+
+    # Raw text still flows to preview, DOCX export, and draft round-trip.
+    model = build_case_model(wizard)
+    preview = build_complaint_text(model)
+    assert "人民币XXX元" in preview
+    assert "____元" in preview
+    out_path = tmp_path / "placeholder_preserved.docx"
+    DocumentGenerator().export_complaint(model, str(out_path))
+    exported = "\n".join(p.text for p in Document(str(out_path)).paragraphs)
+    assert "人民币XXX元" in exported
+    assert "____元" in exported
+
+    payload = capture_draft(wizard, resume_page="party")
+    document = schema.validate_document(payload)
+    restored, _ = make_wizard()
+    apply_draft(restored, document)
+    restored_page = restored.loan_claim_page
+    assert restored_page.extra_claims.toPlainText() == "判令被告支付律师费人民币XXX元；"
+    assert restored_page.extra_claims_placeholder_hint.isHidden() is False
+    assert restored_page.extra_facts_placeholder_hint.isHidden() is False
+
+    restored_page.extra_claims.setPlainText("判令被告支付律师费人民币3000元；")
+    restored_page.extra_facts.setPlainText("详见附件evidence_01.pdf。")
+    assert restored_page.extra_claims_placeholder_hint.isHidden() is True
+    assert restored_page.extra_facts_placeholder_hint.isHidden() is True

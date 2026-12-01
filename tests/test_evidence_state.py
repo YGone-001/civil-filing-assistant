@@ -78,8 +78,26 @@ def test_editing_a_suggestion_is_preserved(qapp):
     page.table.item(0, 0).setText("修改后的借条（测试）")
 
     assert page.get_case_state() == page.USER_MODIFIED
+    assert page._is_suggested_row(0) is True
+    assert page.get_exportable_evidence_items() == []
+    assert all("修改后的借条" not in ev.name for ev in build_case_model(wizard).evidences)
+
     page.initializePage()
     assert _names(page)[0] == "修改后的借条（测试）"
+    assert page._is_suggested_row(0) is True
+    assert page.get_exportable_evidence_items() == []
+
+    page.confirm_all_suggestions()
+    assert page._is_suggested_row(0) is False
+    assert ("修改后的借条（测试）", page.table.item(0, 1).text()) in page.get_exportable_evidence_items()
+    assert any(ev.name == "修改后的借条（测试）" for ev in build_case_model(wizard).evidences)
+
+
+def test_confirm_hint_explains_edited_suggestions_stay_suggested(qapp):
+    wizard, _ = make_wizard()
+    hint = wizard.evidence_page.confirm_hint.text()
+    assert "直接修改文字后仍为建议状态" in hint
+    assert "确认建议证据" in hint
 
 
 def test_case_switch_does_not_leak_suggestions_across_categories(qapp):
@@ -181,3 +199,91 @@ def test_intentionally_empty_evidence_list_exports_empty(qapp, monkeypatch, tmp_
     assert "证据名称" in text  # header intact
     for suggested in EXPECTED_SUGGESTIONS["loan"]:
         assert suggested not in text, f"deleted suggestion {suggested!r} reappeared"
+
+
+def test_contract_optional_acceptance_suggestion_requires_confirmation(
+    qapp, monkeypatch, tmp_path
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(os.path, "expanduser", lambda *a, **k: str(home))
+
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "contract")
+    page = wizard.evidence_page
+    assert "验收单/质量异议沟通记录（如有）" in _names(page)
+    assert page.get_exportable_evidence_items() == []
+
+    page.confirm_all_suggestions()
+    assert any(
+        name == "验收单/质量异议沟通记录（如有）"
+        for name, _ in page.get_exportable_evidence_items()
+    )
+
+    presenter.on_wizard_accepted()
+    docs = sorted((home / "Desktop").rglob("*.docx"))
+    evidence_doc = next(d for d in docs if "证据清单" in d.name)
+    assert "验收单/质量异议沟通记录（如有）" in docx_all_text(evidence_doc)
+
+
+def test_divorce_child_support_suggestion_tracks_input_and_respects_user_state(
+    qapp, monkeypatch, tmp_path, dialog_recorder
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(os.path, "expanduser", lambda *a, **k: str(home))
+
+    support_name = "子女抚养实际支出票据（教育、医疗、生活等，如有）"
+    wizard, presenter = make_wizard()
+    select_case(wizard, "divorce")
+    set_parties(wizard)
+    divorce_page = wizard.divorce_claim_page
+    divorce_page.marriage_date.setText("2018-05-20")
+    divorce_page.child_name.setText("测试子女")
+    divorce_page.support_monthly.setText("")
+    divorce_page.court_name.setText("北京市朝阳区人民法院")
+
+    page = wizard.evidence_page
+    page.initializePage()
+    assert support_name not in _names(page)
+
+    # Zero support amount still does not trigger the receipt suggestion.
+    divorce_page.support_monthly.setText("0")
+    page.initializePage()
+    assert support_name not in _names(page)
+
+    # Positive support amount refreshes untouched suggestions on re-entry.
+    divorce_page.support_monthly.setText("3000")
+    page.initializePage()
+    assert support_name in _names(page)
+    assert page.get_exportable_evidence_items() == []
+
+    # Removing the support amount hides it again while still untouched.
+    divorce_page.support_monthly.setText("")
+    page.initializePage()
+    assert support_name not in _names(page)
+
+    # Restore positive support, confirm, and verify export contains it.
+    divorce_page.support_monthly.setText("3000")
+    page.initializePage()
+    assert support_name in _names(page)
+    page.confirm_all_suggestions()
+    assert page.get_case_state() == page.USER_MODIFIED
+
+    # Once modified, changing support amount back does not overwrite user rows.
+    divorce_page.support_monthly.setText("")
+    page.initializePage()
+    assert support_name in _names(page)
+
+    presenter.on_wizard_accepted()
+    docs = sorted((home / "Desktop").rglob("*.docx"))
+    evidence_doc = next(d for d in docs if "证据清单" in d.name)
+    assert support_name in docx_all_text(evidence_doc)
+
+    # Deliberately cleared table must stay empty even if support amount changes.
+    _delete_all(page, dialog_recorder)
+    assert page.get_case_state() == page.USER_EXPLICITLY_CLEARED
+    divorce_page.support_monthly.setText("4000")
+    page.initializePage()
+    assert page.table.rowCount() == 0
+    assert page.get_case_state() == page.USER_EXPLICITLY_CLEARED

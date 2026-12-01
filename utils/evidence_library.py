@@ -1,6 +1,6 @@
 class EvidenceLibrary:
     @staticmethod
-    def get_default_evidence(case_type):
+    def get_default_evidence(case_type, *, include_child_support=False):
         if case_type == "loan":
             return [
                 ("借条/借款协议", "证明双方存在借贷合意、借款金额及还款约定。"),
@@ -12,6 +12,7 @@ class EvidenceLibrary:
                 ("买卖合同/采购单/订单", "证明合同关系成立及主要权利义务内容。"),
                 ("送货单/物流签收单/入库单", "证明原告履行交付义务及被告签收情况。"),
                 ("发票/对账单/对账确认单/催款函", "证明价款结算依据、欠款金额及催告事实。"),
+                ("验收单/质量异议沟通记录（如有）", "证明货物验收情况及质量异议沟通处理经过。"),
             ]
         if case_type == "property":
             return [
@@ -35,12 +36,20 @@ class EvidenceLibrary:
                 ("解除劳动关系通知书/离职证明", "明确劳动关系终止时间。"),
             ]
         if case_type == "divorce":
-            return [
+            items = [
                 ("结婚证/户口本", "证明双方存在法律上的夫妻关系。"),
                 ("出生医学证明", "证明父母子女关系及子女年龄。"),
                 ("财产凭证（产证/存折）", "证明婚后共有财产的范围与价值。"),
                 ("收入证明/银行流水", "证明双方经济能力，作为抚养费判定依据。"),
             ]
+            if include_child_support:
+                items.append(
+                    (
+                        "子女抚养实际支出票据（教育、医疗、生活等，如有）",
+                        "证明子女日常抚养、教育、医疗等实际支出情况，供抚养费数额参考。",
+                    )
+                )
+            return items
         return [
             ("合同/协议/事实依据材料", "证明双方权利义务基础关系。"),
             ("履行凭证/对账材料", "证明履行情况、欠款（或损失）金额。"),

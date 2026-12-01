@@ -72,3 +72,22 @@ def test_evidence_library_returns_pairs(case_type):
 def test_evidence_library_unknown_case_type_is_empty_or_safe():
     items = EvidenceLibrary.get_default_evidence("does-not-exist")
     assert isinstance(items, list)
+
+
+def test_evidence_library_contract_includes_acceptance_and_quality_suggestion():
+    items = EvidenceLibrary.get_default_evidence("contract")
+    names = [name for name, _ in items]
+    assert "验收单/质量异议沟通记录（如有）" in names
+
+
+def test_evidence_library_divorce_child_support_receipts_is_opt_in():
+    base_names = [name for name, _ in EvidenceLibrary.get_default_evidence("divorce")]
+    assert "子女抚养实际支出票据（教育、医疗、生活等，如有）" not in base_names
+
+    with_support = [
+        name
+        for name, _ in EvidenceLibrary.get_default_evidence(
+            "divorce", include_child_support=True
+        )
+    ]
+    assert "子女抚养实际支出票据（教育、医疗、生活等，如有）" in with_support
