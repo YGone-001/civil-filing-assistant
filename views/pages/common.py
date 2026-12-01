@@ -565,10 +565,17 @@ def add_supplement_section(page, root, field_prefix, *, enable_lawyer_fee_quick_
     claims_edit.textChanged.connect(_refresh_claims_placeholder_hint)
     facts_edit.textChanged.connect(_refresh_facts_placeholder_hint)
 
-    hint = QLabel(
+    hint_text = (
         "说明：补充内容将原样写入文书，不会替换上方按模板生成的请求和事实；"
         "请自行核对事实、金额与法律依据。"
     )
+    if field_prefix != "l":
+        hint_text += (
+            "\n提示：如已向法院预交财产保全申请费，属法定诉讼费用"
+            "（《诉讼费用交纳办法》第10、14、29条），可核对是否归入诉讼费用由败诉方负担，"
+            "避免与末尾诉讼费请求重复主张；第三方保全担保／保险费须结合合同约定及实付凭证审慎核对。"
+        )
+    hint = QLabel(hint_text)
     hint.setObjectName(INFO_LABEL)
     hint.setWordWrap(True)
 
@@ -617,11 +624,54 @@ def add_supplement_section(page, root, field_prefix, *, enable_lawyer_fee_quick_
     page.extra_facts = facts_edit
     page.extra_claims_placeholder_hint = claims_placeholder_hint
     page.extra_facts_placeholder_hint = facts_placeholder_hint
+    page.supplement_hint = hint
     _set_label_field_accessibility(claims_label, claims_edit)
     _set_label_field_accessibility(facts_label, facts_edit)
     page.registerField(f"{field_prefix}_extra_claims", claims_edit, "plainText")
     page.registerField(f"{field_prefix}_extra_facts", facts_edit, "plainText")
     return claims_edit, facts_edit
+
+
+def add_collapsible_reference_panel(
+    root,
+    *,
+    group_title,
+    expand_label,
+    collapse_label,
+    accessible_name,
+    body_text,
+):
+    """Append a default-collapsed, page-only reference panel (never saved or exported)."""
+    panel = QGroupBox(group_title)
+    panel.setObjectName(SECTION_BOX)
+    layout = QVBoxLayout(panel)
+    layout.setContentsMargins(SPACING_MD, SPACING_SM, SPACING_MD, SPACING_MD)
+    layout.setSpacing(SPACING_SM)
+
+    header = QHBoxLayout()
+    toggle = QPushButton(expand_label)
+    toggle.setObjectName(SECONDARY_BUTTON)
+    toggle.setCheckable(True)
+    toggle.setChecked(False)
+    toggle.setAccessibleName(accessible_name)
+    header.addWidget(toggle)
+    header.addStretch(1)
+    layout.addLayout(header)
+
+    body = QLabel(body_text)
+    body.setObjectName(INFO_LABEL)
+    body.setWordWrap(True)
+    body.setVisible(False)
+    layout.addWidget(body)
+
+    def _on_toggled(checked):
+        expanded = bool(checked)
+        body.setVisible(expanded)
+        toggle.setText(collapse_label if expanded else expand_label)
+
+    toggle.toggled.connect(_on_toggled)
+    root.addWidget(panel)
+    return panel, toggle, body
 
 
 def _wrap_in_scroll(root_layout):

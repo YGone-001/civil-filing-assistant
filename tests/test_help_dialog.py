@@ -22,7 +22,9 @@ def test_help_content_covers_the_required_sections(qapp):
     ):
         assert phrase in text, phrase
     assert "不构成法律意见" in text
-    assert "六类案由" in text
+    assert "七类案由" in text
+    assert "抚养费纠纷" in text
+    assert "财产保全申请费" in text
     assert "劳动仲裁申请书" in text
 
 

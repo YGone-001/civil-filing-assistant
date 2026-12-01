@@ -36,11 +36,22 @@ from views.pages.common import (
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
+    add_collapsible_reference_panel,
     add_facts_examples_button,
     add_supplement_section,
 )
 from views.theme import INFO_LABEL, WARNING_LABEL
 from views.widgets import DateLineEdit
+
+
+RENTAL_SPECIAL_CLAIMS_REFERENCE = (
+    "以下内容仅用于您在页面自行核对，不会保存入草稿，也不会写入任何生成的文书：\n"
+    "1. 代垫水电、燃气、物业等费用：在“其他诉讼请求”中手填时，请写明具体费种、账期起止以及是否已用押金抵扣，防止与租金包干项或押金重复计算；同时备齐合同费用负担条款、抄表／账单及垫付凭证。\n"
+    "2. 占有使用费：依据《民法典》第七百三十四条，租赁期限届满承租人继续使用且出租人未提出异议的，原合同继续有效但转为不定期租赁（此时应核对主张租金而非占有使用费）。合同无效、已解除或到期（已提异议）后主张占有使用费的，起算日须严格接在解除或到期次日之后，切勿与上方欠租期间重叠；多被告含实际占有人／次承租人时，应分别明确责任主体与实际占用期间。\n"
+    "3. 房屋修复费：依据《民法典》第七百一十条，承租人按约定或租赁物性质使用导致正常损耗的，不承担赔偿责任；主张非正常损毁赔偿时（参见《民法典》第七百一十一条、第七百一十四条），请区分支出性质并备齐入住／退租交接对比记录、维修清单、实际付款票据及押金抵扣说明。\n\n"
+    "依据查阅于 2026 年 12 月 2 日。参见《民法典》第五百零九条、第五百六十六条、第五百七十七条、第七百一十条、第七百一十一条、第七百一十四条、第七百三十四条，"
+    "以及《最高人民法院关于审理城镇房屋租赁合同纠纷案件具体应用法律若干问题的解释》第四条、第十三条。仅供整理手填内容时核对，不构成确定法律结论。"
+)
 
 
 def _tri_state_group(owner, yes_text, no_text):
@@ -219,6 +230,18 @@ class RentalClaimPage(_TitledPage):
         multiple.addRow(self._obligation_total)
 
         add_supplement_section(self, root, "r", enable_lawyer_fee_quick_fill=True)
+        (
+            self.special_claims_ref_panel,
+            self.special_claims_ref_toggle,
+            self.special_claims_ref_body,
+        ) = add_collapsible_reference_panel(
+            root,
+            group_title="租赁专项费用核对提示（仅页面阅读，不写入文书）",
+            expand_label="展开租赁专项费用核对提示",
+            collapse_label="收起租赁专项费用核对提示",
+            accessible_name="展开或收起租赁专项费用核对提示",
+            body_text=RENTAL_SPECIAL_CLAIMS_REFERENCE,
+        )
 
         # --- 五、建议管辖法院 ------------------------------------------------
         court = _section(root, "五、建议管辖法院")

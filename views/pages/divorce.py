@@ -21,11 +21,22 @@ from views.pages.common import (
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
+    add_collapsible_reference_panel,
     add_facts_examples_button,
     add_supplement_section,
     apply_supplement_quick_claim,
 )
 from views.widgets import DateLineEdit
+
+
+DIVORCE_SPECIAL_CLAIMS_REFERENCE = (
+    "以下内容仅用于您在页面自行核对，不会保存入草稿，也不会写入任何生成的文书；页面不做过错或实体结论预判：\n"
+    "1. 夫妻共同债务：依据《民法典》第一千零六十四条及《婚姻家庭编司法解释（一）》第三十五条，离婚案件对夫妻共同债务的分割仅约束夫妻内部承担，不能对抗外部债权人；外部债权人仍有权向男女双方主张权利，一方清偿后可依生效离婚协议或裁判向另一方追偿。如拟在“其他诉讼请求”与“补充事实与理由”手填处理，请逐笔列明债权人、金额、债务用途、是否共同签字及证据凭证。\n"
+    "2. 离婚损害赔偿：依据《民法典》第一千零九十一条及《婚姻家庭编司法解释（一）》第八十六至八十九条，仅适用于重婚、与他人同居、实施家庭暴力、虐待／遗弃家庭成员或有其他重大过错导致离婚，且由无过错方向配偶主张（不能直接起诉第三者）；无过错方作为原告拟主张的，应在离婚诉讼同时提出；判决不准离婚的案件不予支持。\n"
+    "3. 离婚经济补偿：依据《民法典》第一千零八十八条及《婚姻家庭编司法解释（二）》第二十一条，一方因抚育子女、照料老年人、协助另一方工作等负担较多义务请求补偿的，建议在“其他诉讼请求”与“补充事实与理由”同步写明投入时间精力、对双方影响、给付方负担能力及相关证据。\n"
+    "4. 离婚经济帮助：依据《民法典》第一千零九十条及《婚姻家庭编司法解释（二）》第二十二条，须结合年老、残疾、重病等生活困难事实及对方经济负担能力核对帮助数额或帮助方式（不限于一次性金钱）。\n\n"
+    "依据查阅于 2026 年 12 月 2 日。请结合具体事实材料核对或咨询专业人士，本说明不构成法律意见。"
+)
 
 
 _VISITATION_CLAIM = re.compile(
@@ -205,6 +216,18 @@ class DivorceClaimPage(_TitledPage):
         asset.addRow("财产分割方案:", self.asset_description)
 
         add_supplement_section(self, root, "d")
+        (
+            self.special_claims_ref_panel,
+            self.special_claims_ref_toggle,
+            self.special_claims_ref_body,
+        ) = add_collapsible_reference_panel(
+            root,
+            group_title="离婚专项请求与共同债务核对提示（仅页面阅读，不写入文书）",
+            expand_label="展开离婚专项请求与共同债务核对提示",
+            collapse_label="收起离婚专项请求与共同债务核对提示",
+            accessible_name="展开或收起离婚专项请求与共同债务核对提示",
+            body_text=DIVORCE_SPECIAL_CLAIMS_REFERENCE,
+        )
 
         # --- 四、建议管辖法院 -----------------------------------------------
         court = _section(root, "四、建议管辖法院")
