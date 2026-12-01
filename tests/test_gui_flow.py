@@ -26,6 +26,7 @@ EXPECTED_ROUTE_PAGE = {
     "labor": "PAGE_LABOR_CLAIM",
     "divorce": "PAGE_DIVORCE_CLAIM",
     "rental": "PAGE_RENTAL_CLAIM",
+    "child_support": "PAGE_CHILD_SUPPORT_CLAIM",
 }
 
 
@@ -122,6 +123,8 @@ def test_wizard_routes_and_initializes(qapp, case_type):
         wizard.labor_claim_page.court_name.setText("示例人民法院")
     if case_type == "loan":
         wizard.loan_claim_page.repayment_no.setChecked(True)
+    if case_type == "child_support":
+        fill_case_facts(wizard, "child_support")
 
     wizard.next()  # -> evidence
     assert wizard.currentId() == wizard.PAGE_EVIDENCE

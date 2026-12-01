@@ -28,6 +28,7 @@ from views.wizard_pages import (
     PropertyClaimPage,
     LaborClaimPage,
     DivorceClaimPage,
+    ChildSupportClaimPage,
     EvidencePage,
     ExportPage,
 )
@@ -99,6 +100,7 @@ class LawsuitWizard(QWizard):
         self.PAGE_DIVORCE_CLAIM = 8
         self.PAGE_EVIDENCE = 9
         self.PAGE_EXPORT = 10
+        self.PAGE_CHILD_SUPPORT_CLAIM = 11
 
         # Add pages
         self.welcome_page = WelcomePage()
@@ -110,6 +112,7 @@ class LawsuitWizard(QWizard):
         self.property_claim_page = PropertyClaimPage()
         self.labor_claim_page = LaborClaimPage()
         self.divorce_claim_page = DivorceClaimPage()
+        self.child_support_claim_page = ChildSupportClaimPage()
         self.evidence_page = EvidencePage()
         self.export_page = ExportPage()
 
@@ -123,6 +126,7 @@ class LawsuitWizard(QWizard):
         self.setPage(self.PAGE_PROPERTY_CLAIM, self.property_claim_page)
         self.setPage(self.PAGE_LABOR_CLAIM, self.labor_claim_page)
         self.setPage(self.PAGE_DIVORCE_CLAIM, self.divorce_claim_page)
+        self.setPage(self.PAGE_CHILD_SUPPORT_CLAIM, self.child_support_claim_page)
         self.setPage(self.PAGE_EVIDENCE, self.evidence_page)
         self.setPage(self.PAGE_EXPORT, self.export_page)
 
@@ -137,6 +141,7 @@ class LawsuitWizard(QWizard):
             self.PAGE_PROPERTY_CLAIM: 3,
             self.PAGE_LABOR_CLAIM: 3,
             self.PAGE_DIVORCE_CLAIM: 3,
+            self.PAGE_CHILD_SUPPORT_CLAIM: 3,
             self.PAGE_EVIDENCE: 4,
             self.PAGE_EXPORT: 5,
         }
@@ -150,6 +155,7 @@ class LawsuitWizard(QWizard):
             (self.PAGE_PROPERTY_CLAIM, self.property_claim_page),
             (self.PAGE_LABOR_CLAIM, self.labor_claim_page),
             (self.PAGE_DIVORCE_CLAIM, self.divorce_claim_page),
+            (self.PAGE_CHILD_SUPPORT_CLAIM, self.child_support_claim_page),
             (self.PAGE_EVIDENCE, self.evidence_page),
             (self.PAGE_EXPORT, self.export_page),
         ):
@@ -171,6 +177,7 @@ class LawsuitWizard(QWizard):
             self.property_claim_page,
             self.labor_claim_page,
             self.divorce_claim_page,
+            self.child_support_claim_page,
             self.evidence_page,
             self.export_page,
         ):
@@ -333,6 +340,8 @@ class LawsuitWizard(QWizard):
                 return self.PAGE_LABOR_CLAIM
             elif case_type == "divorce":
                 return self.PAGE_DIVORCE_CLAIM
+            elif case_type == "child_support":
+                return self.PAGE_CHILD_SUPPORT_CLAIM
             else:
                 return self.PAGE_LOAN_CLAIM
 
@@ -343,6 +352,7 @@ class LawsuitWizard(QWizard):
             self.PAGE_PROPERTY_CLAIM,
             self.PAGE_LABOR_CLAIM,
             self.PAGE_DIVORCE_CLAIM,
+            self.PAGE_CHILD_SUPPORT_CLAIM,
         ):
             return self.PAGE_EVIDENCE
 
@@ -551,6 +561,35 @@ class LawsuitWizard(QWizard):
             self.divorce_claim_page.divorce_reason.setText("感情不和")
             self.divorce_claim_page.asset_description.setText("房产归原告，车辆归被告")
             self.divorce_claim_page.court_name.setText("北京市朝阳区人民法院")
+
+        elif case_type == "child_support":
+            from utils.child_support_security import ENFORCEMENT_DIVORCE_AGREEMENT
+
+            if self.party_page.plaintiff_widgets:
+                self.party_page.plaintiff_widgets[0]["birth"].setText("2019-06-01")
+            page = self.child_support_claim_page
+            page.divorce_reg_yes.setChecked(True)
+            page.divorce_reg_date.setText("2023-10-15")
+            page.agreement_date.setText("2023-10-15")
+            page.enforcement_basis_combo.setCurrentIndex(
+                page.enforcement_basis_combo.findData(ENFORCEMENT_DIVORCE_AGREEMENT)
+            )
+            page.set_statutory_rep_data([
+                {
+                    "name": "李某甲（演示）",
+                    "relation": "母亲",
+                    "qualification_basis": "离婚协议约定由其直接抚养",
+                    "id_number": "示例证件号-法定代理人",
+                    "phone": "示例电话-法定代理人",
+                    "address": "北京市朝阳区某某路1号",
+                    "service_address_source": "party_confirmed",
+                    "confirmed": True,
+                }
+            ])
+            page.agreed_payment_rule.setPlainText("被告每月20日前支付抚养费人民币2000元，至子女年满18周岁止。")
+            page.arrears_period.setText("2024年1月至2025年10月")
+            page.confirmed_balance.setText("44000")
+            page.court_name.setText("北京市朝阳区人民法院")
 
         # Page 3: Evidence (cleared through the page's own state tracking so a
         # demo fill counts as an explicit clear, not a "reload suggestions" cue).

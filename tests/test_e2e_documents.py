@@ -34,6 +34,7 @@ CASE_CONTENT = {
     "labor": ["欠付工资", "24000.00", "8000"],
     "divorce": ["离婚", "抚养费", "3000"],
     "rental": ["欠付租金", "9000", "示例市示例区示例路5号602室"],
+    "child_support": ["抚养费", "44000.00", "法定代理人（测试）"],
 }
 
 # C3: every phrase below was previously invented by the template without any
@@ -45,6 +46,7 @@ FORBIDDEN_FABRICATIONS = {
     "labor": ["兢兢业业"],
     "divorce": ["生活琐事"],
     "rental": ["无故拖欠", "多次催讨", "已构成违约"],
+    "child_support": ["生活琐事", "已构成违约", "多次催讨"],
 }
 
 # What the corrected template actually emits for each filled, fictional case.
@@ -55,6 +57,7 @@ CORRECTED_PHRASES = {
     "labor": ["未按时足额支付"],
     "divorce": ["双方感情确已破裂"],
     "rental": ["未按约支付租金", "被告尚未腾退返还房屋"],
+    "child_support": ["办理离婚登记", "法定代理人"],
 }
 
 

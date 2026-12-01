@@ -186,13 +186,22 @@ def test_repository_registry_covers_all_document_types():
     assert {m["document_type"] for m in data["mappings"]} == set(ctg.DOCUMENT_TYPES)
 
 
-def test_repository_registry_has_eighteen_combinations():
+def test_repository_registry_has_twenty_one_combinations():
     data = json.loads(MAPPING_REGISTRY.read_text(encoding="utf-8"))
     combos = {(m["case_type"], m["document_type"]) for m in data["mappings"]}
-    assert len(combos) == 18
-    assert len(data["mappings"]) == 18
+    assert len(combos) == 21
+    assert len(data["mappings"]) == 21
     assert len([m for m in data["mappings"] if m["case_type"] == "rental"]) == 3
-    assert len([m for m in data["mappings"] if m["case_type"] != "rental"]) == 15
+    assert len([m for m in data["mappings"] if m["case_type"] == "child_support"]) == 3
+    assert len([m for m in data["mappings"] if m["case_type"] not in ("rental", "child_support")]) == 15
+
+
+def test_repository_registry_child_support_entries_are_unapproved():
+    data = json.loads(MAPPING_REGISTRY.read_text(encoding="utf-8"))
+    cs = [m for m in data["mappings"] if m["case_type"] == "child_support"]
+    assert {m["document_type"] for m in cs} == set(ctg.DOCUMENT_TYPES)
+    assert all(m["approval_status"] == "NOT_REQUESTED" for m in cs)
+    assert all(m["mapping_status"] == "NO_OFFICIAL_SOURCE_IDENTIFIED" for m in cs)
 
 
 def test_repository_registry_rental_entries_are_unapproved():

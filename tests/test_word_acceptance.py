@@ -256,7 +256,11 @@ def test_address_form_has_one_confirmation_block_per_party(qapp, tmp_path, monke
     ]
     assert len(blocks) == 2, f"expected one confirmation block per party, got {blocks}"
     assert len(dates) == 2, f"expected one date block per party, got {dates}"
-    assert all("本人或有权代收人" in block for block in blocks)
+    if case_type == "child_support":
+        assert "法定代理人" in blocks[0] and "代为确认" in blocks[0]
+        assert all("本人或有权代收人" in block for block in blocks[1:])
+    else:
+        assert all("本人或有权代收人" in block for block in blocks)
 
 
 def test_address_form_confirmation_blocks_match_multiple_parties(qapp, tmp_path, monkeypatch):

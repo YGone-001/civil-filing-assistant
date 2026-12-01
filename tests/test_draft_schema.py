@@ -39,6 +39,8 @@ def _blank_payload(case_type):
         "evidence": {"state": "NOT_INITIALIZED", "rows": []},
         "repayments": [],
         "rental_obligations": [],
+        "statutory_representatives": [],
+        "support_payments": [],
         "resume_page": "welcome",
         "agent": None,
     }
@@ -55,6 +57,8 @@ def _loan_payload(**overrides):
         _strip_v9_fields(payload)
     elif payload["schema_version"] == 9:
         _strip_v10_fields(payload)
+    elif payload["schema_version"] == 10:
+        _strip_v11_fields(payload)
     return payload
 
 
@@ -69,6 +73,8 @@ def _rental_payload(**overrides):
         _strip_v9_fields(payload)
     elif payload["schema_version"] == 9:
         _strip_v10_fields(payload)
+    elif payload["schema_version"] == 10:
+        _strip_v11_fields(payload)
     return payload
 
 
@@ -122,6 +128,12 @@ def _strip_v9_fields(payload):
 def _strip_v10_fields(payload):
     payload.pop("rental_obligations", None)
     payload["parties"].pop("third_parties", None)
+    return _strip_v11_fields(payload)
+
+
+def _strip_v11_fields(payload):
+    payload.pop("statutory_representatives", None)
+    payload.pop("support_payments", None)
     return payload
 
 
@@ -133,12 +145,89 @@ def test_v9_migration_preserves_free_text_and_leaves_new_fields_unconfirmed():
 
     document = schema.validate_document(payload)
 
-    assert document.schema_version == 10
+    assert document.schema_version == schema.SCHEMA_VERSION
     assert document.third_parties == document.rental_obligations == ()
+    assert document.statutory_representatives == document.support_payments == ()
     assert document.fields["r_defendant_obligations"] == "历史自由文本（测试）。"
     assert document.agent["authority"] == ""
     assert all(document.defendants[0][key] == "" for key in OPTIONAL_PARTY_FIELDS)
     assert "authority" not in payload["agent"]
+
+
+def test_v10_migration_adds_statutory_reps_and_support_payments():
+    payload = _loan_payload(schema_version=10)
+    document = schema.validate_document(payload)
+    assert document.schema_version == schema.SCHEMA_VERSION
+    assert document.statutory_representatives == ()
+    assert document.support_payments == ()
+
+    bad_payload = _loan_payload(schema_version=10)
+    bad_payload["statutory_representatives"] = []
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_payload)
+
+
+def _statutory_rep_record(**overrides):
+    record = {
+        "plaintiff_index": 0,
+        "name": "法定代理人（测试）",
+        "gender": "女",
+        "birth_date": "1990-01-01",
+        "ethnicity": "汉",
+        "relation": "母亲",
+        "qualification_basis": "离婚协议约定直接抚养",
+        "id_type": "",
+        "id_number": "示例证件号-法定代理人",
+        "phone": "13700000000",
+        "address": "北京市示例区示例路1号",
+        "service_address_source": "party_confirmed",
+        "confirmed": True,
+    }
+    record.update(overrides)
+    return record
+
+
+def test_child_support_v11_validation_rules():
+    payload = _blank_payload("child_support")
+    payload["statutory_representatives"] = [_statutory_rep_record()]
+    payload["support_payments"] = [_repayment_record()]
+    document = schema.validate_document(payload)
+    assert len(document.statutory_representatives) == 1
+    assert len(document.support_payments) == 1
+    assert schema.from_json_bytes(schema.to_json_bytes(document)) == document
+
+    # Non-child-support rejects statutory_representatives and support_payments.
+    for key, val in (
+        ("statutory_representatives", [_statutory_rep_record()]),
+        ("support_payments", [_repayment_record()]),
+    ):
+        other = _blank_payload("loan")
+        other[key] = val
+        with pytest.raises(DraftValidationError):
+            schema.validate_document(other)
+
+    # Bad fields inside statutory_representatives are rejected.
+    for override in (
+        {"plaintiff_index": 1},
+        {"plaintiff_index": True},
+        {"confirmed": "yes"},
+        {"service_address_source": "invented"},
+    ):
+        bad = _blank_payload("child_support")
+        bad["statutory_representatives"] = [_statutory_rep_record(**override)]
+        with pytest.raises(DraftValidationError):
+            schema.validate_document(bad)
+
+    # More than 1 statutory_rep or non-numeric payment amount is rejected.
+    too_many_reps = _blank_payload("child_support")
+    too_many_reps["statutory_representatives"] = [_statutory_rep_record(), _statutory_rep_record()]
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(too_many_reps)
+
+    bad_amt = _blank_payload("child_support")
+    bad_amt["support_payments"] = [_repayment_record(amount="abc")]
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_amt)
 
 
 # --------------------------------------------------------------------------- #

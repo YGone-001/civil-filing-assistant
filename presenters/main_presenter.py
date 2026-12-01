@@ -194,6 +194,47 @@ class MainPresenter:
                 )
                 return self.FINISH_VALIDATION_FAILED
 
+        if case_type == "child_support":
+            from utils.child_support_security import evaluate_child_support_eligibility
+
+            plaintiff_widgets = self.view.party_page.plaintiff_widgets
+            plaintiff_count = len(plaintiff_widgets)
+            plaintiff_is_company = any(
+                card["is_company"].isChecked() for card in plaintiff_widgets
+            )
+            plaintiff_birth_date = (
+                plaintiff_widgets[0]["birth"].text().strip()
+                if plaintiff_widgets
+                else ""
+            )
+            rep_rows = self.view.child_support_claim_page.get_statutory_rep_data(for_draft=False)
+            rep = rep_rows[0] if rep_rows else {}
+            eligibility = evaluate_child_support_eligibility(
+                divorce_registered=model.divorce_registered,
+                divorce_reg_date=model.divorce_reg_date,
+                enforcement_basis=model.enforcement_basis,
+                plaintiff_count=plaintiff_count,
+                plaintiff_is_company=plaintiff_is_company,
+                plaintiff_birth_date=plaintiff_birth_date,
+                rep_name=rep.get("name", ""),
+                rep_relation=rep.get("relation", ""),
+                rep_qualification=rep.get("qualification_basis", ""),
+                rep_confirmed=bool(rep.get("confirmed", False)),
+                agreed_payment_rule=model.agreed_payment_rule,
+                arrears_period=model.arrears_period,
+                payment_rows=model.support_payments,
+                confirmed_balance=model.confirmed_balance,
+                court_name=model.court_name,
+                require_court=True,
+            )
+            if not eligibility.eligible:
+                dialogs.warning(
+                    self.view,
+                    "尚不能生成起诉状",
+                    f"{eligibility.reason}\n本次未导出任何文件。",
+                )
+                return self.FINISH_VALIDATION_FAILED
+
         if case_type == "property":
             self._warn_property_mismatch(model)
 

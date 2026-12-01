@@ -41,6 +41,7 @@ CASE_TYPE_LABELS = {
     "labor": "劳动报酬/工资追索",
     "divorce": "离婚纠纷",
     "rental": "租赁合同纠纷",
+    "child_support": "抚养费纠纷",
 }
 
 

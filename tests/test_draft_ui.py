@@ -147,6 +147,7 @@ def test_every_page_carries_a_draft_action_bar(qapp):
         wizard.labor_claim_page,
         wizard.divorce_claim_page,
         wizard.rental_claim_page,
+        wizard.child_support_claim_page,
         wizard.evidence_page,
         wizard.export_page,
     )

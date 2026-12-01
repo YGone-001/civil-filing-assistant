@@ -15,6 +15,7 @@ import pytest
 
 from helpers import make_wizard, set_parties
 from models.case_model import (
+    ChildSupportCaseModel,
     ContractCaseModel,
     DivorceCaseModel,
     LaborCaseModel,
@@ -63,12 +64,18 @@ def _fake_view(case_type):
             get_property_returned=lambda: None,
             get_payment_status=lambda: None,
         ),
+        child_support_claim_page=SimpleNamespace(
+            get_divorce_registered=lambda: None,
+            get_enforcement_basis=lambda: None,
+            get_payment_rows=lambda: [],
+            get_statutory_rep_data=lambda **kwargs: [],
+        ),
     )
 
 
-def test_supported_registry_matches_six_case_types():
+def test_supported_registry_matches_seven_case_types():
     assert SUPPORTED_CASE_TYPES == frozenset(
-        {"loan", "contract", "property", "labor", "divorce", "rental"}
+        {"loan", "contract", "property", "labor", "divorce", "rental", "child_support"}
     )
 
 
@@ -81,6 +88,7 @@ def test_supported_registry_matches_six_case_types():
         ("labor", LaborCaseModel),
         ("divorce", DivorceCaseModel),
         ("rental", RentalCaseModel),
+        ("child_support", ChildSupportCaseModel),
     ],
 )
 def test_valid_case_types_build_their_own_model(case_type, cls):
@@ -101,8 +109,8 @@ def test_unknown_case_type_fails_closed_in_model_builder(bad):
 INVALID_CASE_TYPES = [None, "", "unknown", "LOAN", " loan", 123, ["loan"], {"type": "loan"}]
 
 
-def test_supported_case_type_validator_accepts_exactly_six_identifiers():
-    for valid in ("loan", "contract", "property", "labor", "divorce", "rental"):
+def test_supported_case_type_validator_accepts_exactly_seven_identifiers():
+    for valid in ("loan", "contract", "property", "labor", "divorce", "rental", "child_support"):
         assert is_supported_case_type(valid) is True
 
 

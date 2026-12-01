@@ -162,6 +162,56 @@ class AgentInfo:
         self.phone = phone
         self.authority = authority
 
+
+STATUTORY_REP_TEXT_LIMITS = {
+    "name": 100,
+    "gender": 10,
+    "birth_date": 20,
+    "ethnicity": 30,
+    "relation": 50,
+    "qualification_basis": 200,
+    "id_type": 50,
+    "id_number": 100,
+    "phone": 50,
+    "address": 500,
+    "service_address_source": 40,
+}
+STATUTORY_REP_KEYS = tuple(STATUTORY_REP_TEXT_LIMITS) + ("plaintiff_index", "confirmed")
+
+
+class StatutoryRepresentativeInfo:
+    """Statutory representative bound to a minor plaintiff (Civil Procedure Law Art. 60)."""
+
+    def __init__(
+        self,
+        plaintiff_index=0,
+        name="",
+        gender="",
+        birth_date="",
+        ethnicity="",
+        relation="",
+        qualification_basis="",
+        id_type="",
+        id_number="",
+        phone="",
+        address="",
+        service_address_source="unconfirmed",
+        confirmed=False,
+    ):
+        self.plaintiff_index = plaintiff_index
+        self.name = name
+        self.gender = gender
+        self.birth_date = birth_date
+        self.ethnicity = ethnicity
+        self.relation = relation
+        self.qualification_basis = qualification_basis
+        self.id_type = id_type
+        self.id_number = id_number
+        self.phone = phone
+        self.address = address
+        self.service_address_source = service_address_source
+        self.confirmed = confirmed
+
 class PartyManager:
     def __init__(self):
         self.plaintiffs = [] # List of PartyInfo
@@ -198,6 +248,7 @@ class CaseTemplate:
         self.case_type_name = "未命名案由"
         self.party_manager = PartyManager()
         self.agent = None # Optional[AgentInfo]
+        self.statutory_representatives = [] # List[StatutoryRepresentativeInfo]
         self.court_name = ""
         self.evidences = [] # List of EvidenceItem
         # User-supplied additions. They never replace the generated content;
@@ -1202,3 +1253,139 @@ class LaborCaseModel(CaseTemplate):
             self._render_facts_core("申请人", "被申请人")
             + "为维护申请人合法权益，特向贵会申请仲裁，请依法支持申请人的仲裁请求。"
         )
+
+
+class ChildSupportCaseModel(CaseTemplate):
+    """Post-divorce minor child-support arrears under a registered divorce agreement."""
+
+    def __init__(self):
+        super().__init__()
+        self.case_type_name = "抚养费纠纷"
+
+        self.divorce_registered = None
+        self.divorce_reg_date = ""
+        self.agreement_date = ""
+        self.enforcement_basis = None
+        self.agreed_payment_rule = ""
+        self.arrears_period = ""
+        self.support_payments = []
+        self.confirmed_balance = ""
+        self.demand_record = ""
+
+    def _formatted_balance(self):
+        raw = (self.confirmed_balance or "").strip()
+        if not raw:
+            return ""
+        try:
+            value = _to_decimal(raw, "确认已到期未付抚养费余额")
+        except CalculationError:
+            return raw
+        if value is None:
+            return raw
+        return _format_money(value)
+
+    def render_claims(self):
+        defendant_ref = "被告" if len(self.party_manager.defendants) <= 1 else "被告方"
+        period = (self.arrears_period or "").strip()
+        amount = self._formatted_balance()
+        claims = [
+            f"判令{defendant_ref}向原告支付{period}期间已到期未付的抚养费人民币{amount}元；",
+            "本案诉讼费由被告承担。"
+            if len(self.party_manager.defendants) <= 1
+            else "本案诉讼费由被告方承担。",
+        ]
+        return claims
+
+    def render_facts(self):
+        plaintiff_name = (
+            self.party_manager.plaintiffs[0].name
+            if self.party_manager.plaintiffs
+            else ""
+        )
+        plaintiff_birth = (
+            (self.party_manager.plaintiffs[0].birth_date or "").strip()
+            if self.party_manager.plaintiffs
+            else ""
+        )
+        defendant_ref = "被告" if len(self.party_manager.defendants) <= 1 else "各被告"
+
+        rep_desc = ""
+        if self.statutory_representatives:
+            rep = self.statutory_representatives[0]
+            rep_name = (getattr(rep, "name", "") or "").strip()
+            rep_rel = (getattr(rep, "relation", "") or "").strip()
+            rep_basis = (getattr(rep, "qualification_basis", "") or "").strip()
+            if rep_name:
+                rel_part = f"（系原告之{rep_rel}）" if rep_rel else ""
+                basis_part = f"（代理资格依据：{rep_basis}）" if rep_basis else ""
+                rep_desc = f"原告现由法定代理人{rep_name}{rel_part}代为提起诉讼{basis_part}。"
+
+        reg_date = (self.divorce_reg_date or "").strip()
+        agr_date = (self.agreement_date or "").strip()
+        birth_part = f"（于{plaintiff_birth}出生）" if plaintiff_birth else ""
+        agr_part = f"并签署（{agr_date}）《离婚协议书》" if agr_date else "并签署《离婚协议书》"
+        fact_str = (
+            f"原告{plaintiff_name}{birth_part}系原告父母婚姻关系存续期间所生未成年子女。"
+            f"原告父母已于{reg_date}办理离婚登记{agr_part}。"
+        )
+        if rep_desc:
+            fact_str += rep_desc
+
+        rule = (self.agreed_payment_rule or "").strip().rstrip("。；;")
+        if rule:
+            fact_str += f"离婚协议约定：{rule}。"
+
+        period = (self.arrears_period or "").strip()
+        fact_str += f"离婚后，{defendant_ref}未按离婚协议约定足额给付{period}期间的抚养费。"
+
+        paid_items = []
+        paid_total = Decimal("0")
+        paid_total_valid = True
+        for row in self.support_payments or ():
+            if not isinstance(row, dict):
+                continue
+            d = str(row.get("date", "") or "").strip()
+            a = str(row.get("amount", "") or "").strip()
+            m = str(row.get("method", "") or "").strip()
+            n = str(row.get("note", "") or "").strip()
+            if not any((d, a, m, n)):
+                continue
+            via = f"通过{m}" if m else ""
+            note = f"（{n}）" if n else ""
+            paid_items.append(f"{d}{via}支付{a}元{note}")
+            try:
+                val = _to_decimal(a, "实付抚养费")
+                if val is not None:
+                    paid_total += val
+                else:
+                    paid_total_valid = False
+            except CalculationError:
+                paid_total_valid = False
+
+        amount = self._formatted_balance()
+        if paid_items:
+            sum_note = (
+                f"（以上共已付{_format_money(paid_total)}元）"
+                if paid_total_valid
+                else ""
+            )
+            fact_str += (
+                f"{defendant_ref}已实际支付抚养费明细如下："
+                + "；".join(paid_items)
+                + f"{sum_note}。扣除已付部分后，原告方确认尚欠已到期未付抚养费人民币{amount}元"
+                "（具体数额以双方对账及实际履行凭证为准）。"
+            )
+        else:
+            fact_str += (
+                f"经原告方核对，上述期间尚欠已到期未付抚养费人民币{amount}元"
+                "（具体数额以双方对账及实际履行凭证为准）。"
+            )
+
+        demand = (self.demand_record or "").strip()
+        if demand:
+            if demand[-1] not in "。！？.!?":
+                demand += "。"
+            fact_str += f"原告法定代理人曾向{defendant_ref}催要，情况如下：{demand}但仍未足额支付。"
+
+        fact_str += "综上，为维护未成年子女合法权益，依据相关法律及司法解释规定提起诉讼，请依法支持原告的诉讼请求。"
+        return fact_str

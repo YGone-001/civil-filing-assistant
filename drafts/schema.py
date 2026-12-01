@@ -51,7 +51,10 @@ from models.case_model import (
     RENTAL_OBLIGATION_TEXT_LIMITS,
     RENTAL_PAYMENT_STATUSES,
     SERVICE_ADDRESS_SOURCES,
+    STATUTORY_REP_KEYS,
+    STATUTORY_REP_TEXT_LIMITS,
 )
+from utils.child_support_security import ENFORCEMENT_BASIS_TYPES
 from utils.labor_security import (
     LABOR_PROCEDURES,
     LABOR_REFUSAL_GROUNDS,
@@ -59,14 +62,14 @@ from utils.labor_security import (
 )
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
 
 #: Case categories this build can restore. Mirrors
 #: ``presenters.model_builder.SUPPORTED_CASE_TYPES`` and is asserted equal there.
-CASE_TYPES = ("loan", "contract", "property", "labor", "divorce", "rental")
+CASE_TYPES = ("loan", "contract", "property", "labor", "divorce", "rental", "child_support")
 
 #: Stable page names used by ``resume_page`` (never numeric Qt ids).
 RESUME_PAGES = (
@@ -79,6 +82,7 @@ RESUME_PAGES = (
     "labor_claim",
     "divorce_claim",
     "rental_claim",
+    "child_support_claim",
     "evidence",
     "export",
 )
@@ -157,7 +161,8 @@ _DOCUMENT_KEYS_V3 = (
 
 _DOCUMENT_KEYS_V8 = _DOCUMENT_KEYS_V3 + ("agent",)
 _DOCUMENT_KEYS_V9 = _DOCUMENT_KEYS_V8 + ("repayments",)
-_DOCUMENT_KEYS = _DOCUMENT_KEYS_V9 + ("rental_obligations",)
+_DOCUMENT_KEYS_V10 = _DOCUMENT_KEYS_V9 + ("rental_obligations",)
+_DOCUMENT_KEYS = _DOCUMENT_KEYS_V10 + ("statutory_representatives", "support_payments")
 
 #: Agent record contract: ``None`` (section never opened) or a complete
 #: record. An empty string for ``type`` means "no role stated".
@@ -179,6 +184,7 @@ TRI_STATE_FLAGS = (
     "labor_delay_exception",
     "is_no_contract",
     "property_returned",
+    "divorce_registered",
 )
 
 #: Classification fields stored as ``None`` (unconfirmed) or one of the
@@ -190,6 +196,7 @@ STRING_FLAGS = (
     "labor_role",
     "lease_status",
     "payment_status",
+    "enforcement_basis",
 )
 
 #: Allowed values per string classification flag.
@@ -199,6 +206,7 @@ STRING_FLAG_VALUES = {
     "labor_role": LABOR_ROLES,
     "lease_status": RENTAL_LEASE_STATUSES,
     "payment_status": RENTAL_PAYMENT_STATUSES,
+    "enforcement_basis": ENFORCEMENT_BASIS_TYPES,
 }
 
 #: Case type -> the page name that owns its claim inputs.
@@ -209,6 +217,7 @@ CLAIM_PAGE_NAMES_BY_CASE = {
     "labor": "labor_claim",
     "divorce": "divorce_claim",
     "rental": "rental_claim",
+    "child_support": "child_support_claim",
 }
 
 __all__ = [
@@ -347,6 +356,17 @@ TEXT_FIELDS = {
         ("r_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
         ("r_court_name", "court_name", TEXT_LIMIT, False),
     )),
+    "child_support": _specs((
+        ("cs_divorce_reg_date", "divorce_reg_date", TEXT_LIMIT, False),
+        ("cs_agreement_date", "agreement_date", TEXT_LIMIT, False),
+        ("cs_agreed_payment_rule", "agreed_payment_rule", LONG_TEXT_LIMIT, False),
+        ("cs_arrears_period", "arrears_period", TEXT_LIMIT, False),
+        ("cs_confirmed_balance", "confirmed_balance", NUMERIC_LIMIT, True),
+        ("cs_demand_record", "demand_record", LONG_TEXT_LIMIT, False),
+        ("cs_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
+        ("cs_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
+        ("cs_court_name", "court_name", TEXT_LIMIT, False),
+    )),
 }
 
 #: Confirmations stored per case type, in a fixed order. Labour drafts carry
@@ -365,6 +385,7 @@ FLAG_FIELDS = {
     ),
     "divorce": (),
     "rental": ("lease_status", "property_returned", "payment_status"),
+    "child_support": ("divorce_registered", "enforcement_basis"),
 }
 
 
@@ -390,6 +411,8 @@ class DraftDocument:
     schema_version: int = SCHEMA_VERSION
     third_parties: tuple = ()
     rental_obligations: tuple = ()
+    statutory_representatives: tuple = ()
+    support_payments: tuple = ()
 
     def to_payload(self):
         """Return the wire representation (insertion ordered, no extra keys)."""
@@ -409,6 +432,10 @@ class DraftDocument:
             },
             "repayments": [dict(row) for row in self.repayment_rows],
             "rental_obligations": [dict(row) for row in self.rental_obligations],
+            "statutory_representatives": [
+                dict(row) for row in self.statutory_representatives
+            ],
+            "support_payments": [dict(row) for row in self.support_payments],
             "resume_page": self.resume_page,
             "agent": dict(self.agent) if self.agent is not None else None,
         }
@@ -605,23 +632,18 @@ def _validate_evidence(value):
     return state, tuple(validated_rows)
 
 
-def _validate_repayments(case_type, value):
-    """Validate the optional loan repayment ledger.
-
-    A draft may be saved before any record is complete, so blank values are
-    valid content; export-time completeness is enforced by the page and the
-    loan model. Non-loan drafts must keep the list empty.
-    """
+def _validate_ledger_rows(case_type, value, *, expected_case, field_name, row_noun):
+    """Validate an optional payment/repayment ledger."""
     if not isinstance(value, list):
-        raise DraftValidationError("repayments 必须是数组。")
+        raise DraftValidationError(f"{field_name} 必须是数组。")
     if len(value) > MAX_REPAYMENT_ROWS:
-        raise DraftValidationError("repayments 的还款记录数量超出上限。")
-    if case_type != "loan" and value:
-        raise DraftValidationError(f"{case_type} 草稿不应包含还款记录。")
+        raise DraftValidationError(f"{field_name} 的{row_noun}数量超出上限。")
+    if case_type != expected_case and value:
+        raise DraftValidationError(f"{case_type} 草稿不应包含{row_noun}。")
 
     validated = []
     for index, record in enumerate(value):
-        label = f"repayments[{index}]"
+        label = f"{field_name}[{index}]"
         mapping = _require_mapping(record, label)
         _require_exact_keys(mapping, REPAYMENT_KEYS, label)
         row = {}
@@ -629,6 +651,62 @@ def _validate_repayments(case_type, value):
             row[key] = _require_text(mapping[key], f"{label}.{key}", limit)
         if row["amount"]:
             _require_numeric(row["amount"], f"{label}.amount")
+        validated.append(row)
+    return tuple(validated)
+
+
+def _validate_repayments(case_type, value):
+    """Validate the optional loan repayment ledger.
+
+    A draft may be saved before any record is complete, so blank values are
+    valid content; export-time completeness is enforced by the page and the
+    loan model. Non-loan drafts must keep the list empty.
+    """
+    return _validate_ledger_rows(
+        case_type, value, expected_case="loan", field_name="repayments", row_noun="还款记录"
+    )
+
+
+def _validate_support_payments(case_type, value):
+    """Validate the optional child-support payment ledger."""
+    return _validate_ledger_rows(
+        case_type,
+        value,
+        expected_case="child_support",
+        field_name="support_payments",
+        row_noun="实付记录",
+    )
+
+
+def _validate_statutory_representatives(case_type, value):
+    """Validate the optional statutory-representative list (max 1 in v11)."""
+    if not isinstance(value, list):
+        raise DraftValidationError("statutory_representatives 必须是数组。")
+    if len(value) > 1:
+        raise DraftValidationError("statutory_representatives 的数量超出上限。")
+    if case_type != "child_support" and value:
+        raise DraftValidationError(f"{case_type} 草稿不应包含法定代理人记录。")
+
+    validated = []
+    for index, record in enumerate(value):
+        label = f"statutory_representatives[{index}]"
+        mapping = _require_mapping(record, label)
+        _require_exact_keys(mapping, STATUTORY_REP_KEYS, label)
+        row = {}
+        for key, limit in STATUTORY_REP_TEXT_LIMITS.items():
+            row[key] = _require_text(mapping[key], f"{label}.{key}", limit)
+        if row["service_address_source"] not in SERVICE_ADDRESS_SOURCES:
+            raise DraftValidationError(
+                f"{label}.service_address_source 不是受支持的取值。"
+            )
+        p_idx = mapping["plaintiff_index"]
+        if isinstance(p_idx, bool) or p_idx != 0:
+            raise DraftValidationError(f"{label}.plaintiff_index 必须为 0。")
+        confirmed = mapping["confirmed"]
+        if not isinstance(confirmed, bool):
+            raise DraftValidationError(f"{label}.confirmed 必须是布尔值。")
+        row["plaintiff_index"] = p_idx
+        row["confirmed"] = confirmed
         validated.append(row)
     return tuple(validated)
 
@@ -701,6 +779,8 @@ def _migrate(mapping):
         upgraded = _migrate_v8_to_v9(upgraded)
     if upgraded.get("schema_version") == 9:
         upgraded = _migrate_v9_to_v10(upgraded)
+    if upgraded.get("schema_version") == 10:
+        upgraded = _migrate_v10_to_v11(upgraded)
     return upgraded
 
 
@@ -910,6 +990,18 @@ def _migrate_v9_to_v10(mapping):
     }
 
 
+def _migrate_v10_to_v11(mapping):
+    """Version 10 -> 11 shape: statutory representative and child-support ledger."""
+    if "statutory_representatives" in mapping or "support_payments" in mapping:
+        raise DraftValidationError("草稿文档的字段集合不符合草稿格式。")
+    return {
+        **mapping,
+        "schema_version": 11,
+        "statutory_representatives": [],
+        "support_payments": [],
+    }
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -932,8 +1024,10 @@ def validate_document(payload):
             expected_keys = _DOCUMENT_KEYS_V3
         elif version <= 8:
             expected_keys = _DOCUMENT_KEYS_V8
-        else:
+        elif version == 9:
             expected_keys = _DOCUMENT_KEYS_V9
+        else:
+            expected_keys = _DOCUMENT_KEYS_V10
         _require_exact_keys(mapping, expected_keys, "草稿文档")
         mapping = _migrate(mapping)
         version = SCHEMA_VERSION
@@ -960,6 +1054,12 @@ def validate_document(payload):
     rental_obligations = _validate_rental_obligations(
         case_type, mapping["rental_obligations"], len(parties["defendants"])
     )
+    statutory_representatives = _validate_statutory_representatives(
+        case_type, mapping["statutory_representatives"]
+    )
+    support_payments = _validate_support_payments(
+        case_type, mapping["support_payments"]
+    )
 
     return DraftDocument(
         case_type=case_type,
@@ -972,6 +1072,8 @@ def validate_document(payload):
         evidence_rows=rows,
         repayment_rows=repayments,
         rental_obligations=rental_obligations,
+        statutory_representatives=statutory_representatives,
+        support_payments=support_payments,
         resume_page=resume_page,
         agent=agent,
         schema_version=version,

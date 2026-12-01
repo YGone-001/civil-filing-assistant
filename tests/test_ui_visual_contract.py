@@ -98,6 +98,7 @@ def test_every_page_renders_offscreen(qapp, case_type):
         "loan": "loan_claim_page", "contract": "contract_claim_page",
         "property": "property_claim_page", "labor": "labor_claim_page",
         "divorce": "divorce_claim_page", "rental": "rental_claim_page",
+        "child_support": "child_support_claim_page",
     }[case_type])
     pixmap = page.grab()
     assert not pixmap.isNull()

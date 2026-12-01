@@ -13,6 +13,7 @@ no UI implementation of its own. New code should import from the owning
 
 from views.pages.base import _TitledPage  # noqa: F401  (compatibility re-export)
 from views.pages.case_selection import CaseSelectionPage  # noqa: F401
+from views.pages.child_support import ChildSupportClaimPage  # noqa: F401
 from views.pages.common import (  # noqa: F401  (compatibility re-exports)
     _DECIMAL_INPUT_PATTERN,
     _PHONE_INPUT_PATTERN,

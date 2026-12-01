@@ -33,6 +33,19 @@ class SecurityGuard:
                         *OPTIONAL_PARTY_FIELDS,
                     ))
         mask(getattr(model, "agent", None), ("name", "type", "org", "phone", "authority"))
+        for rep in getattr(model, "statutory_representatives", ()) or ():
+            mask(
+                rep,
+                (
+                    "name", "gender", "birth_date", "ethnicity", "relation",
+                    "qualification_basis", "id_type", "id_number", "phone", "address",
+                ),
+            )
+        for row in getattr(model, "support_payments", ()) or ():
+            if isinstance(row, dict):
+                for key, val in list(row.items()):
+                    if isinstance(val, str):
+                        row[key] = "X" * len(val) if val else ""
 
         # Wipe claims
         if hasattr(model, 'principal_amount'):
@@ -114,6 +127,14 @@ class SecurityGuard:
             "termination_date",
             "lease_status",
             "property_returned",
+            "divorce_reg_date",
+            "agreement_date",
+            "enforcement_basis",
+            "agreed_payment_rule",
+            "arrears_period",
+            "confirmed_balance",
+            "support_payments",
+            "statutory_representatives",
             "extra_claims",
             "extra_facts",
         ]:

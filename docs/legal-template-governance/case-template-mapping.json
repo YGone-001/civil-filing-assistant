@@ -324,6 +324,60 @@
       "required_manual_review": true,
       "approval_status": "NOT_REQUESTED",
       "notes": "No official counterpart identified in the inspected source; this does not imply the document is incorrect."
+    },
+    {
+      "mapping_id": "map-child-support-complaint",
+      "case_type": "child_support",
+      "document_type": "civil_complaint",
+      "current_generator": "utils/doc_generator.py :: DocumentGenerator.export_complaint",
+      "current_output_status": "IMPLEMENTED_AND_TESTED",
+      "candidate_source_ids": [],
+      "mapping_status": "NO_OFFICIAL_SOURCE_IDENTIFIED",
+      "mapping_confidence_or_evidence": "No standalone 抚养费纠纷 complaint form was identified in the inspected 975-page spc-2025-notice-pdf.",
+      "jurisdictional_scope": null,
+      "applicability_notes": "Project-authored narrative complaint for post-divorce-registration minor child-support arrears under a registered divorce agreement with a confirmed statutory representative.",
+      "unverified_assumptions": [
+        "That the narrative complaint format is acceptable to the target court."
+      ],
+      "required_manual_review": true,
+      "approval_status": "NOT_REQUESTED",
+      "notes": "No official standalone counterpart identified; unapproved candidate implementation."
+    },
+    {
+      "mapping_id": "map-child-support-evidence",
+      "case_type": "child_support",
+      "document_type": "evidence_list",
+      "current_generator": "utils/doc_generator.py :: DocumentGenerator.export_evidence_list",
+      "current_output_status": "IMPLEMENTED_AND_TESTED",
+      "candidate_source_ids": [],
+      "mapping_status": "NO_OFFICIAL_SOURCE_IDENTIFIED",
+      "mapping_confidence_or_evidence": "No standalone official evidence-list document was identified in the inspected source.",
+      "jurisdictional_scope": null,
+      "applicability_notes": "Project-authored four-column evidence list table.",
+      "unverified_assumptions": [
+        "That local courts accept the standalone four-column evidence list."
+      ],
+      "required_manual_review": true,
+      "approval_status": "NOT_REQUESTED",
+      "notes": "Project-authored table; unapproved."
+    },
+    {
+      "mapping_id": "map-child-support-address",
+      "case_type": "child_support",
+      "document_type": "service_address_confirmation",
+      "current_generator": "utils/doc_generator.py :: DocumentGenerator.export_address_form",
+      "current_output_status": "IMPLEMENTED_AND_TESTED",
+      "candidate_source_ids": [],
+      "mapping_status": "NO_OFFICIAL_SOURCE_IDENTIFIED",
+      "mapping_confidence_or_evidence": "No service-address confirmation form was identified in the inspected 975-page official notice PDF.",
+      "jurisdictional_scope": null,
+      "applicability_notes": "Project-authored service address confirmation form with statutory-representative confirmation wording for the minor plaintiff.",
+      "unverified_assumptions": [
+        "That the statutory-representative confirmation wording meets target court form rules."
+      ],
+      "required_manual_review": true,
+      "approval_status": "NOT_REQUESTED",
+      "notes": "Project-authored procedural form; unapproved."
     }
   ]
 }

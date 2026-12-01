@@ -49,6 +49,7 @@ PAGE_ATTR_BY_NAME = {
     "labor_claim": "PAGE_LABOR_CLAIM",
     "divorce_claim": "PAGE_DIVORCE_CLAIM",
     "rental_claim": "PAGE_RENTAL_CLAIM",
+    "child_support_claim": "PAGE_CHILD_SUPPORT_CLAIM",
     "evidence": "PAGE_EVIDENCE",
     "export": "PAGE_EXPORT",
 }
@@ -61,6 +62,7 @@ CLAIM_PAGE_ATTR_BY_CASE = {
     "labor": "labor_claim_page",
     "divorce": "divorce_claim_page",
     "rental": "rental_claim_page",
+    "child_support": "child_support_claim_page",
 }
 
 #: Registered text inputs whose widget starts *non-empty*. Everything else in
@@ -87,6 +89,8 @@ INITIAL_FLAG_VALUES = {
     "lease_status": None,
     "property_returned": None,
     "payment_status": None,
+    "divorce_registered": None,
+    "enforcement_basis": None,
 }
 
 #: Party-card widget keys that hold user-editable values. ``is_company`` is a
@@ -298,6 +302,12 @@ def has_meaningful_session(wizard):
         has_repayment_rows = getattr(page, "has_user_repayment_rows", None)
         if callable(has_repayment_rows) and has_repayment_rows():
             return True
+        has_rep_input = getattr(page, "has_statutory_rep_input", None)
+        if callable(has_rep_input) and has_rep_input():
+            return True
+        get_payment_rows = getattr(page, "get_payment_rows", None)
+        if callable(get_payment_rows) and get_payment_rows():
+            return True
 
     return wizard.evidence_page.has_user_evidence()
 
@@ -335,6 +345,11 @@ def _capture_flags(page, case_type):
             "property_returned": page.get_property_returned(),
             "payment_status": page.get_payment_status(),
         }
+    if case_type == "child_support":
+        return {
+            "divorce_registered": page.get_divorce_registered(),
+            "enforcement_basis": page.get_enforcement_basis(),
+        }
     raise AssertionError(f"未登记的事实确认项：{case_type}")
 
 
@@ -361,6 +376,12 @@ def capture_draft(wizard, resume_page=None):
         wizard.loan_claim_page.get_repayment_rows() if case_type == "loan" else []
     )
     rental_rows = page.get_obligation_rows(for_draft=True) if case_type == "rental" else []
+    statutory_reps = (
+        page.get_statutory_rep_data(for_draft=True) if case_type == "child_support" else []
+    )
+    support_payments = (
+        page.get_payment_rows() if case_type == "child_support" else []
+    )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -371,6 +392,8 @@ def capture_draft(wizard, resume_page=None):
         "evidence": evidence,
         "repayments": repayments,
         "rental_obligations": rental_rows if any(any(row.values()) for row in rental_rows) else [],
+        "statutory_representatives": statutory_reps,
+        "support_payments": support_payments,
         "resume_page": resume_page or page_name(wizard),
         "agent": wizard.party_page.get_agent_data(),
     }
@@ -529,6 +552,19 @@ def _apply_flags(page, document):
         page.payment_status_combo.setCurrentIndex(
             payment_index if payment_index >= 0 else 0
         )
+    elif case_type == "child_support":
+        _set_tri_state(
+            page.divorce_reg_yes,
+            page.divorce_reg_no,
+            page.divorce_reg_unknown,
+            flags["divorce_registered"],
+        )
+        basis_index = page.enforcement_basis_combo.findData(flags["enforcement_basis"])
+        if flags["enforcement_basis"] is not None and basis_index < 0:
+            raise AssertionError("草稿中的文书来源不在当前支持范围内。")
+        page.enforcement_basis_combo.setCurrentIndex(
+            basis_index if basis_index >= 0 else 0
+        )
 
     # Re-evaluate the page's conditional requirement for the restored state so
     # the on-screen hint and the Next button tell the truth immediately.
@@ -586,7 +622,14 @@ def _replay_visited_route(wizard, target_id):
         next_id = wizard.nextId()
         if next_id == -1:
             break
-        wizard.setCurrentId(next_id)
+        # QWizard.setCurrentId() treats next_id < currentId() as a backward
+        # jump and pops history instead of pushing; use next() when a higher
+        # claim page id (e.g. PAGE_CHILD_SUPPORT_CLAIM=11) advances to
+        # PAGE_EVIDENCE=9.
+        if next_id > wizard.currentId():
+            wizard.setCurrentId(next_id)
+        else:
+            wizard.next()
         if wizard.currentId() != next_id:
             break
     return wizard.currentId()
@@ -609,6 +652,9 @@ def apply_draft(wizard, document):
         page.restore_obligation_rows(document.rental_obligations)
     if document.case_type == "loan":
         page.set_repayment_rows(document.repayment_rows)
+    if document.case_type == "child_support":
+        page.set_statutory_rep_data(document.statutory_representatives)
+        page.set_payment_rows(document.support_payments)
 
     wizard.evidence_page.restore_evidence(
         document.case_type, document.evidence_state, document.evidence_rows

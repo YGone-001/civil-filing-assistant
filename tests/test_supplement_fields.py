@@ -36,6 +36,7 @@ from views.pages.divorce import VisitationQuickDialog
         ("labor_claim_page", "l"),
         ("divorce_claim_page", "d"),
         ("rental_claim_page", "r"),
+        ("child_support_claim_page", "cs"),
     ),
 )
 def test_every_claim_page_exposes_supplement_fields(qapp, page_attr, prefix):
@@ -239,6 +240,7 @@ def test_lawyer_fee_quick_fill_pilot_scope_includes_property_and_rental(qapp):
     for attr in (
         "labor_claim_page",
         "divorce_claim_page",
+        "child_support_claim_page",
     ):
         assert not hasattr(getattr(wizard, attr), "lawyer_fee_quick_btn")
 
@@ -694,7 +696,7 @@ def test_rental_lawyer_fee_quick_fill_strict_basis_multi_defendant_and_order(
 
     restored, _ = make_wizard()
     draft = schema.validate_document(capture_draft(wizard, "rental_claim"))
-    assert draft.schema_version == 10
+    assert draft.schema_version == schema.SCHEMA_VERSION
     apply_draft(restored, draft)
     model = build_case_model(restored)
     preview = build_complaint_text(model)

@@ -24,7 +24,7 @@ flowchart LR
 | [main.py](../main.py) | 初始化 Qt 并组装向导与 Presenter |
 | [views](../views) | 向导页面、字段校验、案由分支和文书预览 |
 | [presenters](../presenters) | 构建案件模型、编排导出以及保存和还原草稿 |
-| [models](../models) | 六类案件的请求与事实、金额计算和共享字段校验 |
+| [models](../models) | 七类案件的请求与事实、金额计算和共享字段校验 |
 | [drafts](../drafts) | 草稿迁移、格式校验、DPAPI 加密和原子写入 |
 | [utils](../utils) | Word 排版、批量导出、证据建议、程序提示和敏感字段清理 |
 
@@ -32,7 +32,7 @@ flowchart LR
 
 ## 草稿格式
 
-草稿使用 v10 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v9。未知的未来版本会被拒绝。草稿记录案由、当事人及代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
+草稿使用 v11 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v10。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
 
 [views/draft_io.py](../views/draft_io.py) 在向导控件与草稿之间转换。[DraftPresenter](../presenters/draft_presenter.py) 编排快照、校验与还原。存储层在写盘前使用当前 Windows 用户的 DPAPI 加密，加密失败时保留当前填写内容。打开草稿时先在独立向导中还原并校验，成功后才替换当前窗口。
 

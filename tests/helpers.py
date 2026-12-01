@@ -16,6 +16,7 @@ CASE_INDEX = {
     "labor": 3,
     "divorce": 4,
     "rental": 5,
+    "child_support": 6,
 }
 CASE_TYPES = tuple(CASE_INDEX)
 
@@ -26,6 +27,7 @@ CASE_LABELS = {
     "labor": "劳动报酬/工资追索",
     "divorce": "离婚纠纷",
     "rental": "租赁合同纠纷",
+    "child_support": "抚养费纠纷",
 }
 
 
@@ -215,6 +217,35 @@ def fill_case_facts(wizard, case_type, confirm_flags=True):
         p.lease_status_combo.setCurrentIndex(status_index)
         p.returned_no.setChecked(True)
         p.court_name.setText("上海市徐汇区人民法院")
+    elif case_type == "child_support":
+        from utils.child_support_security import ENFORCEMENT_DIVORCE_AGREEMENT
+
+        if wizard.party_page.plaintiff_widgets and not wizard.party_page.plaintiff_widgets[0]["birth"].text().strip():
+            wizard.party_page.plaintiff_widgets[0]["birth"].setText("2019-06-01")
+        p = wizard.child_support_claim_page
+        p.divorce_reg_yes.setChecked(True)
+        p.divorce_reg_date.setText("2023-10-15")
+        p.agreement_date.setText("2023-10-15")
+        p.enforcement_basis_combo.setCurrentIndex(
+            p.enforcement_basis_combo.findData(ENFORCEMENT_DIVORCE_AGREEMENT)
+        )
+        p.set_statutory_rep_data([
+            {
+                "name": "法定代理人（测试）",
+                "relation": "母亲",
+                "qualification_basis": "离婚协议约定由其直接抚养",
+                "id_number": "示例证件号-法定代理人",
+                "phone": "13700000000",
+                "address": "北京市示例区示例路1号",
+                "service_address_source": "party_confirmed",
+                "confirmed": True,
+            }
+        ])
+        p.agreed_payment_rule.setPlainText("被告每月20日前支付抚养费人民币2000元，至子女年满18周岁止。")
+        p.arrears_period.setText("2024年1月至2025年10月")
+        p.confirmed_balance.setText("44000")
+        p.demand_record.setPlainText("2025年3月多次微信催要未果。")
+        p.court_name.setText("北京市朝阳区人民法院")
     return case_type
 
 
@@ -297,6 +328,29 @@ def fill_minimal_case(wizard, case_type, plaintiffs=None, defendants=None):
         )
         status_index = p.lease_status_combo.findData("active")
         p.lease_status_combo.setCurrentIndex(status_index)
+        p.court_name.setText("示例人民法院")
+    elif case_type == "child_support":
+        from utils.child_support_security import ENFORCEMENT_DIVORCE_AGREEMENT
+
+        if wizard.party_page.plaintiff_widgets and not wizard.party_page.plaintiff_widgets[0]["birth"].text().strip():
+            wizard.party_page.plaintiff_widgets[0]["birth"].setText("2019-06-01")
+        p = wizard.child_support_claim_page
+        p.divorce_reg_yes.setChecked(True)
+        p.divorce_reg_date.setText("2023-10-15")
+        p.enforcement_basis_combo.setCurrentIndex(
+            p.enforcement_basis_combo.findData(ENFORCEMENT_DIVORCE_AGREEMENT)
+        )
+        p.set_statutory_rep_data([
+            {
+                "name": "法定代理人（测试）",
+                "relation": "母亲",
+                "qualification_basis": "离婚协议约定由其直接抚养",
+                "confirmed": True,
+            }
+        ])
+        p.agreed_payment_rule.setPlainText("每月支付抚养费2000元。")
+        p.arrears_period.setText("2024年1月至2024年6月")
+        p.confirmed_balance.setText("12000")
         p.court_name.setText("示例人民法院")
     return wizard
 

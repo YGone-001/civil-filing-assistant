@@ -35,6 +35,13 @@ def _party_blocks(model, plaintiff_label="原告", defendant_label="被告",
             )
         )
 
+    for rep in getattr(model, "statutory_representatives", ()) or ():
+        idx = getattr(rep, "plaintiff_index", 0)
+        p_name = getattr(plaintiffs[idx], "name", "") if 0 <= idx < len(plaintiffs) else ""
+        rep_text = DocumentGenerator.format_statutory_rep_text(rep, p_name)
+        if rep_text:
+            blocks.append(("法定代理人", rep_text))
+
     agent_text = DocumentGenerator.format_agent_text(getattr(model, "agent", None))
     if agent_text:
         blocks.append((agent_label, agent_text))
@@ -57,8 +64,19 @@ def _appendix_text(model, copy_label="本状"):
     return f"附：{copy_label}副本{defendant_count}份。"
 
 
+def _statutory_footer_names(model):
+    reps = getattr(model, "statutory_representatives", ()) or ()
+    for rep in reps:
+        rep_name = (getattr(rep, "name", "") or "").strip()
+        if rep_name:
+            plaintiffs = model.party_manager.plaintiffs
+            p_name = getattr(plaintiffs[0], "name", "") if plaintiffs else ""
+            return p_name, rep_name
+    return "", ""
+
+
 def _build_text(title, party_blocks, claim_heading, claims, facts, appendix,
-                destination, signer_label):
+                destination, signer_label, *, plaintiff_name="", statutory_rep_name=""):
     lines = [title, ""]
     for label, line in party_blocks:
         lines.append(f"{label}：{line}")
@@ -72,12 +90,24 @@ def _build_text(title, party_blocks, claim_heading, claims, facts, appendix,
     if appendix:
         lines.extend(["", appendix])
 
-    lines.extend(["", "此致", str(destination or ""), "", f"{signer_label}：", "年   月   日"])
+    if (statutory_rep_name or "").strip():
+        lines.extend([
+            "",
+            "此致",
+            str(destination or ""),
+            "",
+            f"{signer_label}：{plaintiff_name}",
+            "法定代理人（代签）：",
+            "年   月   日",
+        ])
+    else:
+        lines.extend(["", "此致", str(destination or ""), "", f"{signer_label}：", "年   月   日"])
     return "\n".join(lines)
 
 
 def build_complaint_text(model):
     """Return a plain-text rendering of the complaint for tests/fallbacks."""
+    plaintiff_name, statutory_rep_name = _statutory_footer_names(model)
     return _build_text(
         "民 事 起 诉 状",
         _party_blocks(model),
@@ -87,6 +117,8 @@ def build_complaint_text(model):
         _appendix_text(model),
         model.court_name,
         "具状人",
+        plaintiff_name=plaintiff_name,
+        statutory_rep_name=statutory_rep_name,
     )
 
 
@@ -105,7 +137,7 @@ def build_arbitration_text(model):
 
 
 def _build_html(title, party_blocks, claim_heading, claims, facts, appendix,
-                destination, signer_label):
+                destination, signer_label, *, plaintiff_name="", statutory_rep_name=""):
     party_html = "\n".join(
         f'<p class="party"><span class="label">{_escape(label)}：</span>{_escape(line)}</p>'
         for label, line in party_blocks
@@ -199,7 +231,7 @@ def _build_html(title, party_blocks, claim_heading, claims, facts, appendix,
     <p class="court">此致</p>
     <p class="court">{destination}</p>
     <div class="signature">
-        <p>{_escape(signer_label)}：</p>
+        {f'<p>{_escape(signer_label)}：{_escape(plaintiff_name)}</p><p>法定代理人（代签）：</p>' if (statutory_rep_name or '').strip() else f'<p>{_escape(signer_label)}：</p>'}
         <p>年&nbsp;&nbsp;&nbsp;月&nbsp;&nbsp;&nbsp;日</p>
     </div>
 </div>
@@ -209,6 +241,7 @@ def _build_html(title, party_blocks, claim_heading, claims, facts, appendix,
 
 def build_complaint_html(model):
     """Return a self-contained HTML rendering with an A4-like page frame."""
+    plaintiff_name, statutory_rep_name = _statutory_footer_names(model)
     return _build_html(
         "民 事 起 诉 状",
         _party_blocks(model),
@@ -218,6 +251,8 @@ def build_complaint_html(model):
         _appendix_text(model),
         model.court_name,
         "具状人",
+        plaintiff_name=plaintiff_name,
+        statutory_rep_name=statutory_rep_name,
     )
 
 

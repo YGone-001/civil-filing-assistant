@@ -11,6 +11,7 @@ drift apart.
 
 from models.case_model import (
     AgentInfo,
+    ChildSupportCaseModel,
     ContractCaseModel,
     DivorceCaseModel,
     EvidenceItem,
@@ -19,6 +20,7 @@ from models.case_model import (
     PartyInfo,
     PropertyCaseModel,
     RentalCaseModel,
+    StatutoryRepresentativeInfo,
 )
 
 _MODEL_BY_CASE_TYPE = {
@@ -28,6 +30,7 @@ _MODEL_BY_CASE_TYPE = {
     "labor": LaborCaseModel,
     "divorce": DivorceCaseModel,
     "rental": RentalCaseModel,
+    "child_support": ChildSupportCaseModel,
 }
 
 # Single supported-case registry shared by model building, wizard routing and
@@ -267,6 +270,38 @@ def _fill_divorce(view, model):
     model.court_name = view.field("d_court_name")
 
 
+def _fill_child_support(view, model):
+    page = view.child_support_claim_page
+    model.divorce_registered = page.get_divorce_registered()
+    model.divorce_reg_date = view.field("cs_divorce_reg_date")
+    model.agreement_date = view.field("cs_agreement_date")
+    model.enforcement_basis = page.get_enforcement_basis()
+    model.agreed_payment_rule = view.field("cs_agreed_payment_rule")
+    model.arrears_period = view.field("cs_arrears_period")
+    model.support_payments = page.get_payment_rows()
+    model.confirmed_balance = view.field("cs_confirmed_balance")
+    model.demand_record = view.field("cs_demand_record")
+    model.court_name = view.field("cs_court_name")
+    model.statutory_representatives = [
+        StatutoryRepresentativeInfo(
+            plaintiff_index=row.get("plaintiff_index", 0),
+            name=row.get("name", ""),
+            gender=row.get("gender", ""),
+            birth_date=row.get("birth_date", ""),
+            ethnicity=row.get("ethnicity", ""),
+            relation=row.get("relation", ""),
+            qualification_basis=row.get("qualification_basis", ""),
+            id_type=row.get("id_type", ""),
+            id_number=row.get("id_number", ""),
+            phone=row.get("phone", ""),
+            address=row.get("address", ""),
+            service_address_source=row.get("service_address_source", "unconfirmed"),
+            confirmed=bool(row.get("confirmed", False)),
+        )
+        for row in page.get_statutory_rep_data(for_draft=False)
+    ]
+
+
 _FILLERS = {
     "loan": _fill_loan,
     "contract": _fill_contract,
@@ -274,6 +309,7 @@ _FILLERS = {
     "labor": _fill_labor,
     "divorce": _fill_divorce,
     "rental": _fill_rental,
+    "child_support": _fill_child_support,
 }
 
 #: Registered field prefix used by each claim page's supplement section.
@@ -284,6 +320,7 @@ _EXTRA_FIELD_PREFIX = {
     "labor": "l",
     "divorce": "d",
     "rental": "r",
+    "child_support": "cs",
 }
 
 

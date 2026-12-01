@@ -235,6 +235,8 @@ class EvidencePage(_TitledPage):
             self.desc_label.setText("劳动报酬/工资追索常见证据（可按需修改/增删）：")
         elif case_type == "divorce":
             self.desc_label.setText("离婚纠纷常见证据（可按需修改/增删）：")
+        elif case_type == "child_support":
+            self.desc_label.setText("抚养费纠纷常见证据（可按需修改/增删）：")
         else:
             self.desc_label.setText("常见证据（可按需修改/增删）：")
 
@@ -363,6 +365,7 @@ class EvidencePage(_TitledPage):
         "labor": "l_extra_claims",
         "divorce": "d_extra_claims",
         "rental": "r_extra_claims",
+        "child_support": "cs_extra_claims",
     }
 
     def _extra_claims_for_case(self, case_type):

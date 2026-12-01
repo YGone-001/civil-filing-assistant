@@ -197,6 +197,71 @@ class DocumentGenerator:
         run2._element.rPr.rFonts.set(qn('w:eastAsia'), "FangSong_GB2312")
         run2.font.size = Pt(16)
 
+    @classmethod
+    def format_statutory_rep_text(cls, rep, plaintiff_name=""):
+        """Return formatted statutory-representative text (without leading label)."""
+        if rep is None:
+            return ""
+        name = (getattr(rep, "name", "") or "").strip()
+        if not name:
+            return ""
+        parts = [
+            part
+            for part in (
+                name,
+                (getattr(rep, "gender", "") or "").strip(),
+                cls._birth_text((getattr(rep, "birth_date", "") or "").strip()),
+                cls._ethnicity_text((getattr(rep, "ethnicity", "") or "").strip()),
+            )
+            if part
+        ]
+        relation = (getattr(rep, "relation", "") or "").strip()
+        if relation:
+            p_name = (plaintiff_name or "").strip()
+            parts.append(f"系原告{p_name}之{relation}" if p_name else f"系原告之{relation}")
+        basis = (getattr(rep, "qualification_basis", "") or "").strip()
+        if basis:
+            parts.append(f"代理资格依据：{basis}")
+        id_type = (getattr(rep, "id_type", "") or "").strip()
+        id_number = (getattr(rep, "id_number", "") or "").strip()
+        if id_number:
+            label = f"{id_type}号" if id_type else "身份证号"
+            parts.append(f"{label}：{id_number}")
+        addr = (getattr(rep, "address", "") or "").strip()
+        if addr:
+            parts.append(f"住{addr}")
+        phone = (getattr(rep, "phone", "") or "").strip()
+        if phone:
+            parts.append(f"联系电话{phone}")
+        return "，".join(parts) + "。"
+
+    def add_statutory_rep_blocks(self, reps, plaintiffs):
+        """Render statutory-representative paragraphs right after the plaintiffs."""
+        for rep in reps or ():
+            idx = getattr(rep, "plaintiff_index", 0)
+            p_name = (
+                getattr(plaintiffs[idx], "name", "")
+                if 0 <= idx < len(plaintiffs)
+                else ""
+            )
+            content = self.format_statutory_rep_text(rep, p_name)
+            if not content:
+                continue
+            p = self.doc.add_paragraph()
+            p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            p.paragraph_format.line_spacing = Pt(28)
+
+            run1 = p.add_run("法定代理人：")
+            run1.font.name = "SimHei"
+            run1._element.rPr.rFonts.set(qn('w:eastAsia'), "SimHei")
+            run1.font.size = Pt(16)
+            run1.bold = False
+
+            run2 = p.add_run(content)
+            run2.font.name = "FangSong_GB2312"
+            run2._element.rPr.rFonts.set(qn('w:eastAsia'), "FangSong_GB2312")
+            run2.font.size = Pt(16)
+
     def add_claims(self, claims, heading="诉讼请求："):
         self.add_heading(heading)
         for idx, claim in enumerate(claims, 1):
@@ -216,7 +281,15 @@ class DocumentGenerator:
                 first_line_indent=32,
             )
 
-    def add_footer(self, court_name, signer_label="具状人", *, signature_gap=28):
+    def add_footer(
+        self,
+        court_name,
+        signer_label="具状人",
+        *,
+        signature_gap=28,
+        plaintiff_name="",
+        statutory_rep_name="",
+    ):
         # Keep "此致", the recipient and the signature block on the same page.
         # A long multi-party complaint must not leave "此致" orphaned at the
         # bottom of one page while the court name starts the next.
@@ -227,12 +300,25 @@ class DocumentGenerator:
             WD_PARAGRAPH_ALIGNMENT.LEFT, 0,
         )
         p.paragraph_format.keep_with_next = True
-        p = self._add_text(
-            f"{signer_label}：", "FangSong_GB2312", 16, False,
-            WD_PARAGRAPH_ALIGNMENT.RIGHT, 0,
-        )
-        p.paragraph_format.space_before = Pt(signature_gap)
-        p.paragraph_format.keep_with_next = True
+        if (statutory_rep_name or "").strip():
+            p = self._add_text(
+                f"{signer_label}：{plaintiff_name}", "FangSong_GB2312", 16, False,
+                WD_PARAGRAPH_ALIGNMENT.RIGHT, 0,
+            )
+            p.paragraph_format.space_before = Pt(signature_gap)
+            p.paragraph_format.keep_with_next = True
+            p = self._add_text(
+                "法定代理人（代签）：", "FangSong_GB2312", 16, False,
+                WD_PARAGRAPH_ALIGNMENT.RIGHT, 0,
+            )
+            p.paragraph_format.keep_with_next = True
+        else:
+            p = self._add_text(
+                f"{signer_label}：", "FangSong_GB2312", 16, False,
+                WD_PARAGRAPH_ALIGNMENT.RIGHT, 0,
+            )
+            p.paragraph_format.space_before = Pt(signature_gap)
+            p.paragraph_format.keep_with_next = True
         self._add_text(
             "年   月   日", "FangSong_GB2312", 16, False,
             WD_PARAGRAPH_ALIGNMENT.RIGHT, 0,
@@ -357,6 +443,8 @@ class DocumentGenerator:
         self.add_title("民 事 起 诉 状")
         self._add_gap(compact)
         self.add_party_block("原告", model.party_manager.plaintiffs)
+        statutory_reps = getattr(model, "statutory_representatives", ()) or ()
+        self.add_statutory_rep_blocks(statutory_reps, model.party_manager.plaintiffs)
         self.add_agent_block(getattr(model, "agent", None))
         self.add_party_block("被告", model.party_manager.defendants)
         self.add_party_block("第三人", getattr(model.party_manager, "third_parties", ()))
@@ -366,7 +454,22 @@ class DocumentGenerator:
         self.add_facts(model.all_facts())
         self._add_gap(compact)
         self._add_appendix(model)
-        self.add_footer(model.court_name, signature_gap=12 if compact else 28)
+        first_rep_name = ""
+        first_plaintiff_name = (
+            getattr(model.party_manager.plaintiffs[0], "name", "")
+            if model.party_manager.plaintiffs
+            else ""
+        )
+        for rep in statutory_reps:
+            if (getattr(rep, "name", "") or "").strip():
+                first_rep_name = (getattr(rep, "name", "") or "").strip()
+                break
+        self.add_footer(
+            model.court_name,
+            signature_gap=12 if compact else 28,
+            plaintiff_name=first_plaintiff_name,
+            statutory_rep_name=first_rep_name,
+        )
         self._add_pagination(self.doc)
         self.save(file_path)
 
@@ -457,6 +560,11 @@ class DocumentGenerator:
         self._add_gap(compact=True)
 
         entries = []
+        rep_by_plaintiff = {
+            getattr(rep, "plaintiff_index", 0): rep
+            for rep in (getattr(model, "statutory_representatives", ()) or ())
+            if (getattr(rep, "name", "") or "").strip()
+        }
         for role, members in (
             ("原告", model.party_manager.plaintiffs),
             ("被告", model.party_manager.defendants),
@@ -464,7 +572,8 @@ class DocumentGenerator:
         ):
             for idx, party in enumerate(members, 1):
                 label = role if len(members) == 1 else f"{role}{idx}"
-                entries.append((label, party))
+                rep = rep_by_plaintiff.get(idx - 1) if role == "原告" else None
+                entries.append((label, party, rep))
 
         labels = [
             "当事人",
@@ -477,9 +586,11 @@ class DocumentGenerator:
         ]
 
         if not entries:
-            entries = [("（未填写当事人）", None)]
+            entries = [("（未填写当事人）", None, None)]
 
-        for label, party in entries:
+        for label, party, rep in entries:
+            note_text = "如地址、电话变更，应及时书面告知人民法院。"
+            confirm_text = "确认人（本人或有权代收人）："
             if party is None:
                 name = id_number = phone = addr = ""
                 role_text = label
@@ -493,8 +604,23 @@ class DocumentGenerator:
                 phone = getattr(party, "phone", "") or ""
                 addr = getattr(party, "address", "") or ""
                 role_text = label
+                source_key = getattr(party, "service_address_source", "unconfirmed")
+                if rep is not None:
+                    rep_name = (getattr(rep, "name", "") or "").strip()
+                    rep_rel = (getattr(rep, "relation", "") or "").strip()
+                    if not phone and (getattr(rep, "phone", "") or "").strip():
+                        phone = (getattr(rep, "phone", "") or "").strip()
+                    if not addr and (getattr(rep, "address", "") or "").strip():
+                        addr = (getattr(rep, "address", "") or "").strip()
+                        source_key = getattr(rep, "service_address_source", source_key)
+                    rel_part = f"（{rep_rel}）" if rep_rel else ""
+                    note_text = (
+                        f"未成年原告由法定代理人{rep_name}{rel_part}代为接收并确认送达地址；"
+                        "如地址、电话变更，应及时书面告知人民法院。"
+                    )
+                    confirm_text = f"确认人（未成年原告之法定代理人{rep_name}代为确认）："
                 source_text = SERVICE_ADDRESS_SOURCE_LABELS.get(
-                    getattr(party, "service_address_source", "unconfirmed"),
+                    source_key,
                     SERVICE_ADDRESS_SOURCE_LABELS["unconfirmed"],
                 )
 
@@ -509,7 +635,7 @@ class DocumentGenerator:
                 phone,
                 addr,
                 source_text,
-                "如地址、电话变更，应及时书面告知人民法院。",
+                note_text,
             ]
 
             for i in range(7):
@@ -524,7 +650,7 @@ class DocumentGenerator:
 
             self._keep_table_together(table)
             confirmation = self._add_text(
-                "确认人（本人或有权代收人）：", "FangSong_GB2312", 16, False,
+                confirm_text, "FangSong_GB2312", 16, False,
                 WD_PARAGRAPH_ALIGNMENT.LEFT, 0,
             )
             confirmation.paragraph_format.keep_with_next = True
