@@ -67,6 +67,7 @@ from utils.labor_security import (
     ROLE_LABELS,
     LaborProcedureGuard,
     evaluate_labor_eligibility,
+    get_employee_procedure_reference,
 )
 
 
@@ -251,7 +252,7 @@ class LaborClaimPage(_TitledPage):
         arbitration.addRow("", self.procedure_warning)
 
         # Collapsible page-only checklist for confirmed eligible employees.
-        self.employee_evidence_tips_panel = QGroupBox("欠薪举证提示（员工侧参考）")
+        self.employee_evidence_tips_panel = QGroupBox("员工侧参考提示（仅页面阅读，不写入文书）")
         self.employee_evidence_tips_panel.setObjectName(SECTION_BOX)
         tips_layout = QVBoxLayout(self.employee_evidence_tips_panel)
         tips_layout.setContentsMargins(SPACING_MD, SPACING_SM, SPACING_MD, SPACING_MD)
@@ -273,6 +274,21 @@ class LaborClaimPage(_TitledPage):
         self.employee_evidence_tips_body.setWordWrap(True)
         self.employee_evidence_tips_body.setVisible(False)
         tips_layout.addWidget(self.employee_evidence_tips_body)
+
+        procedure_header = QHBoxLayout()
+        self.employee_procedure_toggle = QPushButton("展开劳动程序说明")
+        self.employee_procedure_toggle.setObjectName(SECONDARY_BUTTON)
+        self.employee_procedure_toggle.setCheckable(True)
+        self.employee_procedure_toggle.setAccessibleName("展开或收起员工侧劳动程序说明")
+        self.employee_procedure_toggle.toggled.connect(self._on_procedure_reference_toggled)
+        procedure_header.addWidget(self.employee_procedure_toggle)
+        procedure_header.addStretch(1)
+        tips_layout.addLayout(procedure_header)
+        self.employee_procedure_body = QLabel()
+        self.employee_procedure_body.setObjectName(INFO_LABEL)
+        self.employee_procedure_body.setWordWrap(True)
+        self.employee_procedure_body.hide()
+        tips_layout.addWidget(self.employee_procedure_body)
 
         self.employee_evidence_tips_panel.setVisible(False)
         root.addWidget(self.employee_evidence_tips_panel)
@@ -529,6 +545,9 @@ class LaborClaimPage(_TitledPage):
         self.employee_evidence_tips_panel.setVisible(show_tips)
         if not show_tips and self.employee_evidence_tips_toggle.isChecked():
             self.employee_evidence_tips_toggle.setChecked(False)
+        if not show_tips:
+            self.employee_procedure_toggle.setChecked(False)
+        self.employee_procedure_body.setText(get_employee_procedure_reference(state) if show_tips else "")
         self.completeChanged.emit()
 
     def _on_evidence_tips_toggled(self, checked):
@@ -537,6 +556,10 @@ class LaborClaimPage(_TitledPage):
         self.employee_evidence_tips_toggle.setText(
             "收起欠薪举证核对清单" if expanded else "展开欠薪举证核对清单"
         )
+
+    def _on_procedure_reference_toggled(self, checked):
+        self.employee_procedure_body.setVisible(checked)
+        self.employee_procedure_toggle.setText("收起劳动程序说明" if checked else "展开劳动程序说明")
 
     def isComplete(self):
         if not super().isComplete():

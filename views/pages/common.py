@@ -295,6 +295,10 @@ def normalize_extra_claim_line(line):
 
 def plan_lawyer_fee_claim_update(existing_text, new_claim, *, max_length=LONG_TEXT_LIMIT):
     """Plan how *new_claim* should be merged into *existing_text* safely."""
+    return _plan_quick_claim_update(existing_text, new_claim, is_lawyer_fee_quick_claim, max_length)
+
+
+def _plan_quick_claim_update(existing_text, new_claim, matches_claim, max_length):
     existing = existing_text or ""
     lines = existing.splitlines()
     new_norm = normalize_extra_claim_line(new_claim)
@@ -303,7 +307,7 @@ def plan_lawyer_fee_claim_update(existing_text, new_claim, *, max_length=LONG_TE
             return {"action": "duplicate", "text": existing, "matched_line": ""}
 
     for index, line in enumerate(lines):
-        if is_lawyer_fee_quick_claim(line):
+        if matches_claim(line):
             updated_lines = list(lines)
             updated_lines[index] = new_claim
             replaced_text = "\n".join(updated_lines)
@@ -333,12 +337,16 @@ class LawyerFeeQuickDialog(QDialog):
         layout.setContentsMargins(SPACING_LG, SPACING_LG, SPACING_LG, SPACING_LG)
         layout.setSpacing(SPACING_MD)
 
-        intro = QLabel(
+        intro_text = (
             "将根据您确认的责任主体、金额和依据生成一条补充诉讼请求，写入“其他诉讼请求”。"
             "律师费是否支持以及具体金额由法院结合合同约定与实际情况认定。"
         )
+        if case_type == "property":
+            intro_text += "请先确认《物业服务合同》中确有律师费承担约定。"
+        intro = QLabel(intro_text)
         intro.setObjectName(INFO_LABEL)
         intro.setWordWrap(True)
+        self.intro_label = intro
         layout.addWidget(intro)
 
         form = QFormLayout()
@@ -356,9 +364,10 @@ class LawyerFeeQuickDialog(QDialog):
                 if name:
                     value = name if name.startswith("被告") else f"被告{name}"
                     self.party_combo.addItem(f"被告：{name}", value)
-                else:
+                elif case_type != "property":
                     self.party_combo.addItem(f"被告{idx}", f"被告{idx}")
-            self.party_combo.addItem("被告方（需自行核对各自承担方式）", "被告方")
+            if case_type != "property":
+                self.party_combo.addItem("被告方（需自行核对各自承担方式）", "被告方")
             self.multi_defendant_hint.setText(
                 "当前存在多名被告：如各被告承担方式尚未明确，可点击“取消”并在“其他诉讼请求”中自行填写。"
             )
@@ -373,14 +382,18 @@ class LawyerFeeQuickDialog(QDialog):
         self.basis_combo = QComboBox()
         if case_type == "loan":
             self.basis_combo.addItem("依据借款协议/借条约定", "借款协议约定")
+        elif case_type == "property":
+            self.basis_combo.addItem("依据物业服务合同约定", "物业服务合同约定")
         else:
             self.basis_combo.addItem("依据双方买卖合同约定", "双方合同约定")
         self.basis_combo.addItem("其他具体依据（请下方填写）", "other")
 
         self.basis_detail_edit = QLineEdit()
         self.basis_detail_edit.setPlaceholderText(
-            "选填具体条款（如合同第X条）；选择“其他具体依据”时必填"
+            "请填写具体条款（如第八条）或其他依据" if case_type == "property"
+            else "选填具体条款（如合同第X条）；选择“其他具体依据”时必填"
         )
+        self._requires_specific_basis = case_type == "property"
 
         form.addRow("责任主体:", self.party_combo)
         form.addRow("主张金额(元):", self.amount_edit)
@@ -438,6 +451,12 @@ class LawyerFeeQuickDialog(QDialog):
                 self.basis_detail_edit.setFocus()
                 return
             basis_text = detail
+        elif self._requires_specific_basis:
+            if not detail:
+                _set_status(self.error_label, "请填写具体的律师费主张依据。")
+                self.basis_detail_edit.setFocus()
+                return
+            basis_text = detail if "物业服务合同" in detail else f"{basis_kind}（{detail}）"
         else:
             basis_text = detail or basis_kind
 
@@ -447,12 +466,15 @@ class LawyerFeeQuickDialog(QDialog):
 
 def apply_lawyer_fee_quick_claim(parent, claims_edit, claim_text):
     """Apply a generated lawyer-fee claim to *claims_edit* with dedup, confirm & bound checks."""
+    return apply_supplement_quick_claim(parent, claims_edit, claim_text, is_lawyer_fee_quick_claim, "律师费")
+
+
+def apply_supplement_quick_claim(parent, claims_edit, claim_text, matches_claim, label):
+    """Insert or replace one type of generated supplement while preserving other lines."""
     from views import dialogs
 
-    plan = plan_lawyer_fee_claim_update(
-        claims_edit.toPlainText(),
-        claim_text,
-        max_length=LONG_TEXT_LIMIT,
+    plan = _plan_quick_claim_update(
+        claims_edit.toPlainText(), claim_text, matches_claim, LONG_TEXT_LIMIT,
     )
     action = plan["action"]
     if action == "duplicate":
@@ -468,8 +490,8 @@ def apply_lawyer_fee_quick_claim(parent, claims_edit, claim_text):
     if action == "replace":
         if not dialogs.confirm(
             parent,
-            "替换已有律师费请求",
-            f"检测到已有同类律师费请求：\n{plan['matched_line']}\n\n是否替换为新填写的内容？（其余手写请求将保留）",
+            f"替换已有{label}请求",
+            f"检测到已有同类{label}请求：\n{plan['matched_line']}\n\n是否替换为新填写的内容？（其余手写请求将保留）",
             positive="替换该条",
             destructive=True,
         ):
@@ -539,7 +561,7 @@ def add_supplement_section(page, root, field_prefix, *, enable_lawyer_fee_quick_
 
     layout.addWidget(claims_label)
     if enable_lawyer_fee_quick_fill:
-        case_type = "loan" if field_prefix == "loan" else "contract"
+        case_type = {"loan": "loan", "c": "contract", "p": "property"}[field_prefix]
         quick_row = QHBoxLayout()
         quick_row.setContentsMargins(0, 0, 0, 0)
         lawyer_fee_btn = QPushButton("快捷填写：律师费")

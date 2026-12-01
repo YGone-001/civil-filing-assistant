@@ -99,7 +99,7 @@ class PropertyClaimPage(_TitledPage):
         amount.addRow("系统计算:", self.calc_label)
         amount.addRow("", self.warn_label)
 
-        add_supplement_section(self, root, "p")
+        add_supplement_section(self, root, "p", enable_lawyer_fee_quick_fill=True)
 
         # --- 四、建议管辖法院 -----------------------------------------------
         court = _section(root, "四、建议管辖法院")

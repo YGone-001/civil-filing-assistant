@@ -93,7 +93,7 @@ def test_evidence_library_divorce_child_support_receipts_is_opt_in():
     assert "子女抚养实际支出票据（教育、医疗、生活等，如有）" in with_support
 
 
-@pytest.mark.parametrize("case_type", ["loan", "contract"])
+@pytest.mark.parametrize("case_type", ["loan", "contract", "property"])
 def test_linked_evidence_candidates_trigger_for_quick_lawyer_fee_claim(case_type):
     claim = "判令被告支付原告律师费人民币5000.00元（依据：双方合同约定）；"
     candidates = EvidenceLibrary.get_linked_evidence_candidates(case_type, claim)
@@ -106,10 +106,11 @@ def test_linked_evidence_candidates_trigger_for_quick_lawyer_fee_claim(case_type
     [
         ("loan", "需要请律师"),
         ("contract", "律师费"),
+        ("property", "律师费"),
         ("loan", "暂不主张律师费"),
         ("contract", "不要求被告承担律师费"),
+        ("property", "暂不主张律师费"),
         ("rental", "判令被告支付原告律师费人民币5000.00元（依据：双方合同约定）；"),
-        ("property", "判令被告支付原告律师费人民币5000.00元（依据：物业合同约定）；"),
         ("labor", "判令被告支付原告律师费人民币5000.00元（依据：法律规定）；"),
         ("divorce", "判令被告支付原告律师费人民币5000.00元（依据：协议约定）；"),
     ],

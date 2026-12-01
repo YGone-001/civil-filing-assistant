@@ -89,6 +89,44 @@ PROCEDURE_DESCRIPTIONS = {
     PROCEDURE_OTHER_OR_UNCERTAIN: "情况不明确；生成前需人工法律审查。",
 }
 
+
+_EMPLOYEE_TIME_LIMIT_REFERENCE = (
+    "仲裁时效核对。劳动关系存续期间因拖欠劳动报酬发生争议，适用仲裁时效的特别规定；"
+    "劳动关系终止后，需核对终止之日起一年的申请期间，以及是否有时效中断或中止。"
+    "注意：该特别时效仅适用于拖欠劳动报酬，未签订书面劳动合同二倍工资差额、经济补偿等"
+    "其他请求仍须分别核对一年普通仲裁时效。请核对劳动关系起止日期、主张权利记录和仲裁材料。"
+)
+
+_EMPLOYEE_AWARD_REFERENCES = {
+    PROCEDURE_NON_FINAL_AWARD: (
+        "非终局裁决。双方就同一裁决向同一法院起诉的，法院并案审理，双方互为原告和被告。"
+        "仅就部分裁决事项起诉时，应区分已诉事项和未诉事项。属于法院受案范围的未诉事项，"
+        "按裁审衔接规则由法院在判决主文确认。请对照裁决书、送达凭证和双方的诉讼请求。"
+    ),
+    PROCEDURE_FINAL_AWARD: (
+        "终局裁决。劳动者不服裁决向基层人民法院起诉，与用人单位依据法定事由向中级人民法院申请撤销裁决，"
+        "各有程序要求。劳动者起诉的同时用人单位申请撤销裁决的，中级人民法院不予受理或裁定驳回申请；"
+        "若劳动者撤诉或被驳回起诉，用人单位可自收到裁定书之日起三十日内申请撤销裁决。"
+        "如同一份裁决书同时包含终局裁决事项与非终局裁决事项，请结合裁决书全文核对各自程序或咨询专业人士。"
+        "请区分裁决类型、双方收到裁决书的日期，以及是否已经起诉或收到撤销申请材料。"
+    ),
+}
+
+
+def get_employee_procedure_reference(procedure):
+    """Page-only reading material. The caller uses the shared eligibility result."""
+    paragraphs = [_EMPLOYEE_TIME_LIMIT_REFERENCE]
+    award_reference = _EMPLOYEE_AWARD_REFERENCES.get(procedure)
+    if award_reference:
+        paragraphs.append(award_reference)
+    paragraphs.append(
+        "依据查阅于 2026 年 12 月 1 日。参见《劳动争议调解仲裁法》第二十七条、第四十七至五十条，"
+        "劳动争议司法解释（一）第四条、第二十一条，以及劳动人事争议裁审衔接意见（一）第十五项。"
+        "请以收到的文书、实际日期及适用规则核对期限。"
+    )
+    return "\n\n".join(paragraphs)
+
+
 #: Grounds a written non-acceptance decision may state (解释一 第5/6/7条).
 GROUND_NOT_LABOR_DISPUTE = "not_labor_dispute"
 GROUND_NO_JURISDICTION = "no_jurisdiction"

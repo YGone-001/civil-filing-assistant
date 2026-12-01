@@ -14,6 +14,7 @@ from models.case_model import LoanCaseModel
 from presenters.model_builder import build_case_model
 from utils.doc_generator import DocumentGenerator
 from utils.document_preview import build_complaint_html, build_complaint_text
+from utils.evidence_library import EvidenceLibrary
 from views import dialogs
 from views.draft_io import apply_draft, capture_draft
 from views.pages.common import (
@@ -23,6 +24,7 @@ from views.pages.common import (
     has_amount_placeholder,
     validate_positive_money_amount,
 )
+from views.pages.divorce import VisitationQuickDialog
 
 
 @pytest.mark.parametrize(
@@ -228,12 +230,12 @@ def test_placeholder_reminder_is_non_blocking_and_tracks_both_fields(qapp, tmp_p
     assert restored_page.extra_facts_placeholder_hint.isHidden() is True
 
 
-def test_lawyer_fee_quick_fill_pilot_scope_is_limited_to_loan_and_contract(qapp):
+def test_lawyer_fee_quick_fill_pilot_scope_includes_property(qapp):
     wizard, _ = make_wizard()
     assert hasattr(wizard.loan_claim_page, "lawyer_fee_quick_btn")
     assert hasattr(wizard.contract_claim_page, "lawyer_fee_quick_btn")
+    assert hasattr(wizard.property_claim_page, "lawyer_fee_quick_btn")
     for attr in (
-        "property_claim_page",
         "labor_claim_page",
         "divorce_claim_page",
         "rental_claim_page",
@@ -425,3 +427,233 @@ def test_lawyer_fee_quick_fill_dedup_replace_limit_and_roundtrip(
     DocumentGenerator().export_complaint(model, str(out_path))
     exported = "\n".join(p.text for p in Document(str(out_path)).paragraphs)
     assert exported.index(expected_contract) < exported.index("本案诉讼费由被告承担")
+
+
+def test_property_fee_requires_specific_basis_and_roundtrips_with_evidence(qapp, monkeypatch, tmp_path):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "property")
+    page = wizard.property_claim_page
+
+    def fill(dialog):
+        assert "物业服务合同" in dialog.basis_combo.itemText(0)
+        dialog.amount_edit.setText("1200")
+        dialog.submit_btn.click()
+        assert dialog.generated_claim == ""
+        dialog.basis_detail_edit.setText("虚构物业服务合同第八条")
+        dialog.submit_btn.click()
+        return dialog.result()
+
+    monkeypatch.setattr(LawyerFeeQuickDialog, "exec", fill)
+    page.lawyer_fee_quick_btn.click()
+    wizard.evidence_page.initializePage()
+    checkbox, name, _ = wizard.evidence_page._linked_candidate_checks[0]
+    assert name == "委托代理合同、律师费发票及付款凭证"
+    assert all(name != item[0] for item in wizard.evidence_page.get_exportable_evidence_items())
+    checkbox.setChecked(True)
+    assert wizard.evidence_page.add_selected_linked_candidates() == 1
+
+    restored, _ = make_wizard()
+    draft = schema.validate_document(capture_draft(wizard, "property_claim"))
+    apply_draft(restored, draft)
+    model = build_case_model(restored)
+    expected = "律师费人民币1200.00元（依据：虚构物业服务合同第八条）"
+    assert expected in build_complaint_text(model)
+    assert any(name == item[0] for item in restored.evidence_page.get_exportable_evidence_items())
+    path = tmp_path / "property.docx"
+    DocumentGenerator().export_complaint(model, str(path))
+    exported = "\n".join(p.text for p in Document(path).paragraphs)
+    assert exported.index(expected) < exported.index("本案诉讼费由被告承担")
+
+
+def test_property_fee_requires_named_defendant_in_multi_party_cases(qapp):
+    dialog = LawyerFeeQuickDialog("property", defendant_names=["甲（测试）", "乙（测试）"])
+    dialog.amount_edit.setText("1200")
+    dialog.basis_detail_edit.setText("虚构合同第八条")
+    dialog.submit_btn.click()
+    assert not dialog.generated_claim
+    assert dialog.party_combo.findData("被告方") == -1
+    dialog.party_combo.setCurrentIndex(2)
+    dialog.submit_btn.click()
+    assert dialog.generated_claim.startswith("判令被告乙（测试）支付原告律师费")
+
+
+def test_visitation_quick_fill_cancel_replace_and_word_roundtrip(qapp, monkeypatch, tmp_path):
+    from datetime import date
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "divorce")
+    page = wizard.divorce_claim_page
+    page.child_birthday.setText("1980-01-01")
+    assert page.visitation_quick_btn.isHidden()
+    page.child_birthday.setText(date(date.today().year - 6, 1, 1).isoformat())
+    assert not page.visitation_quick_btn.isHidden()
+    page.extra_claims.setPlainText("原有手写请求；")
+
+    def fill(dialog):
+        dialog.submit.click()
+        assert not dialog.generated_claim
+        dialog.visitor.setCurrentIndex(2)
+        dialog.schedule.setText("每月第一周周六")
+        dialog.handoff.setText("在双方约定地点交接")
+        dialog.submit.click()
+        return dialog.result()
+
+    monkeypatch.setattr(VisitationQuickDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+    page.visitation_quick_btn.click()
+    assert page.extra_claims.toPlainText() == "原有手写请求；"
+    monkeypatch.setattr(VisitationQuickDialog, "exec", fill)
+    page.visitation_quick_btn.click()
+
+    def fill_replacement(dialog):
+        dialog.visitor.setCurrentIndex(1)
+        dialog.schedule.setText("每月第二周周日")
+        dialog.handoff.setText("在双方约定地点交接")
+        dialog.submit.click()
+        return dialog.result()
+
+    monkeypatch.setattr(VisitationQuickDialog, "exec", fill_replacement)
+    monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: False)
+    page.visitation_quick_btn.click()
+    assert "由被告探望" in page.extra_claims.toPlainText()
+    monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: True)
+    page.visitation_quick_btn.click()
+
+    restored, _ = make_wizard()
+    apply_draft(restored, schema.validate_document(capture_draft(wizard, "divorce_claim")))
+    model = build_case_model(restored)
+    text = build_complaint_text(model)
+    assert "原有手写请求" in text and "每月第一周" not in text
+    assert "由原告探望子女测试子女，由被告予以协助" in text
+    path = tmp_path / "visitation.docx"
+    DocumentGenerator().export_complaint(model, str(path))
+    exported = "\n".join(p.text for p in Document(path).paragraphs)
+    assert exported.index("每月第二周周日") < exported.index("本案诉讼费由被告承担")
+
+
+def test_property_fee_dialog_preserves_contract_prefix_and_guards_limits(qapp, monkeypatch):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "property")
+    page = wizard.property_claim_page
+    page.extra_claims.setPlainText("原有手写物业请求；")
+
+    dialog = LawyerFeeQuickDialog("property", defendant_names=["甲（测试）"])
+    assert "请先确认《物业服务合同》中确有律师费承担约定" in dialog.intro_label.text()
+    dialog.amount_edit.setText("1200")
+    dialog.basis_detail_edit.setText("第八条")
+    dialog.submit_btn.click()
+    assert dialog.generated_claim == "判令被告支付原告律师费人民币1200.00元（依据：物业服务合同约定（第八条））；"
+    assert len(EvidenceLibrary.get_linked_evidence_candidates("property", dialog.generated_claim)) == 1
+
+    dialog_other = LawyerFeeQuickDialog("property", defendant_names=["甲（测试）"])
+    dialog_other.amount_edit.setText("1500")
+    dialog_other.basis_combo.setCurrentIndex(1)
+    dialog_other.basis_detail_edit.setText("补充协议第三条")
+    dialog_other.submit_btn.click()
+    assert dialog_other.generated_claim == "判令被告支付原告律师费人民币1500.00元（依据：补充协议第三条）；"
+
+    # Cancel keeps existing text intact.
+    monkeypatch.setattr(LawyerFeeQuickDialog, "exec", lambda self: QDialog.DialogCode.Rejected)
+    page.lawyer_fee_quick_btn.click()
+    assert page.extra_claims.toPlainText() == "原有手写物业请求；"
+
+    # Append, duplicate check, and replace confirmation.
+    info_calls = []
+    monkeypatch.setattr(dialogs, "information", lambda *args, **kwargs: info_calls.append(args))
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, dialog.generated_claim) is True
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, dialog.generated_claim) is False
+    assert len(info_calls) == 1
+
+    monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: False)
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, dialog_other.generated_claim) is False
+    assert "物业服务合同约定（第八条）" in page.extra_claims.toPlainText()
+
+    monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: True)
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, dialog_other.generated_claim) is True
+    assert "原有手写物业请求；" in page.extra_claims.toPlainText()
+    assert "补充协议第三条" in page.extra_claims.toPlainText()
+    assert "物业服务合同约定（第八条）" not in page.extra_claims.toPlainText()
+
+    # LONG_TEXT_LIMIT (8000 chars) blocks appending cleanly.
+    warn_calls = []
+    monkeypatch.setattr(dialogs, "warning", lambda *args, **kwargs: warn_calls.append(args))
+    long_line = "超" * (schema.LONG_TEXT_LIMIT - 10)
+    page.extra_claims.setPlainText(long_line)
+    assert apply_lawyer_fee_quick_claim(page, page.extra_claims, dialog.generated_claim) is False
+    assert page.extra_claims.toPlainText() == long_line
+    assert len(warn_calls) == 1
+
+    # 50-row evidence limit blocks adding a 51st linked evidence row.
+    page.extra_claims.setPlainText(dialog.generated_claim)
+    ev_page = wizard.evidence_page
+    ev_page.initializePage()
+    ev_page.clear_all_rows()
+    for i in range(schema.MAX_EVIDENCE_ROWS):
+        ev_page.add_row(f"已有证据{i + 1}", "证明目的", suggested=False, auto_edit=False)
+    ev_page.refresh_linked_candidates("property")
+    checkbox, _, _ = ev_page._linked_candidate_checks[0]
+    checkbox.setChecked(True)
+    assert ev_page.add_selected_linked_candidates() == 0
+    assert ev_page.table.rowCount() == schema.MAX_EVIDENCE_ROWS
+    assert len(warn_calls) == 2
+
+
+def test_visitation_date_formats_minor_boundary_and_hint(qapp):
+    from datetime import date
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "divorce")
+    page = wizard.divorce_claim_page
+
+    # Blank birthday with named child hides button and shows guidance hint.
+    page.child_name.setText("测试子女")
+    page.child_birthday.setText("")
+    assert page.visitation_quick_btn.isHidden() is True
+    assert page.visitation_hint.isHidden() is False
+    assert "出生日期" in page.visitation_hint.text()
+
+    # Non-ISO valid dates are accepted by shared parse_full_date().
+    minor_year = date.today().year - 6
+    for fmt in (f"{minor_year}年1月1日", f"{minor_year}/1/1", f"{minor_year}-1-1"):
+        page.child_birthday.setText(fmt)
+        assert page.visitation_quick_btn.isHidden() is False
+        assert page.visitation_hint.isHidden() is True
+
+    # Turning 18 today is no longer a minor -> hides button without showing date hint.
+    today = date.today()
+    eighteen_today = date(today.year - 18, today.month, 28 if (today.month == 2 and today.day == 29) else today.day)
+    page.child_birthday.setText(eighteen_today.isoformat())
+    assert page.visitation_quick_btn.isHidden() is True
+    assert page.visitation_hint.isHidden() is True
+
+
+def test_visitation_dialog_custody_reminder_and_non_1v1_party_block(qapp, monkeypatch):
+    from datetime import date
+
+    dialog = VisitationQuickDialog("测试子女", custody_preference="由原告抚养")
+    assert "第一千零八十六条" in dialog.intro_label.text()
+    assert dialog.custody_hint.isHidden() is False
+    assert "由原告抚养" in dialog.custody_hint.text()
+    dialog.submit.click()
+    assert dialog.issue.isHidden() is False
+    dialog.visitor.setCurrentIndex(1)
+    assert dialog.issue.isHidden() is True
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "divorce")
+    page = wizard.divorce_claim_page
+    page.child_birthday.setText(date(date.today().year - 6, 1, 1).isoformat())
+
+    # Multiple defendants block quick dialog and guide user to manual input.
+    wizard.party_page.add_party_ui(1)
+    wizard.party_page.defendant_widgets[1]["name"].setText("第三者（测试）")
+    info_calls = []
+    monkeypatch.setattr(dialogs, "information", lambda *args, **kwargs: info_calls.append(args))
+    page.visitation_quick_btn.click()
+    assert len(info_calls) == 1
+    assert "其他诉讼请求" in info_calls[0][2]
+
+    # Single company defendant also blocks quick dialog.
+    wizard.party_page.remove_party_ui(1, 1)
+    wizard.party_page.defendant_widgets[0]["is_company"].setChecked(True)
+    page.visitation_quick_btn.click()
+    assert len(info_calls) == 2

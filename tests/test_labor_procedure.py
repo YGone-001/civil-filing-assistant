@@ -1189,12 +1189,15 @@ def test_employee_evidence_tips_never_enter_arbitration_complaint_or_evidence_do
         assert page.employee_evidence_tips_panel.isHidden() is False
         page.employee_evidence_tips_toggle.click()
         assert page.employee_evidence_tips_body.isHidden() is False
+        page.employee_procedure_toggle.click()
+        assert "仲裁时效核对" in page.employee_procedure_body.text()
         schema.validate_document(capture_draft(wizard, "labor_claim"))
 
         model = build_case_model(wizard)
         preview = build_complaint_text(model)
         assert "欠薪举证核对清单" not in preview
         assert "该材料由用人单位掌握" not in preview
+        assert "仲裁时效核对" not in preview
 
         presenter.on_wizard_accepted()
         docs = sorted(desktop.rglob("*.docx"))
@@ -1204,3 +1207,83 @@ def test_employee_evidence_tips_never_enter_arbitration_complaint_or_evidence_do
             doc_text = docx_all_text(doc_path)
             assert "欠薪举证核对清单" not in doc_text
             assert "该材料由用人单位掌握" not in doc_text
+            assert "仲裁时效核对" not in doc_text
+
+
+def test_employee_procedure_reference_matches_state_and_hides_for_employer(qapp):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "labor")
+    page = wizard.labor_claim_page
+    page.initializePage()
+
+    today = datetime.date.today()
+    page.arb_commission.setText(COMMISSION)
+    page.arb_receipt_date.setText((today - datetime.timedelta(days=5)).isoformat())
+    page.arb_application_date.setText((today - datetime.timedelta(days=10)).isoformat())
+    page.arb_acceptance_date.setText((today - datetime.timedelta(days=70)).isoformat())
+
+    # Unconfirmed role hides panel and clears procedure reference.
+    fresh, _ = make_wizard()
+    select_case(fresh, "labor")
+    fresh_page = fresh.labor_claim_page
+    _select(fresh_page, PROCEDURE_NOT_APPLIED)
+    fresh_page.arb_commission.setText(COMMISSION)
+    assert fresh_page.get_labor_role() is None
+    assert fresh_page.employee_evidence_tips_panel.isHidden() is True
+    assert fresh_page.employee_procedure_body.text() == ""
+
+    _select(page, PROCEDURE_NOT_APPLIED)
+    # Confirm employee role -> panel appears, collapsed by default.
+    page._role_buttons[ROLE_EMPLOYEE].setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    assert page.employee_procedure_body.isHidden()
+    page.employee_procedure_toggle.click()
+    assert not page.employee_procedure_body.isHidden()
+    assert "终止之日起一年" in page.employee_procedure_body.text()
+    assert "二倍工资差额" in page.employee_procedure_body.text()
+    assert "法院并案审理" not in page.employee_procedure_body.text()
+
+    # Other eligible states also show the time-limit distinction reference.
+    _select(page, PROCEDURE_NOT_ACCEPTED)
+    page._refusal_buttons[GROUND_NOT_LABOR_DISPUTE].setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    assert "二倍工资差额" in page.employee_procedure_body.text()
+
+    _select(page, PROCEDURE_ACCEPTANCE_OVERDUE)
+    page.delay_no.setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    assert "二倍工资差额" in page.employee_procedure_body.text()
+
+    _select(page, PROCEDURE_AWARD_OVERDUE)
+    page.delay_no.setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is False
+    assert "二倍工资差额" in page.employee_procedure_body.text()
+
+    _select(page, PROCEDURE_NON_FINAL_AWARD)
+    assert "法院并案审理" in page.employee_procedure_body.text()
+    assert "判决主文确认" in page.employee_procedure_body.text()
+
+    _select(page, PROCEDURE_FINAL_AWARD)
+    final_text = page.employee_procedure_body.text()
+    assert "申请撤销裁决" in final_text
+    assert "第二十一条" in final_text
+    assert "不予受理或裁定驳回申请" in final_text
+    assert "同时包含终局裁决事项与非终局裁决事项" in final_text
+    assert "法院并案审理" not in final_text
+
+    # Company-form plaintiff contradicts employee role -> hidden & collapsed.
+    wizard.party_page.plaintiff_widgets[0]["is_company"].setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is True
+    assert page.employee_procedure_body.isHidden()
+    assert not page.employee_procedure_toggle.isChecked()
+    assert page.employee_procedure_body.text() == ""
+
+    # Restoring natural-person plaintiff recovers, then employer role hides & clears.
+    wizard.party_page.plaintiff_widgets[0]["is_company"].setChecked(False)
+    page.employee_procedure_toggle.click()
+    assert not page.employee_procedure_body.isHidden()
+    page._role_buttons[ROLE_EMPLOYER].setChecked(True)
+    assert page.employee_evidence_tips_panel.isHidden() is True
+    assert page.employee_procedure_body.isHidden()
+    assert not page.employee_procedure_toggle.isChecked()
+    assert page.employee_procedure_body.text() == ""
