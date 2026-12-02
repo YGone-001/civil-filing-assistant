@@ -107,6 +107,10 @@ class ChildSupportClaimPage(_TitledPage):
         gate_sec = _section(root, "一、诉求模式、原告资格与离婚材料核对")
 
         self.claim_mode_combo = QComboBox()
+        self.claim_mode_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.claim_mode_combo.setMinimumContentsLength(12)
         self.claim_mode_combo.setAccessibleName("抚养费诉求类型")
         self.claim_mode_combo.setAccessibleDescription(
             "区分追索历史已到期未付抚养费，或请求增加／确定抚养费标准"
@@ -116,6 +120,10 @@ class ChildSupportClaimPage(_TitledPage):
             self.claim_mode_combo.addItem(CLAIM_MODE_LABELS[value], value)
 
         self.capacity_combo = QComboBox()
+        self.capacity_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.capacity_combo.setMinimumContentsLength(12)
         self.capacity_combo.setAccessibleName("原告年龄与学历状态")
         self.capacity_combo.setAccessibleDescription(
             "区分未满18周岁未成年人、18周岁以上高中及以下在校成年子女或其他成年情形"
@@ -125,10 +133,11 @@ class ChildSupportClaimPage(_TitledPage):
             self.capacity_combo.addItem(PLAINTIFF_CAPACITY_LABELS[value], value)
 
         self.adult_hs_group = QButtonGroup(self)
-        self.adult_hs_yes = QRadioButton("是（尚在高中或中职等在校就读）")
+        self.adult_hs_yes = QRadioButton("是（高中/中职等在校）")
         self.adult_hs_no = QRadioButton("否（大学/大专或已离校）")
         self.adult_hs_unknown = QRadioButton("未确认")
         hs_layout = QHBoxLayout()
+        hs_layout.setContentsMargins(0, 0, 0, 0)
         for button, ident in (
             (self.adult_hs_yes, 1),
             (self.adult_hs_no, 0),
@@ -136,8 +145,9 @@ class ChildSupportClaimPage(_TitledPage):
         ):
             self.adult_hs_group.addButton(button, ident)
             hs_layout.addWidget(button)
+        hs_layout.addStretch(1)
         self.adult_hs_unknown.setChecked(True)
-        self._hs_enrolled_label = QLabel("是否尚在高中及以下学历教育:")
+        self._hs_enrolled_label = QLabel("高中及以下在校:")
         self._hs_enrolled_row = QWidget()
         self._hs_enrolled_row.setLayout(hs_layout)
 
@@ -146,6 +156,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.adult_indep_no = QRadioButton("尚未能独立生活")
         self.adult_indep_unknown = QRadioButton("未确认")
         indep_layout = QHBoxLayout()
+        indep_layout.setContentsMargins(0, 0, 0, 0)
         for button, ident in (
             (self.adult_indep_yes, 1),
             (self.adult_indep_no, 0),
@@ -153,8 +164,9 @@ class ChildSupportClaimPage(_TitledPage):
         ):
             self.adult_indep_group.addButton(button, ident)
             indep_layout.addWidget(button)
+        indep_layout.addStretch(1)
         self.adult_indep_unknown.setChecked(True)
-        self._adult_indep_label = QLabel("是否已能够独立生活:")
+        self._adult_indep_label = QLabel("是否已独立生活:")
         self._adult_indep_row = QWidget()
         self._adult_indep_row.setLayout(indep_layout)
 
@@ -163,6 +175,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.divorce_reg_no = QRadioButton("否")
         self.divorce_reg_unknown = QRadioButton("未确认")
         reg_layout = QHBoxLayout()
+        reg_layout.setContentsMargins(0, 0, 0, 0)
         for button, ident in (
             (self.divorce_reg_yes, 1),
             (self.divorce_reg_no, 0),
@@ -181,6 +194,10 @@ class ChildSupportClaimPage(_TitledPage):
         self.agreement_date.setPlaceholderText("格式 YYYY-MM-DD（选填）")
 
         self.enforcement_basis_combo = QComboBox()
+        self.enforcement_basis_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.enforcement_basis_combo.setMinimumContentsLength(12)
         self.enforcement_basis_combo.setAccessibleName("文书来源与执行依据")
         self.enforcement_basis_combo.setAccessibleDescription(
             "区分仅持有民政局离婚证及离婚协议，或已有法院调解/判决/公证执行文书"
@@ -191,6 +208,10 @@ class ChildSupportClaimPage(_TitledPage):
         self._enforcement_label = QLabel("文书来源核对:")
 
         self.prior_instrument_combo = QComboBox()
+        self.prior_instrument_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.prior_instrument_combo.setMinimumContentsLength(12)
         self.prior_instrument_combo.setAccessibleName("原抚养费标准依据")
         self.prior_instrument_combo.setAccessibleDescription(
             "选择原离婚协议、法院民事判决书／调解书或原未明确约定标准"
@@ -215,16 +236,16 @@ class ChildSupportClaimPage(_TitledPage):
         self.procedure_warning.setWordWrap(True)
         self.procedure_warning.setVisible(False)
 
-        gate_sec.addRow("抚养费诉求类型:", self.claim_mode_combo)
-        gate_sec.addRow("原告年龄与学历状态:", self.capacity_combo)
-        gate_sec.addRow(self._hs_enrolled_label, self._hs_enrolled_row)
-        gate_sec.addRow(self._adult_indep_label, self._adult_indep_row)
+        gate_sec.addFullRow("抚养费诉求类型:", self.claim_mode_combo)
+        gate_sec.addFullRow("原告年龄与学历状态:", self.capacity_combo)
+        gate_sec.addFullRow(self._hs_enrolled_label, self._hs_enrolled_row)
+        gate_sec.addFullRow(self._adult_indep_label, self._adult_indep_row)
         gate_sec.addRow(self._divorce_reg_label, reg_layout)
         gate_sec.addRow(self._divorce_date_label, self.divorce_reg_date)
         gate_sec.addRow("离婚协议签署日期:", self.agreement_date)
-        gate_sec.addRow(self._enforcement_label, self.enforcement_basis_combo)
-        gate_sec.addRow(self._prior_instrument_label, self.prior_instrument_combo)
         gate_sec.addRow(self._prior_case_no_label, self.prior_case_no)
+        gate_sec.addFullRow(self._enforcement_label, self.enforcement_basis_combo)
+        gate_sec.addFullRow(self._prior_instrument_label, self.prior_instrument_combo)
         gate_sec.addRow("", self.eligibility_hint)
         gate_sec.addRow("", self.procedure_warning)
 
@@ -349,11 +370,11 @@ class ChildSupportClaimPage(_TitledPage):
         _decimal_validator(self.confirmed_balance)
         self.confirmed_balance.setPlaceholderText("请填写经核对确认的已到期未付抚养费余额，单位：元")
 
-        arrears_sec.addRow("协议约定给付标准:", self.agreed_payment_rule)
-        arrears_sec.addRow("已到期欠付期间:", self.arrears_period)
-        arrears_sec.addRow("已付抚养费明细(选填):", payment_panel)
+        arrears_sec.addFullRow("协议约定给付标准:", self.agreed_payment_rule)
+        arrears_sec.addFullRow("已到期欠付期间:", self.arrears_period)
+        arrears_sec.addFullRow("已付抚养费明细(选填):", payment_panel)
         arrears_sec.addRow("", self.payments_sum_label)
-        arrears_sec.addRow("确认未付抚养费余额(元):", self.confirmed_balance)
+        arrears_sec.addFullRow("确认未付抚养费余额(元):", self.confirmed_balance)
 
         # --- 三B、抚养费标准调整／确定事由（increase_standard 模式显示） --------
         increase_sec = _section(root, "三、抚养费标准调整／确定事由与主张金额")
@@ -371,6 +392,12 @@ class ChildSupportClaimPage(_TitledPage):
         self.increase_effective_date.setMaxLength(80)
         self.increase_effective_date.setPlaceholderText("默认自本案起诉之日起；可填如 2026年1月1日（选填）")
 
+        compact_ground_labels = {
+            INCREASE_GROUNDS[0]: "原定数额不足以维持当地实际生活水平（解释一第58条）",
+            INCREASE_GROUNDS[1]: "子女患病、上学实际需要超过原定数额（解释一第58条）",
+            INCREASE_GROUNDS[2]: "直接抚养方经济降级或必要费用显著增加（解释二第16条）",
+            INCREASE_GROUNDS[3]: "有其他应当增加或支付抚养费的正当理由（解释一第58条）",
+        }
         self._increase_ground_checks = {}
         grounds_holder = QWidget()
         grounds_layout = QVBoxLayout(grounds_holder)
@@ -378,7 +405,8 @@ class ChildSupportClaimPage(_TitledPage):
         grounds_layout.setSpacing(4)
         self._syncing_grounds = False
         for code in INCREASE_GROUNDS:
-            cb = QCheckBox(INCREASE_GROUND_LABELS[code])
+            cb = QCheckBox(compact_ground_labels.get(code, INCREASE_GROUND_LABELS[code]))
+            cb.setToolTip(INCREASE_GROUND_LABELS[code])
             cb.toggled.connect(self._on_ground_checkbox_toggled)
             grounds_layout.addWidget(cb)
             self._increase_ground_checks[code] = cb
@@ -402,9 +430,9 @@ class ChildSupportClaimPage(_TitledPage):
 
         increase_sec.addRow("原定月抚养费标准(元):", self.prior_monthly_amount)
         increase_sec.addRow("拟主张新月标准(元):", self.proposed_monthly_amount)
-        increase_sec.addRow("调整起算时间(选填):", self.increase_effective_date)
-        increase_sec.addRow("法定调整／给付事由:", grounds_holder)
-        increase_sec.addRow("具体事实与理由说明:", self.increase_reason_detail)
+        increase_sec.addFullRow("调整起算时间(选填):", self.increase_effective_date)
+        increase_sec.addFullRow("法定调整事由:", grounds_holder)
+        increase_sec.addFullRow("具体事实与理由:", self.increase_reason_detail)
         increase_sec.addRow("", self.increase_reference_note)
 
         # --- 四、催讨／协商沟通与建议管辖法院 ---------------------------------
@@ -417,9 +445,9 @@ class ChildSupportClaimPage(_TitledPage):
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 北京市朝阳区人民法院")
 
-        court_sec.addRow("催讨／协商情况(选填):", self.demand_record)
+        court_sec.addFullRow("催讨／协商情况(选填):", self.demand_record)
         add_facts_examples_button(self, court_sec)
-        court_sec.addRow("建议管辖法院:", self.court_name)
+        court_sec.addFullRow("建议管辖法院:", self.court_name)
 
         add_supplement_section(self, root, "cs")
 

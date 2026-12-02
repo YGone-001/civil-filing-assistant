@@ -189,6 +189,22 @@ class _TwoColumnForm:
         self.grid.addWidget(self._as_widget(widget), self._row, 0, 1, 4)
         self._row += 1
 
+    def addFullRow(self, label_text, field):
+        """Place *label_text* + *field* across all remaining columns of a new row."""
+        if self._slot == 1:
+            self._row += 1
+            self._slot = 0
+        if isinstance(label_text, QLabel):
+            label = label_text
+        else:
+            label = QLabel(label_text)
+        label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.grid.addWidget(label, self._row, 0)
+        self.grid.addWidget(self._as_widget(field), self._row, 1, 1, 3)
+        if isinstance(field, self._NAMEABLE):
+            _set_label_field_accessibility(label, field)
+        self._row += 1
+
     def addRow(self, *args):
         """Add a row, accepting ``(label, field)``, ``("", widget)`` or ``(widget)``."""
         if len(args) == 1:

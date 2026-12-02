@@ -39,7 +39,7 @@ def test_default_size_respects_available_geometry(qapp):
 
 
 @pytest.mark.parametrize(
-    "case_type", ["loan", "contract", "property", "labor", "divorce", "rental"]
+    "case_type", ["loan", "contract", "property", "labor", "divorce", "rental", "child_support"]
 )
 def test_claim_pages_need_no_horizontal_scroll_at_minimum_width(qapp, case_type):
     """At the minimum window size the claim forms must still fit horizontally.
@@ -54,6 +54,7 @@ def test_claim_pages_need_no_horizontal_scroll_at_minimum_width(qapp, case_type)
         "loan": "PAGE_LOAN_CLAIM", "contract": "PAGE_CONTRACT_CLAIM",
         "property": "PAGE_PROPERTY_CLAIM", "labor": "PAGE_LABOR_CLAIM",
         "divorce": "PAGE_DIVORCE_CLAIM", "rental": "PAGE_RENTAL_CLAIM",
+        "child_support": "PAGE_CHILD_SUPPORT_CLAIM",
     }[case_type]
     wizard.setCurrentId(getattr(wizard, page_id))
     qapp.processEvents()
@@ -61,12 +62,36 @@ def test_claim_pages_need_no_horizontal_scroll_at_minimum_width(qapp, case_type)
         "loan": "loan_claim_page", "contract": "contract_claim_page",
         "property": "property_claim_page", "labor": "labor_claim_page",
         "divorce": "divorce_claim_page", "rental": "rental_claim_page",
+        "child_support": "child_support_claim_page",
     }[case_type])
     areas = page.findChildren(QScrollArea)
     assert areas, "claim pages wrap their content in a scroll area"
     for area in areas:
         bar = area.horizontalScrollBar()
         assert bar.maximum() == 0, (case_type, bar.maximum())
+
+
+@pytest.mark.parametrize(
+    "claim_mode,capacity",
+    [
+        ("arrears", "minor"),
+        ("increase_standard", "minor"),
+        ("increase_standard", "adult_high_school"),
+    ],
+)
+def test_child_support_page_needs_no_horizontal_scroll_across_modes(qapp, claim_mode, capacity):
+    wizard, _ = make_wizard()
+    wizard.resize(wizard.minimumSize())
+    wizard.show()
+    prepare_case(wizard, "child_support")
+    page = wizard.child_support_claim_page
+    page.set_claim_mode(claim_mode)
+    page.set_plaintiff_capacity(capacity)
+    wizard.setCurrentId(wizard.PAGE_CHILD_SUPPORT_CLAIM)
+    qapp.processEvents()
+    for area in page.findChildren(QScrollArea):
+        bar = area.horizontalScrollBar()
+        assert bar.maximum() == 0, ((claim_mode, capacity), bar.maximum())
 
 
 def test_preview_dialog_never_exceeds_available_screen(qapp):
