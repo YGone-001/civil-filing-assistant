@@ -91,6 +91,11 @@ INITIAL_FLAG_VALUES = {
     "payment_status": None,
     "divorce_registered": None,
     "enforcement_basis": None,
+    "cs_claim_mode": None,
+    "cs_plaintiff_capacity": None,
+    "cs_adult_hs_enrolled": None,
+    "cs_adult_independent": None,
+    "cs_prior_instrument": None,
 }
 
 #: Party-card widget keys that hold user-editable values. ``is_company`` is a
@@ -347,8 +352,13 @@ def _capture_flags(page, case_type):
         }
     if case_type == "child_support":
         return {
+            "cs_claim_mode": page.get_claim_mode(),
+            "cs_plaintiff_capacity": page.get_plaintiff_capacity(),
+            "cs_adult_hs_enrolled": page.get_adult_hs_enrolled(),
+            "cs_adult_independent": page.get_adult_independent(),
             "divorce_registered": page.get_divorce_registered(),
             "enforcement_basis": page.get_enforcement_basis(),
+            "cs_prior_instrument": page.get_prior_instrument(),
         }
     raise AssertionError(f"未登记的事实确认项：{case_type}")
 
@@ -553,6 +563,28 @@ def _apply_flags(page, document):
             payment_index if payment_index >= 0 else 0
         )
     elif case_type == "child_support":
+        mode_index = page.claim_mode_combo.findData(flags["cs_claim_mode"])
+        if flags["cs_claim_mode"] is not None and mode_index < 0:
+            raise AssertionError("草稿中的抚养费诉求类型不在当前支持范围内。")
+        page.claim_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
+
+        cap_index = page.capacity_combo.findData(flags["cs_plaintiff_capacity"])
+        if flags["cs_plaintiff_capacity"] is not None and cap_index < 0:
+            raise AssertionError("草稿中的原告年龄与学历状态不在当前支持范围内。")
+        page.capacity_combo.setCurrentIndex(cap_index if cap_index >= 0 else 0)
+
+        _set_tri_state(
+            page.adult_hs_yes,
+            page.adult_hs_no,
+            page.adult_hs_unknown,
+            flags["cs_adult_hs_enrolled"],
+        )
+        _set_tri_state(
+            page.adult_indep_yes,
+            page.adult_indep_no,
+            page.adult_indep_unknown,
+            flags["cs_adult_independent"],
+        )
         _set_tri_state(
             page.divorce_reg_yes,
             page.divorce_reg_no,
@@ -564,6 +596,12 @@ def _apply_flags(page, document):
             raise AssertionError("草稿中的文书来源不在当前支持范围内。")
         page.enforcement_basis_combo.setCurrentIndex(
             basis_index if basis_index >= 0 else 0
+        )
+        prior_index = page.prior_instrument_combo.findData(flags["cs_prior_instrument"])
+        if flags["cs_prior_instrument"] is not None and prior_index < 0:
+            raise AssertionError("草稿中的原抚养费标准依据不在当前支持范围内。")
+        page.prior_instrument_combo.setCurrentIndex(
+            prior_index if prior_index >= 0 else 0
         )
 
     # Re-evaluate the page's conditional requirement for the restored state so

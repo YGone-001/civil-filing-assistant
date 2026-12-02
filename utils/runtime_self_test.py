@@ -79,8 +79,10 @@ def _labour_states():
     }
 
 
-def _child_support_v11_roundtrip(path):
-    """Save a fictional child-support v11 draft, reload it and verify route replay."""
+def _child_support_v12_roundtrip(path):
+    """Save a fictional child-support v12 draft, reload it and verify route replay."""
+    from utils.child_support_security import CAPACITY_MINOR, CLAIM_MODE_ARREARS
+
     wizard = LawsuitWizard()
     wizard.restart()
     wizard.next()  # Welcome -> CaseSelection
@@ -101,6 +103,8 @@ def _child_support_v11_roundtrip(path):
     wizard.next()  # Party -> ChildSupportClaim
 
     page = wizard.child_support_claim_page
+    page.set_claim_mode(CLAIM_MODE_ARREARS)
+    page.set_plaintiff_capacity(CAPACITY_MINOR)
     page.divorce_reg_yes.setChecked(True)
     page.divorce_reg_date.setText("2024-06-18")
     page.agreement_date.setText("2024-06-18")
@@ -184,7 +188,7 @@ def run_packaged_self_test(output_path):
         results["labour"] = {"ok": False, "error": type(exc).__name__}
 
     try:
-        results["child_support"] = _child_support_v11_roundtrip(
+        results["child_support"] = _child_support_v12_roundtrip(
             os.path.join(os.path.dirname(output_path), "self-test-child-support.cfdraft")
         )
     except Exception as exc:  # noqa: BLE001

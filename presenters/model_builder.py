@@ -271,35 +271,51 @@ def _fill_divorce(view, model):
 
 
 def _fill_child_support(view, model):
+    from utils.child_support_security import CAPACITY_MINOR
+
     page = view.child_support_claim_page
+    model.claim_mode = page.get_claim_mode() or "arrears"
+    model.plaintiff_capacity = page.get_plaintiff_capacity() or CAPACITY_MINOR
     model.divorce_registered = page.get_divorce_registered()
     model.divorce_reg_date = view.field("cs_divorce_reg_date")
     model.agreement_date = view.field("cs_agreement_date")
     model.enforcement_basis = page.get_enforcement_basis()
+    model.prior_instrument = page.get_prior_instrument()
+    model.prior_case_no = view.field("cs_prior_case_no")
+    model.adult_hs_enrolled = page.get_adult_hs_enrolled()
+    model.adult_independent = page.get_adult_independent()
     model.agreed_payment_rule = view.field("cs_agreed_payment_rule")
     model.arrears_period = view.field("cs_arrears_period")
     model.support_payments = page.get_payment_rows()
     model.confirmed_balance = view.field("cs_confirmed_balance")
+    model.prior_monthly_amount = view.field("cs_prior_monthly_amount")
+    model.proposed_monthly_amount = view.field("cs_proposed_monthly_amount")
+    model.increase_effective_date = view.field("cs_increase_effective_date")
+    model.increase_grounds = page.get_increase_grounds()
+    model.increase_reason_detail = view.field("cs_increase_reason_detail")
     model.demand_record = view.field("cs_demand_record")
     model.court_name = view.field("cs_court_name")
-    model.statutory_representatives = [
-        StatutoryRepresentativeInfo(
-            plaintiff_index=row.get("plaintiff_index", 0),
-            name=row.get("name", ""),
-            gender=row.get("gender", ""),
-            birth_date=row.get("birth_date", ""),
-            ethnicity=row.get("ethnicity", ""),
-            relation=row.get("relation", ""),
-            qualification_basis=row.get("qualification_basis", ""),
-            id_type=row.get("id_type", ""),
-            id_number=row.get("id_number", ""),
-            phone=row.get("phone", ""),
-            address=row.get("address", ""),
-            service_address_source=row.get("service_address_source", "unconfirmed"),
-            confirmed=bool(row.get("confirmed", False)),
-        )
-        for row in page.get_statutory_rep_data(for_draft=False)
-    ]
+    if model.plaintiff_capacity == CAPACITY_MINOR:
+        model.statutory_representatives = [
+            StatutoryRepresentativeInfo(
+                plaintiff_index=row.get("plaintiff_index", 0),
+                name=row.get("name", ""),
+                gender=row.get("gender", ""),
+                birth_date=row.get("birth_date", ""),
+                ethnicity=row.get("ethnicity", ""),
+                relation=row.get("relation", ""),
+                qualification_basis=row.get("qualification_basis", ""),
+                id_type=row.get("id_type", ""),
+                id_number=row.get("id_number", ""),
+                phone=row.get("phone", ""),
+                address=row.get("address", ""),
+                service_address_source=row.get("service_address_source", "unconfirmed"),
+                confirmed=bool(row.get("confirmed", False)),
+            )
+            for row in page.get_statutory_rep_data(for_draft=False)
+        ]
+    else:
+        model.statutory_representatives = []
 
 
 _FILLERS = {

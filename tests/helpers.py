@@ -218,11 +218,17 @@ def fill_case_facts(wizard, case_type, confirm_flags=True):
         p.returned_no.setChecked(True)
         p.court_name.setText("上海市徐汇区人民法院")
     elif case_type == "child_support":
-        from utils.child_support_security import ENFORCEMENT_DIVORCE_AGREEMENT
+        from utils.child_support_security import (
+            CAPACITY_MINOR,
+            CLAIM_MODE_ARREARS,
+            ENFORCEMENT_DIVORCE_AGREEMENT,
+        )
 
         if wizard.party_page.plaintiff_widgets and not wizard.party_page.plaintiff_widgets[0]["birth"].text().strip():
             wizard.party_page.plaintiff_widgets[0]["birth"].setText("2019-06-01")
         p = wizard.child_support_claim_page
+        p.set_claim_mode(CLAIM_MODE_ARREARS)
+        p.set_plaintiff_capacity(CAPACITY_MINOR)
         p.divorce_reg_yes.setChecked(True)
         p.divorce_reg_date.setText("2023-10-15")
         p.agreement_date.setText("2023-10-15")
@@ -330,11 +336,17 @@ def fill_minimal_case(wizard, case_type, plaintiffs=None, defendants=None):
         p.lease_status_combo.setCurrentIndex(status_index)
         p.court_name.setText("示例人民法院")
     elif case_type == "child_support":
-        from utils.child_support_security import ENFORCEMENT_DIVORCE_AGREEMENT
+        from utils.child_support_security import (
+            CAPACITY_MINOR,
+            CLAIM_MODE_ARREARS,
+            ENFORCEMENT_DIVORCE_AGREEMENT,
+        )
 
         if wizard.party_page.plaintiff_widgets and not wizard.party_page.plaintiff_widgets[0]["birth"].text().strip():
             wizard.party_page.plaintiff_widgets[0]["birth"].setText("2019-06-01")
         p = wizard.child_support_claim_page
+        p.set_claim_mode(CLAIM_MODE_ARREARS)
+        p.set_plaintiff_capacity(CAPACITY_MINOR)
         p.divorce_reg_yes.setChecked(True)
         p.divorce_reg_date.setText("2023-10-15")
         p.enforcement_basis_combo.setCurrentIndex(

@@ -199,12 +199,29 @@ class EvidencePage(_TitledPage):
             return False
 
     def _default_evidence_for_case(self, case_type):
+        from utils.child_support_security import (
+            CAPACITY_ADULT_HIGH_SCHOOL,
+            CLAIM_MODE_ARREARS,
+        )
         from utils.evidence_library import EvidenceLibrary
 
         if case_type == "divorce":
             return EvidenceLibrary.get_default_evidence(
                 case_type,
                 include_child_support=self._include_divorce_child_support_evidence(),
+            )
+        if case_type == "child_support":
+            wizard = self.wizard()
+            page = getattr(wizard, "child_support_claim_page", None) if wizard is not None else None
+            mode = (page.get_claim_mode() if page is not None else None) or CLAIM_MODE_ARREARS
+            adult_hs = (
+                page is not None
+                and page.get_plaintiff_capacity() == CAPACITY_ADULT_HIGH_SCHOOL
+            )
+            return EvidenceLibrary.get_default_evidence(
+                case_type,
+                child_support_mode=mode,
+                child_support_adult_hs=adult_hs,
             )
         return EvidenceLibrary.get_default_evidence(case_type)
 

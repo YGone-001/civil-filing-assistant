@@ -19,6 +19,8 @@ from helpers import docx_all_text, make_wizard, prepare_case
 from presenters.main_presenter import MainPresenter
 from presenters.model_builder import build_case_model
 from utils.child_support_security import (
+    CAPACITY_MINOR,
+    CLAIM_MODE_ARREARS,
     ENFORCEMENT_COURT_DOCUMENT,
     ENFORCEMENT_DIVORCE_AGREEMENT,
     ENFORCEMENT_NOTARIZED_DOCUMENT,
@@ -191,6 +193,8 @@ def test_scenario_4_unregistered_unconfirmed_rep_adult_or_company_blocks(
     """Scenario 4: G1/G3/G4 block unregistered divorce, unconfirmed rep, adult, company."""
     today = datetime.date(2026, 12, 1)
     base_kwargs = {
+        "claim_mode": CLAIM_MODE_ARREARS,
+        "plaintiff_capacity": CAPACITY_MINOR,
         "divorce_registered": True,
         "divorce_reg_date": "2023-10-15",
         "enforcement_basis": ENFORCEMENT_DIVORCE_AGREEMENT,
@@ -254,10 +258,10 @@ def test_scenario_5_existing_enforcement_basis_or_uncertain_blocks(
     assert len(list(Path(desktop).rglob("*.docx"))) == 0
 
 
-def test_v11_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
+def test_v12_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
     qapp, monkeypatch, tmp_path
 ):
-    """Encrypted DPAPI/storage draft roundtrip preserves child-support v11 fields."""
+    """Encrypted DPAPI/storage draft roundtrip preserves child-support v12 fields."""
     wizard, _, _ = _setup_valid_child_support_wizard(monkeypatch, tmp_path)
     page = wizard.child_support_claim_page
     page.set_payment_rows([
@@ -267,9 +271,9 @@ def test_v11_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
 
     payload = capture_draft(wizard, "evidence")
     document = schema.validate_document(payload)
-    assert document.schema_version == 11
+    assert document.schema_version == 12
 
-    draft_path = tmp_path / "child_support_v11.cfdraft"
+    draft_path = tmp_path / "child_support_v12.cfdraft"
     save_draft(str(draft_path), document)
 
     restored_doc = load_draft(str(draft_path))
@@ -281,6 +285,8 @@ def test_v11_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
     assert result.resume_page == "evidence"
 
     r_page = restored_wizard.child_support_claim_page
+    assert r_page.get_claim_mode() == CLAIM_MODE_ARREARS
+    assert r_page.get_plaintiff_capacity() == CAPACITY_MINOR
     assert r_page.get_divorce_registered() is True
     assert r_page.get_enforcement_basis() == ENFORCEMENT_DIVORCE_AGREEMENT
     assert r_page.rep_name.text() == "李某甲（虚构法定代理人）"

@@ -195,8 +195,12 @@ class MainPresenter:
                 return self.FINISH_VALIDATION_FAILED
 
         if case_type == "child_support":
-            from utils.child_support_security import evaluate_child_support_eligibility
+            from utils.child_support_security import (
+                CAPACITY_MINOR,
+                evaluate_child_support_eligibility,
+            )
 
+            cs_page = self.view.child_support_claim_page
             plaintiff_widgets = self.view.party_page.plaintiff_widgets
             plaintiff_count = len(plaintiff_widgets)
             plaintiff_is_company = any(
@@ -207,15 +211,25 @@ class MainPresenter:
                 if plaintiff_widgets
                 else ""
             )
-            rep_rows = self.view.child_support_claim_page.get_statutory_rep_data(for_draft=False)
+            capacity = cs_page.get_plaintiff_capacity()
+            rep_rows = (
+                cs_page.get_statutory_rep_data(for_draft=True)
+                if capacity == CAPACITY_MINOR
+                else []
+            )
             rep = rep_rows[0] if rep_rows else {}
             eligibility = evaluate_child_support_eligibility(
+                claim_mode=cs_page.get_claim_mode(),
+                plaintiff_capacity=capacity,
                 divorce_registered=model.divorce_registered,
                 divorce_reg_date=model.divorce_reg_date,
                 enforcement_basis=model.enforcement_basis,
+                prior_instrument=model.prior_instrument,
                 plaintiff_count=plaintiff_count,
                 plaintiff_is_company=plaintiff_is_company,
                 plaintiff_birth_date=plaintiff_birth_date,
+                adult_hs_enrolled=model.adult_hs_enrolled,
+                adult_independent=model.adult_independent,
                 rep_name=rep.get("name", ""),
                 rep_relation=rep.get("relation", ""),
                 rep_qualification=rep.get("qualification_basis", ""),
@@ -224,6 +238,10 @@ class MainPresenter:
                 arrears_period=model.arrears_period,
                 payment_rows=model.support_payments,
                 confirmed_balance=model.confirmed_balance,
+                prior_monthly_amount=model.prior_monthly_amount,
+                proposed_monthly_amount=model.proposed_monthly_amount,
+                increase_grounds=model.increase_grounds,
+                increase_reason_detail=model.increase_reason_detail,
                 court_name=model.court_name,
                 require_court=True,
             )

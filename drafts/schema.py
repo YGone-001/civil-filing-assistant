@@ -54,7 +54,13 @@ from models.case_model import (
     STATUTORY_REP_KEYS,
     STATUTORY_REP_TEXT_LIMITS,
 )
-from utils.child_support_security import ENFORCEMENT_BASIS_TYPES
+from utils.child_support_security import (
+    CLAIM_MODES,
+    ENFORCEMENT_BASIS_TYPES,
+    INCREASE_GROUNDS,
+    PLAINTIFF_CAPACITIES,
+    PRIOR_INSTRUMENT_TYPES,
+)
 from utils.labor_security import (
     LABOR_PROCEDURES,
     LABOR_REFUSAL_GROUNDS,
@@ -62,7 +68,7 @@ from utils.labor_security import (
 )
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -185,6 +191,8 @@ TRI_STATE_FLAGS = (
     "is_no_contract",
     "property_returned",
     "divorce_registered",
+    "cs_adult_hs_enrolled",
+    "cs_adult_independent",
 )
 
 #: Classification fields stored as ``None`` (unconfirmed) or one of the
@@ -197,6 +205,9 @@ STRING_FLAGS = (
     "lease_status",
     "payment_status",
     "enforcement_basis",
+    "cs_claim_mode",
+    "cs_plaintiff_capacity",
+    "cs_prior_instrument",
 )
 
 #: Allowed values per string classification flag.
@@ -207,6 +218,9 @@ STRING_FLAG_VALUES = {
     "lease_status": RENTAL_LEASE_STATUSES,
     "payment_status": RENTAL_PAYMENT_STATUSES,
     "enforcement_basis": ENFORCEMENT_BASIS_TYPES,
+    "cs_claim_mode": CLAIM_MODES,
+    "cs_plaintiff_capacity": PLAINTIFF_CAPACITIES,
+    "cs_prior_instrument": PRIOR_INSTRUMENT_TYPES,
 }
 
 #: Case type -> the page name that owns its claim inputs.
@@ -359,10 +373,16 @@ TEXT_FIELDS = {
     "child_support": _specs((
         ("cs_divorce_reg_date", "divorce_reg_date", TEXT_LIMIT, False),
         ("cs_agreement_date", "agreement_date", TEXT_LIMIT, False),
+        ("cs_prior_case_no", "prior_case_no", TEXT_LIMIT, False),
         ("cs_agreed_payment_rule", "agreed_payment_rule", LONG_TEXT_LIMIT, False),
         ("cs_arrears_period", "arrears_period", TEXT_LIMIT, False),
         ("cs_confirmed_balance", "confirmed_balance", NUMERIC_LIMIT, True),
         ("cs_demand_record", "demand_record", LONG_TEXT_LIMIT, False),
+        ("cs_prior_monthly_amount", "prior_monthly_amount", NUMERIC_LIMIT, True),
+        ("cs_proposed_monthly_amount", "proposed_monthly_amount", NUMERIC_LIMIT, True),
+        ("cs_increase_effective_date", "increase_effective_date", TEXT_LIMIT, False),
+        ("cs_increase_grounds", "increase_grounds_edit", TEXT_LIMIT, False),
+        ("cs_increase_reason_detail", "increase_reason_detail", LONG_TEXT_LIMIT, False),
         ("cs_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
         ("cs_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
         ("cs_court_name", "court_name", TEXT_LIMIT, False),
@@ -385,7 +405,15 @@ FLAG_FIELDS = {
     ),
     "divorce": (),
     "rental": ("lease_status", "property_returned", "payment_status"),
-    "child_support": ("divorce_registered", "enforcement_basis"),
+    "child_support": (
+        "cs_claim_mode",
+        "cs_plaintiff_capacity",
+        "cs_adult_hs_enrolled",
+        "cs_adult_independent",
+        "divorce_registered",
+        "enforcement_basis",
+        "cs_prior_instrument",
+    ),
 }
 
 
@@ -499,6 +527,12 @@ def _validate_fields(case_type, value):
         text = _require_text(mapping[spec.key], f"字段 {spec.key}", spec.limit)
         if spec.numeric:
             _require_numeric(text, f"字段 {spec.key}")
+        if case_type == "child_support" and spec.key == "cs_increase_grounds" and text:
+            tokens = [part.strip() for part in text.split(",") if part.strip()]
+            if any(token not in INCREASE_GROUNDS for token in tokens):
+                raise DraftValidationError(
+                    "字段 cs_increase_grounds 包含不受支持的增加抚养费法定事由标识。"
+                )
         validated[spec.key] = text
     return validated
 
@@ -781,6 +815,8 @@ def _migrate(mapping):
         upgraded = _migrate_v9_to_v10(upgraded)
     if upgraded.get("schema_version") == 10:
         upgraded = _migrate_v10_to_v11(upgraded)
+    if upgraded.get("schema_version") == 11:
+        upgraded = _migrate_v11_to_v12(upgraded)
     return upgraded
 
 
@@ -1002,6 +1038,48 @@ def _migrate_v10_to_v11(mapping):
     }
 
 
+_CHILD_SUPPORT_FIELDS_ADDED_IN_V12 = (
+    "cs_prior_case_no",
+    "cs_prior_monthly_amount",
+    "cs_proposed_monthly_amount",
+    "cs_increase_effective_date",
+    "cs_increase_grounds",
+    "cs_increase_reason_detail",
+)
+
+_CHILD_SUPPORT_FLAGS_ADDED_IN_V12 = (
+    "cs_claim_mode",
+    "cs_plaintiff_capacity",
+    "cs_adult_hs_enrolled",
+    "cs_adult_independent",
+    "cs_prior_instrument",
+)
+
+
+def _migrate_v11_to_v12(mapping):
+    """Version 11 -> 12 shape: child-support increase standard & adult high-school path."""
+    upgraded = dict(mapping)
+    if upgraded.get("case_type") == "child_support":
+        fields = upgraded.get("fields")
+        if isinstance(fields, dict):
+            fields = dict(fields)
+            for key in _CHILD_SUPPORT_FIELDS_ADDED_IN_V12:
+                if key in fields:
+                    raise DraftValidationError("fields 的字段集合不符合草稿格式。")
+                fields[key] = ""
+            upgraded["fields"] = fields
+        flags = upgraded.get("factual_flags")
+        if isinstance(flags, dict):
+            flags = dict(flags)
+            for key in _CHILD_SUPPORT_FLAGS_ADDED_IN_V12:
+                if key in flags:
+                    raise DraftValidationError("factual_flags 的字段集合不符合草稿格式。")
+                flags[key] = None
+            upgraded["factual_flags"] = flags
+    upgraded["schema_version"] = 12
+    return upgraded
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -1026,8 +1104,10 @@ def validate_document(payload):
             expected_keys = _DOCUMENT_KEYS_V8
         elif version == 9:
             expected_keys = _DOCUMENT_KEYS_V9
-        else:
+        elif version == 10:
             expected_keys = _DOCUMENT_KEYS_V10
+        else:
+            expected_keys = _DOCUMENT_KEYS
         _require_exact_keys(mapping, expected_keys, "草稿文档")
         mapping = _migrate(mapping)
         version = SCHEMA_VERSION

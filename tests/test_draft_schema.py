@@ -59,6 +59,8 @@ def _loan_payload(**overrides):
         _strip_v10_fields(payload)
     elif payload["schema_version"] == 10:
         _strip_v11_fields(payload)
+    elif payload["schema_version"] == 11:
+        _strip_v12_fields(payload)
     return payload
 
 
@@ -75,6 +77,20 @@ def _rental_payload(**overrides):
         _strip_v10_fields(payload)
     elif payload["schema_version"] == 10:
         _strip_v11_fields(payload)
+    elif payload["schema_version"] == 11:
+        _strip_v12_fields(payload)
+    return payload
+
+
+def _child_support_payload(**overrides):
+    payload = _blank_payload("child_support")
+    payload["fields"]["cs_divorce_reg_date"] = "2023-10-15"
+    payload["factual_flags"]["divorce_registered"] = True
+    payload.update(overrides)
+    if payload["schema_version"] <= 10:
+        _strip_v11_fields(payload)
+    elif payload["schema_version"] == 11:
+        _strip_v12_fields(payload)
     return payload
 
 
@@ -134,6 +150,15 @@ def _strip_v10_fields(payload):
 def _strip_v11_fields(payload):
     payload.pop("statutory_representatives", None)
     payload.pop("support_payments", None)
+    return _strip_v12_fields(payload)
+
+
+def _strip_v12_fields(payload):
+    if payload.get("case_type") == "child_support":
+        for key in schema._CHILD_SUPPORT_FIELDS_ADDED_IN_V12:
+            payload["fields"].pop(key, None)
+        for key in schema._CHILD_SUPPORT_FLAGS_ADDED_IN_V12:
+            payload["factual_flags"].pop(key, None)
     return payload
 
 
@@ -187,7 +212,43 @@ def _statutory_rep_record(**overrides):
     return record
 
 
-def test_child_support_v11_validation_rules():
+def test_v11_migration_adds_phase2_child_support_fields_as_unconfirmed():
+    payload = _child_support_payload(schema_version=11)
+    payload["fields"]["cs_confirmed_balance"] = "12000"
+    payload["factual_flags"]["enforcement_basis"] = "divorce_registry_agreement"
+    payload["statutory_representatives"] = [_statutory_rep_record()]
+
+    document = schema.validate_document(payload)
+
+    assert document.schema_version == schema.SCHEMA_VERSION
+    assert document.fields["cs_confirmed_balance"] == "12000"
+    assert document.factual_flags["enforcement_basis"] == "divorce_registry_agreement"
+    assert len(document.statutory_representatives) == 1
+    for key in schema._CHILD_SUPPORT_FIELDS_ADDED_IN_V12:
+        assert document.fields[key] == ""
+    for key in schema._CHILD_SUPPORT_FLAGS_ADDED_IN_V12:
+        assert document.factual_flags[key] is None
+
+    # A tampered v11 payload carrying v12 keys must fail validation.
+    for extra_key in ("cs_claim_mode", "cs_plaintiff_capacity"):
+        bad = _child_support_payload(schema_version=11)
+        bad["factual_flags"][extra_key] = "arrears" if extra_key == "cs_claim_mode" else "minor"
+        with pytest.raises(DraftValidationError):
+            schema.validate_document(bad)
+
+    # A v12 payload with invalid numeric or increase-ground codes must fail.
+    bad_ground = _blank_payload("child_support")
+    bad_ground["fields"]["cs_increase_grounds"] = "insufficient_living,invented_ground"
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_ground)
+
+    bad_amt_cs = _blank_payload("child_support")
+    bad_amt_cs["fields"]["cs_proposed_monthly_amount"] = "not-a-number"
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_amt_cs)
+
+
+def test_child_support_v12_validation_rules():
     payload = _blank_payload("child_support")
     payload["statutory_representatives"] = [_statutory_rep_record()]
     payload["support_payments"] = [_repayment_record()]

@@ -1,13 +1,19 @@
 # File: views/pages/child_support.py
-# Purpose: Independent child-support arrears claim page (registered divorce
-#          agreement, minor plaintiff, statutory representative, fail-closed gates).
+# Purpose: Independent child-support claim page (arrears & standard increase,
+#          minor via statutory rep or adult high-school student in own name).
 # Encoding: UTF-8
 """Independent child-support claim page (抚养费纠纷).
 
-Scoped strictly to post-divorce-registration arrears owed for a single minor
-child under a registered divorce agreement, represented by one confirmed
-statutory representative. One shared evaluator (:mod:`utils.child_support_security`)
-drives the on-page guidance, ``isComplete()``, and the presenter export gate.
+Scoped strictly to:
+1. Post-divorce-registration arrears owed under a registered divorce agreement; OR
+2. Requesting an increase (or initial post-divorce order where prior agreement
+   stipulated zero/no support) of child-support standard.
+
+Supports a single minor child represented by one confirmed statutory
+representative, OR an adult child (18+) with full litigation capacity still
+enrolled in high school or below (suing in own name without a statutory rep).
+One shared evaluator (:mod:`utils.child_support_security`) drives on-page
+guidance, ``isComplete()``, and the presenter export gate.
 """
 
 from decimal import Decimal
@@ -38,9 +44,23 @@ from models.case_model import (
     STATUTORY_REP_TEXT_LIMITS,
 )
 from utils.child_support_security import (
+    CAPACITY_ADULT_HIGH_SCHOOL,
+    CAPACITY_MINOR,
+    CLAIM_MODE_ARREARS,
+    CLAIM_MODE_INCREASE,
+    CLAIM_MODE_LABELS,
+    CLAIM_MODES,
     ENFORCEMENT_BASIS_LABELS,
     ENFORCEMENT_BASIS_TYPES,
+    INCREASE_GROUND_LABELS,
+    INCREASE_GROUNDS,
+    PLAINTIFF_CAPACITIES,
+    PLAINTIFF_CAPACITY_LABELS,
+    PRIOR_INSTRUMENT_COURT,
+    PRIOR_INSTRUMENT_LABELS,
+    PRIOR_INSTRUMENT_TYPES,
     evaluate_child_support_eligibility,
+    parse_increase_grounds,
 )
 from views import dialogs
 from views.pages.base import _TitledPage
@@ -72,21 +92,75 @@ class ChildSupportClaimPage(_TitledPage):
         root = QVBoxLayout()
 
         self.scope_notice = QLabel(
-            "【适用范围提示】当前「抚养费纠纷」适用于父母已办理离婚登记后，"
-            "单名未满 18 周岁未成年子女通过一名经确认的法定代理人，依据离婚协议追索已到期未付抚养费。"
-            "已有法院民事判决书、调解书或赋予强制执行效力的公证债权文书时，应核对申请强制执行；"
-            "首次确定标准、变更标准、婚内请求或成年子女情形暂不在本路径支持范围内。"
+            "【适用范围提示】当前「抚养费纠纷」适用于父母离婚后，"
+            "追索离婚协议约定已到期未付抚养费，或因实际需要变化请求增加（确定）抚养费标准。"
+            "未满 18 周岁未成年子女由经确认的法定代理人代为起诉；"
+            "已满 18 周岁、具备完全行为能力且尚在校接受高中及其以下学历教育的成年子女，须由本人起诉。"
+            "已有法院判决／调解／公证执行文书而仅追索既定欠款时，应核对申请强制执行；"
+            "但依原判决／调解／协议请求增加未来抚养费标准的，可依法另行起诉。"
         )
         self.scope_notice.setObjectName(REMINDER_LABEL)
         self.scope_notice.setWordWrap(True)
         root.addWidget(self.scope_notice)
 
-        # --- 一、离婚登记与执行依据核对 -------------------------------------
-        gate_sec = _section(root, "一、离婚登记与执行依据核对")
+        # --- 一、诉求模式、原告资格与离婚材料核对 -----------------------------
+        gate_sec = _section(root, "一、诉求模式、原告资格与离婚材料核对")
+
+        self.claim_mode_combo = QComboBox()
+        self.claim_mode_combo.setAccessibleName("抚养费诉求类型")
+        self.claim_mode_combo.setAccessibleDescription(
+            "区分追索历史已到期未付抚养费，或请求增加／确定抚养费标准"
+        )
+        self.claim_mode_combo.addItem("— 请选择诉求类型 —", None)
+        for value in CLAIM_MODES:
+            self.claim_mode_combo.addItem(CLAIM_MODE_LABELS[value], value)
+
+        self.capacity_combo = QComboBox()
+        self.capacity_combo.setAccessibleName("原告年龄与学历状态")
+        self.capacity_combo.setAccessibleDescription(
+            "区分未满18周岁未成年人、18周岁以上高中及以下在校成年子女或其他成年情形"
+        )
+        self.capacity_combo.addItem("— 请选择原告年龄与学历状态 —", None)
+        for value in PLAINTIFF_CAPACITIES:
+            self.capacity_combo.addItem(PLAINTIFF_CAPACITY_LABELS[value], value)
+
+        self.adult_hs_group = QButtonGroup(self)
+        self.adult_hs_yes = QRadioButton("是（尚在高中或中职等在校就读）")
+        self.adult_hs_no = QRadioButton("否（大学/大专或已离校）")
+        self.adult_hs_unknown = QRadioButton("未确认")
+        hs_layout = QHBoxLayout()
+        for button, ident in (
+            (self.adult_hs_yes, 1),
+            (self.adult_hs_no, 0),
+            (self.adult_hs_unknown, 2),
+        ):
+            self.adult_hs_group.addButton(button, ident)
+            hs_layout.addWidget(button)
+        self.adult_hs_unknown.setChecked(True)
+        self._hs_enrolled_label = QLabel("是否尚在高中及以下学历教育:")
+        self._hs_enrolled_row = QWidget()
+        self._hs_enrolled_row.setLayout(hs_layout)
+
+        self.adult_indep_group = QButtonGroup(self)
+        self.adult_indep_yes = QRadioButton("已能够独立生活")
+        self.adult_indep_no = QRadioButton("尚未能独立生活")
+        self.adult_indep_unknown = QRadioButton("未确认")
+        indep_layout = QHBoxLayout()
+        for button, ident in (
+            (self.adult_indep_yes, 1),
+            (self.adult_indep_no, 0),
+            (self.adult_indep_unknown, 2),
+        ):
+            self.adult_indep_group.addButton(button, ident)
+            indep_layout.addWidget(button)
+        self.adult_indep_unknown.setChecked(True)
+        self._adult_indep_label = QLabel("是否已能够独立生活:")
+        self._adult_indep_row = QWidget()
+        self._adult_indep_row.setLayout(indep_layout)
 
         self.divorce_reg_group = QButtonGroup(self)
-        self.divorce_reg_yes = QRadioButton("已办理离婚登记")
-        self.divorce_reg_no = QRadioButton("未办理离婚登记")
+        self.divorce_reg_yes = QRadioButton("是")
+        self.divorce_reg_no = QRadioButton("否")
         self.divorce_reg_unknown = QRadioButton("未确认")
         reg_layout = QHBoxLayout()
         for button, ident in (
@@ -97,12 +171,14 @@ class ChildSupportClaimPage(_TitledPage):
             self.divorce_reg_group.addButton(button, ident)
             reg_layout.addWidget(button)
         self.divorce_reg_unknown.setChecked(True)
+        self._divorce_reg_label = QLabel("是否已办理离婚登记:")
 
         self.divorce_reg_date = DateLineEdit(restrict_future=True)
         self.divorce_reg_date.setPlaceholderText("格式 YYYY-MM-DD，如 2023-10-15")
+        self._divorce_date_label = QLabel("离婚登记日期:")
 
         self.agreement_date = DateLineEdit(restrict_future=True)
-        self.agreement_date.setPlaceholderText("格式 YYYY-MM-DD（选填，如与登记日相同可不填或同填）")
+        self.agreement_date.setPlaceholderText("格式 YYYY-MM-DD（选填）")
 
         self.enforcement_basis_combo = QComboBox()
         self.enforcement_basis_combo.setAccessibleName("文书来源与执行依据")
@@ -112,6 +188,22 @@ class ChildSupportClaimPage(_TitledPage):
         self.enforcement_basis_combo.addItem("— 请选择文书来源 —", None)
         for value in ENFORCEMENT_BASIS_TYPES:
             self.enforcement_basis_combo.addItem(ENFORCEMENT_BASIS_LABELS[value], value)
+        self._enforcement_label = QLabel("文书来源核对:")
+
+        self.prior_instrument_combo = QComboBox()
+        self.prior_instrument_combo.setAccessibleName("原抚养费标准依据")
+        self.prior_instrument_combo.setAccessibleDescription(
+            "选择原离婚协议、法院民事判决书／调解书或原未明确约定标准"
+        )
+        self.prior_instrument_combo.addItem("— 请选择原依据文书类型 —", None)
+        for value in PRIOR_INSTRUMENT_TYPES:
+            self.prior_instrument_combo.addItem(PRIOR_INSTRUMENT_LABELS[value], value)
+        self._prior_instrument_label = QLabel("原标准依据文书:")
+
+        self.prior_case_no = QLineEdit()
+        self.prior_case_no.setMaxLength(120)
+        self.prior_case_no.setPlaceholderText("如：(2022)京0105民初1234号（选填）")
+        self._prior_case_no_label = QLabel("原裁判/调解案号:")
 
         self.eligibility_hint = QLabel("")
         self.eligibility_hint.setObjectName(WARNING_LABEL)
@@ -123,15 +215,22 @@ class ChildSupportClaimPage(_TitledPage):
         self.procedure_warning.setWordWrap(True)
         self.procedure_warning.setVisible(False)
 
-        gate_sec.addRow("是否已办理离婚登记:", reg_layout)
-        gate_sec.addRow("离婚登记日期:", self.divorce_reg_date)
+        gate_sec.addRow("抚养费诉求类型:", self.claim_mode_combo)
+        gate_sec.addRow("原告年龄与学历状态:", self.capacity_combo)
+        gate_sec.addRow(self._hs_enrolled_label, self._hs_enrolled_row)
+        gate_sec.addRow(self._adult_indep_label, self._adult_indep_row)
+        gate_sec.addRow(self._divorce_reg_label, reg_layout)
+        gate_sec.addRow(self._divorce_date_label, self.divorce_reg_date)
         gate_sec.addRow("离婚协议签署日期:", self.agreement_date)
-        gate_sec.addRow("文书来源核对:", self.enforcement_basis_combo)
+        gate_sec.addRow(self._enforcement_label, self.enforcement_basis_combo)
+        gate_sec.addRow(self._prior_instrument_label, self.prior_instrument_combo)
+        gate_sec.addRow(self._prior_case_no_label, self.prior_case_no)
         gate_sec.addRow("", self.eligibility_hint)
         gate_sec.addRow("", self.procedure_warning)
 
-        # --- 二、法定代理人信息（绑定未成年原告） ---------------------------
+        # --- 二、法定代理人信息（仅未满 18 周岁未成年原告填写） ---------------
         rep_sec = _section(root, "二、法定代理人信息（代未成年原告提起诉讼）")
+        self.rep_box = rep_sec.grid.parentWidget()
 
         self.rep_name = QLineEdit()
         self.rep_name.setMaxLength(STATUTORY_REP_TEXT_LIMITS["name"])
@@ -196,8 +295,9 @@ class ChildSupportClaimPage(_TitledPage):
         rep_sec.addRow("送达地址来源:", self.rep_service_address_source)
         rep_sec.addRow("", self.rep_confirmed)
 
-        # --- 三、离婚协议约定与欠付明细 -------------------------------------
+        # --- 三A、离婚协议约定与欠付明细（arrears 模式显示） ------------------
         arrears_sec = _section(root, "三、离婚协议约定与欠付明细")
+        self.arrears_box = arrears_sec.grid.parentWidget()
 
         self.agreed_payment_rule = QPlainTextEdit()
         self.agreed_payment_rule.setMaximumHeight(80)
@@ -249,59 +349,130 @@ class ChildSupportClaimPage(_TitledPage):
         _decimal_validator(self.confirmed_balance)
         self.confirmed_balance.setPlaceholderText("请填写经核对确认的已到期未付抚养费余额，单位：元")
 
-        self.demand_record = QPlainTextEdit()
-        self.demand_record.setMaximumHeight(80)
-        self.demand_record.setPlaceholderText("如：2025年3月多次微信及短信催要，被告仍未支付（选填）。")
-
         arrears_sec.addRow("协议约定给付标准:", self.agreed_payment_rule)
         arrears_sec.addRow("已到期欠付期间:", self.arrears_period)
         arrears_sec.addRow("已付抚养费明细(选填):", payment_panel)
         arrears_sec.addRow("", self.payments_sum_label)
         arrears_sec.addRow("确认未付抚养费余额(元):", self.confirmed_balance)
-        arrears_sec.addRow("催讨情况(选填):", self.demand_record)
-        add_facts_examples_button(self, arrears_sec)
 
-        add_supplement_section(self, root, "cs")
+        # --- 三B、抚养费标准调整／确定事由（increase_standard 模式显示） --------
+        increase_sec = _section(root, "三、抚养费标准调整／确定事由与主张金额")
+        self.increase_box = increase_sec.grid.parentWidget()
 
-        # --- 四、建议管辖法院 -----------------------------------------------
-        court_sec = _section(root, "四、建议管辖法院")
+        self.prior_monthly_amount = QLineEdit()
+        _decimal_validator(self.prior_monthly_amount)
+        self.prior_monthly_amount.setPlaceholderText("如：1500（原协议约定暂不负担可填 0）")
+
+        self.proposed_monthly_amount = QLineEdit()
+        _decimal_validator(self.proposed_monthly_amount)
+        self.proposed_monthly_amount.setPlaceholderText("请填写拟主张调整／确定的月抚养费金额，单位：元")
+
+        self.increase_effective_date = QLineEdit()
+        self.increase_effective_date.setMaxLength(80)
+        self.increase_effective_date.setPlaceholderText("默认自本案起诉之日起；可填如 2026年1月1日（选填）")
+
+        self._increase_ground_checks = {}
+        grounds_holder = QWidget()
+        grounds_layout = QVBoxLayout(grounds_holder)
+        grounds_layout.setContentsMargins(0, 0, 0, 0)
+        grounds_layout.setSpacing(4)
+        self._syncing_grounds = False
+        for code in INCREASE_GROUNDS:
+            cb = QCheckBox(INCREASE_GROUND_LABELS[code])
+            cb.toggled.connect(self._on_ground_checkbox_toggled)
+            grounds_layout.addWidget(cb)
+            self._increase_ground_checks[code] = cb
+
+        self.increase_grounds_edit = QLineEdit()
+        self.increase_grounds_edit.setVisible(False)
+        self.increase_grounds_edit.textChanged.connect(self._on_grounds_text_changed)
+
+        self.increase_reason_detail = QPlainTextEdit()
+        self.increase_reason_detail.setMaximumHeight(96)
+        self.increase_reason_detail.setPlaceholderText(
+            "请具体说明子女生活／教育／医疗开支变化、直接抚养方经济情况变化或当地生活水平变化等事实。"
+        )
+
+        self.increase_reference_note = QLabel(
+            "参考口径（不自动算金额）：法院通常根据子女实际需要、父母双方负担能力和当地实际生活水平确定抚养费"
+            "（《婚姻家庭编司法解释（一）》第四十九条、第五十八条及《解释（二）》第十六条），请结合自身证据合理填报。"
+        )
+        self.increase_reference_note.setObjectName(INFO_LABEL)
+        self.increase_reference_note.setWordWrap(True)
+
+        increase_sec.addRow("原定月抚养费标准(元):", self.prior_monthly_amount)
+        increase_sec.addRow("拟主张新月标准(元):", self.proposed_monthly_amount)
+        increase_sec.addRow("调整起算时间(选填):", self.increase_effective_date)
+        increase_sec.addRow("法定调整／给付事由:", grounds_holder)
+        increase_sec.addRow("具体事实与理由说明:", self.increase_reason_detail)
+        increase_sec.addRow("", self.increase_reference_note)
+
+        # --- 四、催讨／协商沟通与建议管辖法院 ---------------------------------
+        court_sec = _section(root, "四、催讨／协商情况与建议管辖法院")
+
+        self.demand_record = QPlainTextEdit()
+        self.demand_record.setMaximumHeight(80)
+        self.demand_record.setPlaceholderText("如：2025年3月多次微信及短信催要／协商，对方仍未解决（选填）。")
+
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 北京市朝阳区人民法院")
+
+        court_sec.addRow("催讨／协商情况(选填):", self.demand_record)
+        add_facts_examples_button(self, court_sec)
         court_sec.addRow("建议管辖法院:", self.court_name)
+
+        add_supplement_section(self, root, "cs")
 
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)
 
-        # Register text fields (without "*" — G1-G5 evaluator governs completeness).
+        # Register text fields (without "*" — G0-G5 evaluator governs completeness).
         self.registerField("cs_divorce_reg_date", self.divorce_reg_date)
         self.registerField("cs_agreement_date", self.agreement_date)
+        self.registerField("cs_prior_case_no", self.prior_case_no)
         self.registerField("cs_agreed_payment_rule", self.agreed_payment_rule, "plainText")
         self.registerField("cs_arrears_period", self.arrears_period)
         self.registerField("cs_confirmed_balance", self.confirmed_balance)
+        self.registerField("cs_prior_monthly_amount", self.prior_monthly_amount)
+        self.registerField("cs_proposed_monthly_amount", self.proposed_monthly_amount)
+        self.registerField("cs_increase_effective_date", self.increase_effective_date)
+        self.registerField("cs_increase_grounds", self.increase_grounds_edit)
+        self.registerField("cs_increase_reason_detail", self.increase_reason_detail, "plainText")
         self.registerField("cs_demand_record", self.demand_record, "plainText")
         self.registerField("cs_court_name", self.court_name)
 
         # Live refresh wiring.
+        self.claim_mode_combo.currentIndexChanged.connect(lambda *_: self._refresh_conditional())
+        self.capacity_combo.currentIndexChanged.connect(lambda *_: self._refresh_conditional())
+        self.adult_hs_group.idToggled.connect(lambda *_: self._refresh_conditional())
+        self.adult_indep_group.idToggled.connect(lambda *_: self._refresh_conditional())
         self.divorce_reg_group.idToggled.connect(lambda *_: self._refresh_conditional())
         self.enforcement_basis_combo.currentIndexChanged.connect(lambda *_: self._refresh_conditional())
+        self.prior_instrument_combo.currentIndexChanged.connect(lambda *_: self._refresh_conditional())
         self.rep_confirmed.toggled.connect(lambda *_: self._refresh_conditional())
         self.payment_table.itemChanged.connect(lambda *_: self._on_payments_changed())
         for widget in (
             self.divorce_reg_date,
             self.agreement_date,
+            self.prior_case_no,
             self.rep_name,
             self.rep_relation,
             self.rep_qualification,
             self.arrears_period,
             self.confirmed_balance,
+            self.prior_monthly_amount,
+            self.proposed_monthly_amount,
+            self.increase_effective_date,
+            self.increase_grounds_edit,
             self.court_name,
         ):
             widget.textChanged.connect(lambda *_: self._refresh_conditional())
         self.agreed_payment_rule.textChanged.connect(lambda *_: self._refresh_conditional())
+        self.increase_reason_detail.textChanged.connect(lambda *_: self._refresh_conditional())
         self._refresh_conditional()
 
     def initializePage(self):
-        """Subscribe idempotently to party-page edits (minor plaintiff age/form)."""
+        """Subscribe idempotently to party-page edits (minor/adult plaintiff birth date)."""
         wizard = self.wizard()
         if wizard is not None and not getattr(self, "_party_form_wired", False):
             self._party_form_wired = True
@@ -312,11 +483,67 @@ class ChildSupportClaimPage(_TitledPage):
     # State accessors & payment ledger
     # ------------------------------------------------------------------ #
 
+    def get_claim_mode(self):
+        return self.claim_mode_combo.currentData()
+
+    def set_claim_mode(self, value):
+        idx = self.claim_mode_combo.findData(value)
+        self.claim_mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
+
+    def get_plaintiff_capacity(self):
+        return self.capacity_combo.currentData()
+
+    def set_plaintiff_capacity(self, value):
+        idx = self.capacity_combo.findData(value)
+        self.capacity_combo.setCurrentIndex(idx if idx >= 0 else 0)
+
+    def get_adult_hs_enrolled(self):
+        return {0: False, 1: True}.get(self.adult_hs_group.checkedId())
+
+    def get_adult_independent(self):
+        return {0: False, 1: True}.get(self.adult_indep_group.checkedId())
+
     def get_divorce_registered(self):
         return {0: False, 1: True}.get(self.divorce_reg_group.checkedId())
 
     def get_enforcement_basis(self):
         return self.enforcement_basis_combo.currentData()
+
+    def get_prior_instrument(self):
+        return self.prior_instrument_combo.currentData()
+
+    def get_increase_grounds(self):
+        return parse_increase_grounds(self.increase_grounds_edit.text())
+
+    def set_increase_grounds(self, grounds):
+        codes = parse_increase_grounds(grounds)
+        self.increase_grounds_edit.setText(",".join(codes))
+
+    def _on_ground_checkbox_toggled(self, *_args):
+        if self._syncing_grounds:
+            return
+        self._syncing_grounds = True
+        try:
+            selected = [
+                code
+                for code in INCREASE_GROUNDS
+                if self._increase_ground_checks[code].isChecked()
+            ]
+            self.increase_grounds_edit.setText(",".join(selected))
+        finally:
+            self._syncing_grounds = False
+        self._refresh_conditional()
+
+    def _on_grounds_text_changed(self, text):
+        if self._syncing_grounds:
+            return
+        self._syncing_grounds = True
+        try:
+            codes = set(parse_increase_grounds(text))
+            for code, cb in self._increase_ground_checks.items():
+                cb.setChecked(code in codes)
+        finally:
+            self._syncing_grounds = False
 
     def has_statutory_rep_input(self):
         if self.rep_confirmed.isChecked():
@@ -341,6 +568,8 @@ class ChildSupportClaimPage(_TitledPage):
         return False
 
     def get_statutory_rep_data(self, *, for_draft=False):
+        if not for_draft and self.get_plaintiff_capacity() != CAPACITY_MINOR:
+            return []
         if for_draft and not self.has_statutory_rep_input():
             return []
         if not for_draft and not self.rep_name.text().strip():
@@ -473,8 +702,42 @@ class ChildSupportClaimPage(_TitledPage):
         self._refresh_conditional()
 
     # ------------------------------------------------------------------ #
-    # Shared evaluation & Qt wizard completeness
+    # Conditional layout visibility & shared evaluation
     # ------------------------------------------------------------------ #
+
+    def _update_section_visibility(self):
+        mode = self.get_claim_mode()
+        capacity = self.get_plaintiff_capacity()
+        prior_inst = self.get_prior_instrument()
+
+        is_increase = mode == CLAIM_MODE_INCREASE
+        is_arrears = not is_increase  # arrears or None shows default arrears section or hides? Wait: show only when mode == arrears? Let's keep arrears visible when mode != increase or mode == arrears; better: show each section cleanly for its selected mode!
+        # Keep arrears_box visible only when mode == CLAIM_MODE_ARREARS; increase_box only when mode == CLAIM_MODE_INCREASE.
+        self.arrears_box.setVisible(mode == CLAIM_MODE_ARREARS)
+        self.increase_box.setVisible(is_increase)
+
+        self._enforcement_label.setVisible(not is_increase)
+        self.enforcement_basis_combo.setVisible(not is_increase)
+        self._prior_instrument_label.setVisible(is_increase)
+        self.prior_instrument_combo.setVisible(is_increase)
+        show_case_no = is_increase and prior_inst == PRIOR_INSTRUMENT_COURT
+        self._prior_case_no_label.setVisible(show_case_no)
+        self.prior_case_no.setVisible(show_case_no)
+
+        if is_increase:
+            self._divorce_reg_label.setText("是否已离婚(登记或裁判):")
+            self._divorce_date_label.setText("离婚登记/裁判生效日期:")
+        else:
+            self._divorce_reg_label.setText("是否已办理离婚登记:")
+            self._divorce_date_label.setText("离婚登记日期:")
+
+        show_adult_hs = capacity == CAPACITY_ADULT_HIGH_SCHOOL
+        self._hs_enrolled_label.setVisible(show_adult_hs)
+        self._hs_enrolled_row.setVisible(show_adult_hs)
+        self._adult_indep_label.setVisible(show_adult_hs)
+        self._adult_indep_row.setVisible(show_adult_hs)
+
+        self.rep_box.setVisible(capacity == CAPACITY_MINOR)
 
     def evaluate_current(self, *, require_court=False):
         wizard = self.wizard()
@@ -487,21 +750,31 @@ class ChildSupportClaimPage(_TitledPage):
             if widgets:
                 plaintiff_is_company = any(w["is_company"].isChecked() for w in widgets)
                 plaintiff_birth_date = widgets[0]["birth"].text().strip()
+        capacity = self.get_plaintiff_capacity()
         return evaluate_child_support_eligibility(
+            claim_mode=self.get_claim_mode(),
+            plaintiff_capacity=capacity,
             divorce_registered=self.get_divorce_registered(),
             divorce_reg_date=self.divorce_reg_date.text(),
             enforcement_basis=self.get_enforcement_basis(),
+            prior_instrument=self.get_prior_instrument(),
             plaintiff_count=plaintiff_count,
             plaintiff_is_company=plaintiff_is_company,
             plaintiff_birth_date=plaintiff_birth_date,
-            rep_name=self.rep_name.text(),
-            rep_relation=self.rep_relation.text(),
-            rep_qualification=self.rep_qualification.text(),
-            rep_confirmed=self.rep_confirmed.isChecked(),
+            adult_hs_enrolled=self.get_adult_hs_enrolled(),
+            adult_independent=self.get_adult_independent(),
+            rep_name=self.rep_name.text() if capacity == CAPACITY_MINOR else "",
+            rep_relation=self.rep_relation.text() if capacity == CAPACITY_MINOR else "",
+            rep_qualification=self.rep_qualification.text() if capacity == CAPACITY_MINOR else "",
+            rep_confirmed=bool(capacity == CAPACITY_MINOR and self.rep_confirmed.isChecked()),
             agreed_payment_rule=self.agreed_payment_rule.toPlainText(),
             arrears_period=self.arrears_period.text(),
             payment_rows=self.get_payment_rows(),
             confirmed_balance=self.confirmed_balance.text(),
+            prior_monthly_amount=self.prior_monthly_amount.text(),
+            proposed_monthly_amount=self.proposed_monthly_amount.text(),
+            increase_grounds=self.get_increase_grounds(),
+            increase_reason_detail=self.increase_reason_detail.toPlainText(),
             court_name=self.court_name.text(),
             require_court=require_court,
         )
@@ -518,6 +791,7 @@ class ChildSupportClaimPage(_TitledPage):
         return self._destination_issue()
 
     def _refresh_conditional(self):
+        self._update_section_visibility()
         eligibility = self.evaluate_current(require_court=False)
         issue = eligibility.reason if not eligibility.eligible else self._destination_issue()
         if issue:
@@ -540,6 +814,10 @@ class ChildSupportClaimPage(_TitledPage):
             _set_status(self.eligibility_hint, issue)
             if self.evaluate_current(require_court=False).eligible:
                 self.court_name.setFocus()
+            elif self.get_claim_mode() not in CLAIM_MODES:
+                self.claim_mode_combo.setFocus()
+            elif self.get_plaintiff_capacity() not in PLAINTIFF_CAPACITIES:
+                self.capacity_combo.setFocus()
             else:
                 self.divorce_reg_date.setFocus()
             return False

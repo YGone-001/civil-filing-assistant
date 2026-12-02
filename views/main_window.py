@@ -563,11 +563,17 @@ class LawsuitWizard(QWizard):
             self.divorce_claim_page.court_name.setText("北京市朝阳区人民法院")
 
         elif case_type == "child_support":
-            from utils.child_support_security import ENFORCEMENT_DIVORCE_AGREEMENT
+            from utils.child_support_security import (
+                CAPACITY_MINOR,
+                CLAIM_MODE_ARREARS,
+                ENFORCEMENT_DIVORCE_AGREEMENT,
+            )
 
             if self.party_page.plaintiff_widgets:
                 self.party_page.plaintiff_widgets[0]["birth"].setText("2019-06-01")
             page = self.child_support_claim_page
+            page.set_claim_mode(CLAIM_MODE_ARREARS)
+            page.set_plaintiff_capacity(CAPACITY_MINOR)
             page.divorce_reg_yes.setChecked(True)
             page.divorce_reg_date.setText("2023-10-15")
             page.agreement_date.setText("2023-10-15")

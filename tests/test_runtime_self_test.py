@@ -23,7 +23,7 @@ def test_packaged_self_test_covers_draft_and_labour_states(qapp, tmp_path):
     assert len(result["labour"]["states"]) == 9
     assert result["child_support"] == {
         "ok": True,
-        "schema_version": 11,
+        "schema_version": 12,
         "payment_rows": 2,
         "statutory_rep_confirmed": True,
         "route_to_evidence_ok": True,
