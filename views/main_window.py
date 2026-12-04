@@ -2,7 +2,7 @@
 # Purpose: Main application window integrating the Wizard
 # Encoding: UTF-8
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
@@ -44,6 +44,14 @@ class LawsuitWizard(QWizard):
         super().__init__()
         self.setObjectName("wizardBody")
         self.setWindowTitle("民事立案文书助手")
+        self.setWindowFlags(
+            (self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
+            | Qt.WindowType.WindowSystemMenuHint
+            | Qt.WindowType.WindowMinimizeButtonHint
+            | Qt.WindowType.WindowMaximizeButtonHint
+            | Qt.WindowType.WindowCloseButtonHint
+        )
+        self._window_controls_synced = False
         # A ~5:4 form-oriented ratio: wide enough for two-column form pages and
         # the case-selection list, tall enough to keep claim/fact pages readable
         # with minimal scrolling.
@@ -363,6 +371,24 @@ class LawsuitWizard(QWizard):
             return -1
 
         return super().nextId()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._ensure_window_controls()
+
+    def _ensure_window_controls(self):
+        # QWizard caps maximumSize to (524287, 524287) during show(), which
+        # causes Qt's Windows QPA backend to drop WS_MAXIMIZEBOX on the native
+        # frame. Restore unconstrained bounds and re-sync the native handle.
+        unbounded = QSize(16777215, 16777215)
+        self.setMaximumSize(unbounded)
+        handle = self.windowHandle()
+        if handle is not None:
+            handle.setMaximumSize(unbounded)
+            if not self._window_controls_synced:
+                handle.setFlag(Qt.WindowType.WindowMaximizeButtonHint, False)
+                handle.setFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+                self._window_controls_synced = True
 
     def set_finish_handler(self, handler):
         """Register the pre-accept export step supplied by the presenter."""

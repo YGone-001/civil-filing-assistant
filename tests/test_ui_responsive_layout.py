@@ -209,3 +209,27 @@ def test_radio_button_checked_state_preserves_size_hint_and_text_width(qapp):
             wizard.hide()
             wizard.deleteLater()
         qapp.setStyleSheet(prev_sheet)
+
+
+def test_wizard_title_bar_has_minimize_maximize_and_close_buttons(qapp):
+    from PySide6.QtCore import QSize, Qt
+
+    wizard, _ = make_wizard()
+    try:
+        flags = wizard.windowFlags()
+        assert bool(flags & Qt.WindowType.WindowMinimizeButtonHint)
+        assert bool(flags & Qt.WindowType.WindowMaximizeButtonHint)
+        assert bool(flags & Qt.WindowType.WindowCloseButtonHint)
+        assert not bool(flags & Qt.WindowType.WindowContextHelpButtonHint)
+
+        wizard.show()
+        qapp.processEvents()
+        expected_max = QSize(16777215, 16777215)
+        assert wizard.maximumSize() == expected_max
+
+        wizard.next()
+        qapp.processEvents()
+        assert wizard.maximumSize() == expected_max
+    finally:
+        wizard.hide()
+        wizard.deleteLater()
