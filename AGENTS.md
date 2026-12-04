@@ -114,5 +114,5 @@ git diff --check
 - Python 与依赖版本已固定：Python 3.12.10（`.python-version`）、PySide6 6.12.0、python-docx 1.2.0、PyInstaller 6.22.3、pytest 9.1.1；升级任一版本时必须同步 `.python-version`、`requirements*.txt` 与 CI，并重新执行全量测试和构建验证。
 - 当前产品仅支持 Windows，构建入口为 `build.bat`。macOS／Linux 打包、CI 和平台验收暂不纳入开发范围，只有产品所有者明确调整平台范围后才启动。
 - 项目已具备 Windows CI（GitHub Actions）、pytest 自动化测试套件（`tests/`）、本地加密草稿，以及提交信息、重复测试和法律模板治理元数据校验。当前没有数据库、自动更新或电子诉讼平台对接。
-- 输出目录默认为当前用户桌面；改变该行为时需同时更新 README、界面文案和测试。
+- 输出目录默认为当前用户桌面，并本地记住用户最近一次选择的有效自定义目录（支持一键恢复默认桌面）；改变该行为时需同时更新 README、界面文案和测试。
 - `test_samples/` 是本地生成样例，可能包含身份信息样式的内容，必须继续被忽略。

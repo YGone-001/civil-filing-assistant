@@ -20,6 +20,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from utils.preferences import (
+    clear_preferred_output_dir,
+    default_output_directory,
+    resolve_initial_output_dir,
+    save_preferred_output_dir,
+)
 from views.theme import (
     DOC_CARD,
     DOC_CARD_DESC,
@@ -92,8 +98,8 @@ class ExportPage(_TitledPage):
         # Ensure it acts as the final page
         self.setFinalPage(True)
 
-        # Default output directory: the current user's desktop.
-        self.output_dir = os.path.join(os.path.expanduser("~"), "Desktop")
+        # Default output directory: last chosen existing directory, or Desktop.
+        self.output_dir = resolve_initial_output_dir()
 
         layout = QVBoxLayout()
 
@@ -177,6 +183,13 @@ class ExportPage(_TitledPage):
         self.open_dir_btn.setAccessibleName("打开输出目录")
         self.open_dir_btn.clicked.connect(self.open_output_directory)
         dir_btn_layout.addWidget(self.open_dir_btn)
+
+        self.reset_dir_btn = QPushButton("恢复默认（桌面）")
+        self.reset_dir_btn.setObjectName(SECONDARY_BUTTON)
+        self.reset_dir_btn.setAccessibleName("恢复默认保存位置")
+        self.reset_dir_btn.setAccessibleDescription("将导出目录恢复为当前用户桌面")
+        self.reset_dir_btn.clicked.connect(self.reset_directory)
+        dir_btn_layout.addWidget(self.reset_dir_btn)
         dir_btn_layout.addStretch()
         dir_btn_widget = QWidget()
         dir_btn_widget.setLayout(dir_btn_layout)
@@ -285,6 +298,14 @@ class ExportPage(_TitledPage):
         if new_dir:
             self.output_dir = new_dir
             self.dir_label.setText(new_dir)
+            save_preferred_output_dir(new_dir)
+
+    def reset_directory(self):
+        """Reset output directory back to the user's Desktop and clear preference."""
+        desktop_dir = default_output_directory()
+        self.output_dir = desktop_dir
+        self.dir_label.setText(desktop_dir)
+        clear_preferred_output_dir()
 
     def show_export_result(self, target_dir, files):
         """Show where the latest successful export was written."""

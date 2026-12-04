@@ -132,6 +132,7 @@ civil-filing-assistant/
 │   ├── evidence_library.py     # 证据建议
 │   ├── facts_examples.py       # 事实理由范例
 │   ├── labor_security.py       # 劳动争议程序状态与准入
+│   ├── preferences.py          # 本地导出目录偏好持久化
 │   └── security_check.py       # 进程内敏感字段尽力清理
 ├── tests/                      # pytest 测试套件
 ├── tools/                      # 校验、签名与 EXE 冒烟脚本

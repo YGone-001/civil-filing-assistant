@@ -24,6 +24,12 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox  #
 from views import dialogs  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def isolated_preferences(monkeypatch, tmp_path):
+    """Isolate local UI preferences per test so host settings stay untouched."""
+    monkeypatch.setenv("CFA_PREFS_PATH", str(tmp_path / "preferences.json"))
+
+
 @pytest.fixture(scope="session")
 def qapp():
     """A single offscreen QApplication shared by all GUI tests."""
