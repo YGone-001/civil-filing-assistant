@@ -197,8 +197,21 @@ class DocumentGenerator:
         run2._element.rPr.rFonts.set(qn('w:eastAsia'), "FangSong_GB2312")
         run2.font.size = Pt(16)
 
+    @staticmethod
+    def _rep_plaintiff_names(rep, plaintiffs):
+        indices = getattr(rep, "plaintiff_indices", None)
+        if not indices:
+            indices = (getattr(rep, "plaintiff_index", 0),)
+        names = []
+        for idx in indices:
+            if 0 <= idx < len(plaintiffs):
+                name = (getattr(plaintiffs[idx], "name", "") or "").strip()
+                if name:
+                    names.append(name)
+        return names
+
     @classmethod
-    def format_statutory_rep_text(cls, rep, plaintiff_name=""):
+    def format_statutory_rep_text(cls, rep, plaintiff_names=""):
         """Return formatted statutory-representative text (without leading label)."""
         if rep is None:
             return ""
@@ -215,9 +228,13 @@ class DocumentGenerator:
             )
             if part
         ]
+        if isinstance(plaintiff_names, str):
+            resolved_names = [plaintiff_names.strip()] if plaintiff_names.strip() else []
+        else:
+            resolved_names = [str(n or "").strip() for n in (plaintiff_names or ()) if str(n or "").strip()]
+        p_name = "、".join(resolved_names)
         relation = (getattr(rep, "relation", "") or "").strip()
         if relation:
-            p_name = (plaintiff_name or "").strip()
             parts.append(f"系原告{p_name}之{relation}" if p_name else f"系原告之{relation}")
         basis = (getattr(rep, "qualification_basis", "") or "").strip()
         if basis:
@@ -238,20 +255,16 @@ class DocumentGenerator:
     def add_statutory_rep_blocks(self, reps, plaintiffs):
         """Render statutory-representative paragraphs right after the plaintiffs."""
         for rep in reps or ():
-            idx = getattr(rep, "plaintiff_index", 0)
-            p_name = (
-                getattr(plaintiffs[idx], "name", "")
-                if 0 <= idx < len(plaintiffs)
-                else ""
-            )
-            content = self.format_statutory_rep_text(rep, p_name)
+            p_names = self._rep_plaintiff_names(rep, plaintiffs)
+            content = self.format_statutory_rep_text(rep, p_names)
             if not content:
                 continue
+            label = "共同法定代理人：" if len(p_names) > 1 else "法定代理人："
             p = self.doc.add_paragraph()
             p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
             p.paragraph_format.line_spacing = Pt(28)
 
-            run1 = p.add_run("法定代理人：")
+            run1 = p.add_run(label)
             run1.font.name = "SimHei"
             run1._element.rPr.rFonts.set(qn('w:eastAsia'), "SimHei")
             run1.font.size = Pt(16)
@@ -454,20 +467,25 @@ class DocumentGenerator:
         self.add_facts(model.all_facts())
         self._add_gap(compact)
         self._add_appendix(model)
+        plaintiffs = model.party_manager.plaintiffs
         first_rep_name = ""
-        first_plaintiff_name = (
-            getattr(model.party_manager.plaintiffs[0], "name", "")
-            if model.party_manager.plaintiffs
-            else ""
-        )
+        rep_names_seen = []
         for rep in statutory_reps:
             if (getattr(rep, "name", "") or "").strip():
-                first_rep_name = (getattr(rep, "name", "") or "").strip()
-                break
+                if not first_rep_name:
+                    first_rep_name = (getattr(rep, "name", "") or "").strip()
+                for pname in self._rep_plaintiff_names(rep, plaintiffs):
+                    if pname not in rep_names_seen:
+                        rep_names_seen.append(pname)
+        signer_plaintiff_name = (
+            "、".join(rep_names_seen)
+            if rep_names_seen
+            else (getattr(plaintiffs[0], "name", "") if plaintiffs else "")
+        )
         self.add_footer(
             model.court_name,
             signature_gap=12 if compact else 28,
-            plaintiff_name=first_plaintiff_name,
+            plaintiff_name=signer_plaintiff_name,
             statutory_rep_name=first_rep_name,
         )
         self._add_pagination(self.doc)
@@ -560,11 +578,13 @@ class DocumentGenerator:
         self._add_gap(compact=True)
 
         entries = []
-        rep_by_plaintiff = {
-            getattr(rep, "plaintiff_index", 0): rep
-            for rep in (getattr(model, "statutory_representatives", ()) or ())
-            if (getattr(rep, "name", "") or "").strip()
-        }
+        rep_by_plaintiff = {}
+        for rep in getattr(model, "statutory_representatives", ()) or ():
+            if not (getattr(rep, "name", "") or "").strip():
+                continue
+            indices = getattr(rep, "plaintiff_indices", None) or (getattr(rep, "plaintiff_index", 0),)
+            for p_idx in indices:
+                rep_by_plaintiff[p_idx] = rep
         for role, members in (
             ("原告", model.party_manager.plaintiffs),
             ("被告", model.party_manager.defendants),
@@ -614,11 +634,17 @@ class DocumentGenerator:
                         addr = (getattr(rep, "address", "") or "").strip()
                         source_key = getattr(rep, "service_address_source", source_key)
                     rel_part = f"（{rep_rel}）" if rep_rel else ""
+                    rep_indices = getattr(rep, "plaintiff_indices", None) or (getattr(rep, "plaintiff_index", 0),)
+                    is_shared_multi = len(rep_indices) > 1 and len(model.party_manager.plaintiffs) > 1
+                    rep_title = "共同法定代理人" if is_shared_multi else "法定代理人"
                     note_text = (
-                        f"未成年原告由法定代理人{rep_name}{rel_part}代为接收并确认送达地址；"
+                        f"未成年原告由{rep_title}{rep_name}{rel_part}代为接收并确认送达地址；"
                         "如地址、电话变更，应及时书面告知人民法院。"
                     )
-                    confirm_text = f"确认人（未成年原告之法定代理人{rep_name}代为确认）："
+                    if is_shared_multi:
+                        confirm_text = f"确认人（各未成年原告之共同法定代理人{rep_name}代为确认）："
+                    else:
+                        confirm_text = f"确认人（未成年原告之法定代理人{rep_name}代为确认）："
                 source_text = SERVICE_ADDRESS_SOURCE_LABELS.get(
                     source_key,
                     SERVICE_ADDRESS_SOURCE_LABELS["unconfirmed"],

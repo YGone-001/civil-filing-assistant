@@ -237,6 +237,8 @@ def _fill_labor(view, model):
 
 
 def _fill_rental(view, model):
+    page = view.rental_claim_page
+    model.rental_role = page.get_rental_role() or "lessor"
     model.property_address = view.field("r_property_address")
     model.contract_date = view.field("r_contract_date")
     model.lease_start = view.field("r_lease_start")
@@ -248,13 +250,28 @@ def _fill_rental(view, model):
     model.arrears_amount = view.field("r_arrears_amount")
     model.late_fee = view.field("r_late_fee")
     model.demand_record = view.field("r_demand_record")
-    model.payment_status = view.rental_claim_page.get_payment_status()
+    model.payment_status = page.get_payment_status()
     model.defendant_obligations = view.field("r_defendant_obligations")
-    model.defendant_obligation_rows = view.rental_claim_page.get_obligation_rows()
+    model.defendant_obligation_rows = page.get_obligation_rows()
     model.termination_date = view.field("r_termination_date")
     model.court_name = view.field("r_court_name")
-    model.lease_status = view.rental_claim_page.get_lease_status()
-    model.property_returned = view.rental_claim_page.get_property_returned()
+    model.lease_status = page.get_lease_status()
+    model.property_returned = page.get_property_returned()
+    # Lessee fields (A2)
+    model.lessee_claims = page.get_lessee_claims()
+    model.deposit_paid = page.get_deposit_paid()
+    model.deposit_amount = view.field("r_deposit_amount")
+    model.deposit_pay_date = view.field("r_deposit_pay_date")
+    model.deposit_refund_status = page.get_deposit_refund_status()
+    model.deposit_deduction_note = view.field("r_deposit_deduction_note")
+    model.deposit_refund_amount = view.field("r_deposit_refund_amount")
+    model.prepaid_period = view.field("r_prepaid_period")
+    model.prepaid_refund_amount = view.field("r_prepaid_refund_amount")
+    model.premises_delivered = page.get_premises_delivered()
+    model.delivery_date = view.field("r_delivery_date")
+    model.undelivered_reason = view.field("r_undelivered_reason")
+    model.lessee_termination_basis = page.get_lessee_termination_basis()
+    model.lessee_termination_reason = view.field("r_lessee_termination_reason")
 
 
 def _fill_divorce(view, model):
@@ -296,9 +313,10 @@ def _fill_child_support(view, model):
     model.demand_record = view.field("cs_demand_record")
     model.court_name = view.field("cs_court_name")
     if model.plaintiff_capacity == CAPACITY_MINOR:
+        p_indices = tuple(range(max(1, len(model.party_manager.plaintiffs))))
         model.statutory_representatives = [
             StatutoryRepresentativeInfo(
-                plaintiff_index=row.get("plaintiff_index", 0),
+                plaintiff_indices=row.get("plaintiff_indices", p_indices),
                 name=row.get("name", ""),
                 gender=row.get("gender", ""),
                 birth_date=row.get("birth_date", ""),

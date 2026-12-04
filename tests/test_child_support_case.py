@@ -258,10 +258,10 @@ def test_scenario_5_existing_enforcement_basis_or_uncertain_blocks(
     assert len(list(Path(desktop).rglob("*.docx"))) == 0
 
 
-def test_v12_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
+def test_v13_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
     qapp, monkeypatch, tmp_path
 ):
-    """Encrypted DPAPI/storage draft roundtrip preserves child-support v12 fields."""
+    """Encrypted DPAPI/storage draft roundtrip preserves child-support v13 fields."""
     wizard, _, _ = _setup_valid_child_support_wizard(monkeypatch, tmp_path)
     page = wizard.child_support_claim_page
     page.set_payment_rows([
@@ -271,9 +271,9 @@ def test_v12_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
 
     payload = capture_draft(wizard, "evidence")
     document = schema.validate_document(payload)
-    assert document.schema_version == 12
+    assert document.schema_version == 13
 
-    draft_path = tmp_path / "child_support_v12.cfdraft"
+    draft_path = tmp_path / "child_support_v13.cfdraft"
     save_draft(str(draft_path), document)
 
     restored_doc = load_draft(str(draft_path))

@@ -61,6 +61,8 @@ def _loan_payload(**overrides):
         _strip_v11_fields(payload)
     elif payload["schema_version"] == 11:
         _strip_v12_fields(payload)
+    elif payload["schema_version"] == 12:
+        _strip_v13_fields(payload)
     return payload
 
 
@@ -79,6 +81,8 @@ def _rental_payload(**overrides):
         _strip_v11_fields(payload)
     elif payload["schema_version"] == 11:
         _strip_v12_fields(payload)
+    elif payload["schema_version"] == 12:
+        _strip_v13_fields(payload)
     return payload
 
 
@@ -91,6 +95,8 @@ def _child_support_payload(**overrides):
         _strip_v11_fields(payload)
     elif payload["schema_version"] == 11:
         _strip_v12_fields(payload)
+    elif payload["schema_version"] == 12:
+        _strip_v13_fields(payload)
     return payload
 
 
@@ -159,6 +165,19 @@ def _strip_v12_fields(payload):
             payload["fields"].pop(key, None)
         for key in schema._CHILD_SUPPORT_FLAGS_ADDED_IN_V12:
             payload["factual_flags"].pop(key, None)
+    return _strip_v13_fields(payload)
+
+
+def _strip_v13_fields(payload):
+    if payload.get("case_type") == "rental":
+        for key in schema._RENTAL_FIELDS_ADDED_IN_V13:
+            payload["fields"].pop(key, None)
+        for key in schema._RENTAL_FLAGS_ADDED_IN_V13:
+            payload["factual_flags"].pop(key, None)
+    for rep in payload.get("statutory_representatives") or ():
+        if isinstance(rep, dict) and "plaintiff_indices" in rep:
+            indices = rep.pop("plaintiff_indices")
+            rep["plaintiff_index"] = indices[0] if isinstance(indices, list) and indices else 0
     return payload
 
 
@@ -192,9 +211,8 @@ def test_v10_migration_adds_statutory_reps_and_support_payments():
         schema.validate_document(bad_payload)
 
 
-def _statutory_rep_record(**overrides):
+def _statutory_rep_record(*, legacy=False, **overrides):
     record = {
-        "plaintiff_index": 0,
         "name": "法定代理人（测试）",
         "gender": "女",
         "birth_date": "1990-01-01",
@@ -208,6 +226,10 @@ def _statutory_rep_record(**overrides):
         "service_address_source": "party_confirmed",
         "confirmed": True,
     }
+    if legacy:
+        record["plaintiff_index"] = 0
+    else:
+        record["plaintiff_indices"] = [0]
     record.update(overrides)
     return record
 
@@ -216,7 +238,7 @@ def test_v11_migration_adds_phase2_child_support_fields_as_unconfirmed():
     payload = _child_support_payload(schema_version=11)
     payload["fields"]["cs_confirmed_balance"] = "12000"
     payload["factual_flags"]["enforcement_basis"] = "divorce_registry_agreement"
-    payload["statutory_representatives"] = [_statutory_rep_record()]
+    payload["statutory_representatives"] = [_statutory_rep_record(legacy=True)]
 
     document = schema.validate_document(payload)
 
@@ -224,6 +246,8 @@ def test_v11_migration_adds_phase2_child_support_fields_as_unconfirmed():
     assert document.fields["cs_confirmed_balance"] == "12000"
     assert document.factual_flags["enforcement_basis"] == "divorce_registry_agreement"
     assert len(document.statutory_representatives) == 1
+    assert document.statutory_representatives[0]["plaintiff_indices"] == [0]
+    assert "plaintiff_index" not in document.statutory_representatives[0]
     for key in schema._CHILD_SUPPORT_FIELDS_ADDED_IN_V12:
         assert document.fields[key] == ""
     for key in schema._CHILD_SUPPORT_FLAGS_ADDED_IN_V12:
@@ -248,12 +272,41 @@ def test_v11_migration_adds_phase2_child_support_fields_as_unconfirmed():
         schema.validate_document(bad_amt_cs)
 
 
-def test_child_support_v12_validation_rules():
+def test_v12_to_v13_migration_for_rental_and_child_support():
+    rental_v12 = _rental_payload(schema_version=12)
+    doc_r = schema.validate_document(rental_v12)
+    assert doc_r.schema_version == schema.SCHEMA_VERSION
+    assert doc_r.factual_flags["rental_role"] is None
+    for key in schema._RENTAL_FIELDS_ADDED_IN_V13:
+        assert doc_r.fields[key] == ""
+    for key in schema._RENTAL_FLAGS_ADDED_IN_V13:
+        assert doc_r.factual_flags[key] is None
+
+    bad_rental = _rental_payload(schema_version=12)
+    bad_rental["factual_flags"]["rental_role"] = "lessor"
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_rental)
+
+    cs_v12 = _child_support_payload(schema_version=12)
+    cs_v12["parties"]["plaintiffs"] = [_party_record()]
+    cs_v12["statutory_representatives"] = [_statutory_rep_record(legacy=True)]
+    doc_cs = schema.validate_document(cs_v12)
+    assert doc_cs.statutory_representatives[0]["plaintiff_indices"] == [0]
+
+    bad_cs = _child_support_payload(schema_version=12)
+    bad_cs["statutory_representatives"] = [_statutory_rep_record()]
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_cs)
+
+
+def test_v13_child_support_and_rental_validation_rules():
     payload = _blank_payload("child_support")
-    payload["statutory_representatives"] = [_statutory_rep_record()]
+    payload["parties"]["plaintiffs"] = [_party_record(), _party_record(name="李四（测试）")]
+    payload["statutory_representatives"] = [_statutory_rep_record(plaintiff_indices=[0, 1])]
     payload["support_payments"] = [_repayment_record()]
     document = schema.validate_document(payload)
     assert len(document.statutory_representatives) == 1
+    assert document.statutory_representatives[0]["plaintiff_indices"] == [0, 1]
     assert len(document.support_payments) == 1
     assert schema.from_json_bytes(schema.to_json_bytes(document)) == document
 
@@ -269,8 +322,10 @@ def test_child_support_v12_validation_rules():
 
     # Bad fields inside statutory_representatives are rejected.
     for override in (
-        {"plaintiff_index": 1},
-        {"plaintiff_index": True},
+        {"plaintiff_indices": []},
+        {"plaintiff_indices": [1]},
+        {"plaintiff_indices": [0, 0]},
+        {"plaintiff_indices": [True]},
         {"confirmed": "yes"},
         {"service_address_source": "invented"},
     ):
@@ -289,6 +344,17 @@ def test_child_support_v12_validation_rules():
     bad_amt["support_payments"] = [_repayment_record(amount="abc")]
     with pytest.raises(DraftValidationError):
         schema.validate_document(bad_amt)
+
+    # Rental lessee claim token and numeric field validation.
+    bad_claims = _blank_payload("rental")
+    bad_claims["fields"]["r_lessee_claims"] = "deposit_refund,invented"
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_claims)
+
+    bad_deposit = _blank_payload("rental")
+    bad_deposit["fields"]["r_deposit_refund_amount"] = "not-a-number"
+    with pytest.raises(DraftValidationError):
+        schema.validate_document(bad_deposit)
 
 
 # --------------------------------------------------------------------------- #

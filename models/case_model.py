@@ -176,15 +176,15 @@ STATUTORY_REP_TEXT_LIMITS = {
     "address": 500,
     "service_address_source": 40,
 }
-STATUTORY_REP_KEYS = tuple(STATUTORY_REP_TEXT_LIMITS) + ("plaintiff_index", "confirmed")
+STATUTORY_REP_KEYS = tuple(STATUTORY_REP_TEXT_LIMITS) + ("plaintiff_indices", "confirmed")
 
 
 class StatutoryRepresentativeInfo:
-    """Statutory representative bound to a minor plaintiff (Civil Procedure Law Art. 60)."""
+    """Statutory representative bound to one or more minor plaintiffs (Civil Procedure Law Art. 60)."""
 
     def __init__(
         self,
-        plaintiff_index=0,
+        plaintiff_index=None,
         name="",
         gender="",
         birth_date="",
@@ -197,8 +197,16 @@ class StatutoryRepresentativeInfo:
         address="",
         service_address_source="unconfirmed",
         confirmed=False,
+        *,
+        plaintiff_indices=None,
     ):
-        self.plaintiff_index = plaintiff_index
+        if plaintiff_indices is not None:
+            normalized = tuple(dict.fromkeys(int(i) for i in plaintiff_indices))
+        elif plaintiff_index is not None:
+            normalized = (int(plaintiff_index),)
+        else:
+            normalized = (0,)
+        self.plaintiff_indices = normalized or (0,)
         self.name = name
         self.gender = gender
         self.birth_date = birth_date
@@ -211,6 +219,10 @@ class StatutoryRepresentativeInfo:
         self.address = address
         self.service_address_source = service_address_source
         self.confirmed = confirmed
+
+    @property
+    def plaintiff_index(self):
+        return self.plaintiff_indices[0] if self.plaintiff_indices else 0
 
 class PartyManager:
     def __init__(self):
@@ -617,6 +629,7 @@ class RentalCaseModel(CaseTemplate):
         super().__init__()
         self.case_type_name = "租赁合同纠纷"
 
+        self.rental_role = "lessor"
         self.property_address = ""
         self.contract_date = ""
         self.lease_start = ""
@@ -635,6 +648,34 @@ class RentalCaseModel(CaseTemplate):
         self.lease_status = None
         self.termination_date = ""
         self.property_returned = None
+        # Lessee-specific fields (A2)
+        self.lessee_claims = ()
+        self.deposit_paid = None
+        self.deposit_amount = ""
+        self.deposit_pay_date = ""
+        self.deposit_refund_status = None
+        self.deposit_deduction_note = ""
+        self.deposit_refund_amount = ""
+        self.prepaid_period = ""
+        self.prepaid_refund_amount = ""
+        self.premises_delivered = None
+        self.delivery_date = ""
+        self.undelivered_reason = ""
+        self.lessee_termination_basis = None
+        self.lessee_termination_reason = ""
+
+    @staticmethod
+    def _lessee_money_text(raw, field_name):
+        text = (raw or "").strip()
+        if not text:
+            return ""
+        try:
+            value = _to_decimal(text, field_name)
+        except CalculationError:
+            return text
+        if value is None:
+            return text
+        return _format_money(value)
 
     def _multiple_defendants(self):
         """True when more than one named defendant is present in the model."""
@@ -678,6 +719,8 @@ class RentalCaseModel(CaseTemplate):
         return "".join(structured) or text
 
     def render_claims(self):
+        if self.rental_role == "lessee":
+            return self._render_lessee_claims()
         claims = []
         multiple = self._multiple_defendants()
         if self.lease_status == "request_termination":
@@ -726,7 +769,166 @@ class RentalCaseModel(CaseTemplate):
         )
         return claims
 
+    def _render_lessee_claims(self):
+        from utils.rental_security import (
+            LESSEE_CLAIM_DELIVERY,
+            LESSEE_CLAIM_DEPOSIT,
+            LESSEE_CLAIM_PREPAID,
+            LESSEE_CLAIM_TERMINATION,
+            LESSEE_TERM_MUTUAL,
+            parse_lessee_claims,
+        )
+
+        claims = []
+        multiple = self._multiple_defendants()
+        counterpart = "各被告" if multiple else "被告"
+        payer = "负有返还义务的被告" if multiple else "被告"
+        deliverer = "负有交付义务的被告" if multiple else "被告"
+        selected = parse_lessee_claims(self.lessee_claims)
+
+        if LESSEE_CLAIM_TERMINATION in selected:
+            if self.lessee_termination_basis == LESSEE_TERM_MUTUAL:
+                claims.append(
+                    f"确认原告与{counterpart}之间关于{self.property_address}的房屋租赁合同已解除；"
+                )
+            else:
+                claims.append(
+                    f"判令解除原告与{counterpart}之间关于{self.property_address}的房屋租赁合同；"
+                )
+
+        if LESSEE_CLAIM_DELIVERY in selected:
+            claims.append(
+                f"判令{deliverer}向原告交付位于{self.property_address}的约定房屋；"
+            )
+
+        if LESSEE_CLAIM_DEPOSIT in selected:
+            dep_str = self._lessee_money_text(self.deposit_refund_amount, "押金退还金额")
+            claims.append(
+                f"判令{payer}向原告退还租赁押金人民币 {dep_str} 元；"
+            )
+
+        if LESSEE_CLAIM_PREPAID in selected:
+            pre_str = self._lessee_money_text(self.prepaid_refund_amount, "预付租金退还金额")
+            period = (self.prepaid_period or "").strip()
+            period_part = f"（{period}）" if period else ""
+            claims.append(
+                f"判令{payer}向原告退还预付未到期剩余租金人民币 {pre_str} 元{period_part}；"
+            )
+
+        claims.append(
+            "本案诉讼费由被告方承担。" if multiple else "本案诉讼费由被告承担。"
+        )
+        return claims
+
+    def _render_lessee_facts(self):
+        from utils.rental_security import (
+            DEPOSIT_REFUND_PARTIAL,
+            DEPOSIT_REFUND_UNPAID,
+            LESSEE_CLAIM_DEPOSIT,
+            LESSEE_CLAIM_PREPAID,
+            LESSEE_TERM_ACTIVE,
+            LESSEE_TERM_BREACH_REQUEST,
+            LESSEE_TERM_EXPIRED,
+            LESSEE_TERM_MUTUAL,
+            parse_lessee_claims,
+        )
+
+        multiple = self._multiple_defendants()
+        subject = "被告方" if multiple else "被告"
+        selected = parse_lessee_claims(self.lessee_claims)
+
+        if multiple:
+            fact_str = (
+                f"原告（承租人）与各被告于{self.contract_date}签订《房屋租赁合同》，"
+                f"约定原告承租位于{self.property_address}的房屋，"
+                f"租赁期限自{self.lease_start}至{self.lease_end}，"
+                f"月租金{self.monthly_rent}元，租金支付方式为{self.payment_cycle}。"
+            )
+            obligation = self._defendant_obligation_text()
+            if obligation:
+                fact_str += f"各被告的签约身份及责任承担如下：{obligation}"
+            else:
+                fact_str += "各被告的具体签约身份及责任承担以租赁合同和证据为准。"
+        else:
+            fact_str = (
+                f"原告（承租人）与被告（出租人）于{self.contract_date}签订《房屋租赁合同》，"
+                f"约定原告承租位于{self.property_address}的房屋，"
+                f"租赁期限自{self.lease_start}至{self.lease_end}，"
+                f"月租金{self.monthly_rent}元，租金支付方式为{self.payment_cycle}。"
+            )
+
+        if self.deposit_paid is True:
+            dep_total = self._lessee_money_text(self.deposit_amount, "原支付押金金额")
+            pay_date = (self.deposit_pay_date or "").strip()
+            date_part = f"于{pay_date}" if pay_date else ""
+            fact_str += f"合同签订后，原告已{date_part}向{subject}支付租赁押金人民币{dep_total}元。"
+
+        if self.premises_delivered is False:
+            reason = (self.undelivered_reason or "").strip().rstrip("。；;")
+            reason_part = f"（相关情况：{reason}）" if reason else ""
+            fact_str += f"此后，{subject}未按约向原告交付案涉房屋{reason_part}。"
+        elif self.premises_delivered is True:
+            d_date = (self.delivery_date or "").strip()
+            date_part = f"于{d_date}" if d_date else ""
+            fact_str += f"案涉房屋已{date_part}交付原告使用。"
+
+        term_reason = (self.lessee_termination_reason or "").strip().rstrip("。；;")
+        term_date = (self.termination_date or "").strip()
+        if self.lessee_termination_basis == LESSEE_TERM_EXPIRED:
+            fact_str += "现租赁期限已届满，双方不再续租。"
+        elif self.lessee_termination_basis == LESSEE_TERM_MUTUAL:
+            date_part = f"于{term_date}" if term_date else ""
+            reason_part = f"（解除原因：{term_reason}）" if term_reason else ""
+            fact_str += f"双方租赁合同已{date_part}协商或书面通知解除{reason_part}。"
+        elif self.lessee_termination_basis == LESSEE_TERM_BREACH_REQUEST:
+            reason_part = f"因{term_reason}，" if term_reason else "因出租人违约，"
+            fact_str += f"履行期间，{reason_part}原告依法请求解除双方租赁合同。"
+        elif self.lessee_termination_basis == LESSEE_TERM_ACTIVE:
+            fact_str += "目前双方租赁合同仍在存续期间。"
+
+        if self.property_returned is True:
+            fact_str += f"原告已将案涉房屋交还{subject}。"
+        elif self.property_returned is False and self.premises_delivered is True:
+            fact_str += "案涉房屋目前尚未办理交还。"
+
+        if LESSEE_CLAIM_DEPOSIT in selected:
+            dep_bal = self._lessee_money_text(self.deposit_refund_amount, "押金退还余额")
+            if self.deposit_refund_status == DEPOSIT_REFUND_UNPAID:
+                fact_str += f"{subject}至今未向原告退还上述押金，尚欠应退押金人民币{dep_bal}元。"
+            elif self.deposit_refund_status == DEPOSIT_REFUND_PARTIAL:
+                note = (self.deposit_deduction_note or "").strip().rstrip("。；;")
+                note_part = f"（已退／扣减情况：{note}）" if note else ""
+                fact_str += (
+                    f"{subject}已退还部分押金或存在费用扣减{note_part}，"
+                    f"扣除后尚欠原告应退押金余额人民币{dep_bal}元（具体以双方对账结算及凭证为准）。"
+                )
+            else:
+                fact_str += (
+                    f"关于押金退还及扣减明细以双方对账和证据为准，"
+                    f"原告确认主张退还押金人民币{dep_bal}元。"
+                )
+
+        if LESSEE_CLAIM_PREPAID in selected:
+            pre_bal = self._lessee_money_text(self.prepaid_refund_amount, "预付租金退还金额")
+            period = (self.prepaid_period or "").strip()
+            period_part = f"对应“{period}”的" if period else ""
+            fact_str += (
+                f"此外，因合同终止／未能按约履行，{period_part}预付未到期剩余租金人民币{pre_bal}元应由{subject}予以退还"
+                "（具体以实际履行天数及双方结算凭证为准）。"
+            )
+
+        demand = (self.demand_record or "").strip()
+        if demand:
+            if demand[-1] not in "。！？.!?":
+                demand += "。"
+            fact_str += f"原告曾就退还押金／预付租金或履行事宜与{subject}沟通催告，情况如下：{demand}"
+
+        fact_str += "综上，为维护原告合法权益，特诉至贵院，请依法支持原告的诉讼请求。"
+        return fact_str
+
     def render_facts(self):
+        if self.rental_role == "lessee":
+            return self._render_lessee_facts()
         multiple = self._multiple_defendants()
         if multiple:
             fact_str = (
@@ -1310,13 +1512,22 @@ class ChildSupportCaseModel(CaseTemplate):
     def _is_adult_high_school(self):
         return self.plaintiff_capacity == "adult_high_school"
 
+    def _is_multi_minor(self):
+        return (
+            not self._is_adult_high_school()
+            and len(self.party_manager.plaintiffs) > 1
+        )
+
     def _support_endpoint_phrase(self):
         if self._is_adult_high_school():
             return "至原告高中阶段学历教育毕业或能够独立生活时止"
+        if self._is_multi_minor():
+            return "至各未成年原告年满18周岁止"
         return "至原告年满18周岁止"
 
     def render_claims(self):
         defendant_ref = "被告" if len(self.party_manager.defendants) <= 1 else "被告方"
+        plaintiff_ref = "各原告" if self._is_multi_minor() else "原告"
         if self.claim_mode == "increase_standard":
             eff = (self.increase_effective_date or "").strip() or "本案起诉之日"
             eff_clause = eff if eff.startswith("自") else f"自{eff}"
@@ -1332,18 +1543,18 @@ class ChildSupportCaseModel(CaseTemplate):
             if prior_val is not None and prior_val > 0:
                 prior_str = _format_money(prior_val)
                 primary_claim = (
-                    f"判令{defendant_ref}{eff_clause}每月支付原告抚养费由原人民币{prior_str}元"
+                    f"判令{defendant_ref}{eff_clause}每月支付{plaintiff_ref}抚养费由原人民币{prior_str}元"
                     f"增加至人民币{proposed_str}元，{endpoint}；"
                 )
             else:
                 primary_claim = (
-                    f"判令{defendant_ref}{eff_clause}每月向原告支付抚养费人民币{proposed_str}元，"
+                    f"判令{defendant_ref}{eff_clause}每月向{plaintiff_ref}支付抚养费人民币{proposed_str}元，"
                     f"{endpoint}；"
                 )
         else:
             period = (self.arrears_period or "").strip()
             amount = self._formatted_balance()
-            primary_claim = f"判令{defendant_ref}向原告支付{period}期间已到期未付的抚养费人民币{amount}元；"
+            primary_claim = f"判令{defendant_ref}向{plaintiff_ref}支付{period}期间已到期未付的抚养费人民币{amount}元；"
 
         claims = [
             primary_claim,
@@ -1361,7 +1572,18 @@ class ChildSupportCaseModel(CaseTemplate):
                 "虽已年满18周岁，但现仍尚在校接受高中及其以下学历教育（附在读／学籍证明），"
                 "非因主观原因不能独立生活（参见《最高人民法院关于适用〈中华人民共和国民法典〉婚姻家庭编的解释（一）》第四十一条）。"
             )
-        base = f"原告{plaintiff_name}{birth_part}系原告父母婚姻关系存续期间所生未成年子女。"
+        if self._is_multi_minor():
+            items = []
+            for party in self.party_manager.plaintiffs:
+                b = (party.birth_date or "").strip()
+                bp = f"（于{b}出生）" if b else ""
+                items.append(f"原告{party.name}{bp}")
+            base = (
+                f"{'、'.join(items)}系原告父母婚姻关系存续期间所生的"
+                f"{len(self.party_manager.plaintiffs)}名未成年子女。"
+            )
+        else:
+            base = f"原告{plaintiff_name}{birth_part}系原告父母婚姻关系存续期间所生未成年子女。"
         if self.claim_mode != "increase_standard":
             base += f"原告父母已于{reg_date}办理离婚登记{agr_part}。"
         return base
@@ -1387,6 +1609,7 @@ class ChildSupportCaseModel(CaseTemplate):
         )
         defendant_ref = "被告" if len(self.party_manager.defendants) <= 1 else "各被告"
         is_adult_hs = self._is_adult_high_school()
+        is_multi_minor = self._is_multi_minor()
 
         rep_desc = ""
         if not is_adult_hs and self.statutory_representatives:
@@ -1395,9 +1618,14 @@ class ChildSupportCaseModel(CaseTemplate):
             rep_rel = (getattr(rep, "relation", "") or "").strip()
             rep_basis = (getattr(rep, "qualification_basis", "") or "").strip()
             if rep_name:
-                rel_part = f"（系原告之{rep_rel}）" if rep_rel else ""
-                basis_part = f"（代理资格依据：{rep_basis}）" if rep_basis else ""
-                rep_desc = f"原告现由法定代理人{rep_name}{rel_part}代为提起诉讼{basis_part}。"
+                if is_multi_minor:
+                    rel_part = f"（系各未成年原告之{rep_rel}）" if rep_rel else ""
+                    basis_part = f"（代理资格依据：{rep_basis}）" if rep_basis else ""
+                    rep_desc = f"各未成年原告现由共同法定代理人{rep_name}{rel_part}代为共同提起诉讼{basis_part}。"
+                else:
+                    rel_part = f"（系原告之{rep_rel}）" if rep_rel else ""
+                    basis_part = f"（代理资格依据：{rep_basis}）" if rep_basis else ""
+                    rep_desc = f"原告现由法定代理人{rep_name}{rel_part}代为提起诉讼{basis_part}。"
 
         reg_date = (self.divorce_reg_date or "").strip()
         agr_date = (self.agreement_date or "").strip()

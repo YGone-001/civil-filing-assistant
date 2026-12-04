@@ -138,11 +138,51 @@ class MainPresenter:
                 return self.FINISH_VALIDATION_FAILED
 
         if case_type == "rental":
-            issue, _, _ = rental_obligation_issue(
-                model.defendant_obligation_rows, model.defendant_obligations
+            from utils.rental_security import evaluate_rental_eligibility
+
+            r_page = self.view.rental_claim_page
+            r_eligibility = evaluate_rental_eligibility(
+                rental_role=r_page.get_rental_role(),
+                property_address=model.property_address,
+                contract_date=model.contract_date,
+                lease_start=model.lease_start,
+                lease_end=model.lease_end,
+                monthly_rent=model.monthly_rent,
+                payment_cycle=model.payment_cycle,
+                arrears_start=model.arrears_start,
+                arrears_end=model.arrears_end,
+                arrears_amount=model.arrears_amount,
+                payment_status=model.payment_status,
+                lease_status=model.lease_status,
+                termination_date=model.termination_date,
+                property_returned=model.property_returned,
+                lessee_claims=model.lessee_claims,
+                deposit_paid=model.deposit_paid,
+                deposit_amount=model.deposit_amount,
+                deposit_pay_date=model.deposit_pay_date,
+                deposit_refund_status=model.deposit_refund_status,
+                deposit_deduction_note=model.deposit_deduction_note,
+                deposit_refund_amount=model.deposit_refund_amount,
+                prepaid_period=model.prepaid_period,
+                prepaid_refund_amount=model.prepaid_refund_amount,
+                premises_delivered=model.premises_delivered,
+                delivery_date=model.delivery_date,
+                undelivered_reason=model.undelivered_reason,
+                premises_returned=model.property_returned,
+                lessee_termination_basis=model.lessee_termination_basis,
+                lessee_termination_reason=model.lessee_termination_reason,
+                defendant_obligation_rows=model.defendant_obligation_rows,
+                defendant_obligations=model.defendant_obligations,
+                court_name=model.court_name,
+                require_required_fields=True,
+                require_court=True,
             )
-            if issue:
-                dialogs.warning(self.view, "尚不能生成起诉状", f"{issue}\n本次未导出任何文件。")
+            if not r_eligibility.eligible:
+                dialogs.warning(
+                    self.view,
+                    "尚不能生成起诉状",
+                    f"{r_eligibility.reason}\n本次未导出任何文件。",
+                )
                 return self.FINISH_VALIDATION_FAILED
 
         if case_type == "labor":
@@ -211,6 +251,9 @@ class MainPresenter:
                 if plaintiff_widgets
                 else ""
             )
+            plaintiff_birth_dates = [
+                card["birth"].text().strip() for card in plaintiff_widgets
+            ]
             capacity = cs_page.get_plaintiff_capacity()
             rep_rows = (
                 cs_page.get_statutory_rep_data(for_draft=True)
@@ -228,6 +271,7 @@ class MainPresenter:
                 plaintiff_count=plaintiff_count,
                 plaintiff_is_company=plaintiff_is_company,
                 plaintiff_birth_date=plaintiff_birth_date,
+                plaintiff_birth_dates=plaintiff_birth_dates,
                 adult_hs_enrolled=model.adult_hs_enrolled,
                 adult_independent=model.adult_independent,
                 rep_name=rep.get("name", ""),

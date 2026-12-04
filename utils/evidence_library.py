@@ -21,6 +21,7 @@ class EvidenceLibrary:
         case_type,
         *,
         include_child_support=False,
+        rental_role="lessor",
         child_support_mode="arrears",
         child_support_adult_hs=False,
     ):
@@ -44,6 +45,13 @@ class EvidenceLibrary:
                 ("催缴通知书及送达证据", "证明已履行催告义务及送达事实。"),
             ]
         if case_type == "rental":
+            if rental_role == "lessee":
+                return [
+                    ("房屋租赁合同/续租协议", "证明租赁关系、租期、月租金及押金、交付和退还约定。"),
+                    ("押金及租金支付凭证（银行转账/收据/微信记录）", "证明承租人已实际支付押金及各期租金的时间与金额。"),
+                    ("交房/退房交接确认材料（交接单/照片/水电结清凭证）", "证明房屋交付状况、已腾退交还及水电物业结清情况（或未交房事实）。"),
+                    ("退租协商/解除通知及催退证据（聊天记录/函件/快递单）", "证明合同解除或终止时间及已向出租人催告退还押金／预付租金。"),
+                ]
             return [
                 ("房屋租赁合同/续租协议", "证明租赁关系、租金标准、租期及双方权利义务。"),
                 ("房屋权属证明/出租授权材料", "证明原告有权出租房屋并主张租金。"),

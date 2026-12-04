@@ -210,6 +210,11 @@ class EvidencePage(_TitledPage):
                 case_type,
                 include_child_support=self._include_divorce_child_support_evidence(),
             )
+        if case_type == "rental":
+            wizard = self.wizard()
+            page = getattr(wizard, "rental_claim_page", None) if wizard is not None else None
+            role = (page.get_rental_role() if page is not None else None) or "lessor"
+            return EvidenceLibrary.get_default_evidence(case_type, rental_role=role)
         if case_type == "child_support":
             wizard = self.wizard()
             page = getattr(wizard, "child_support_claim_page", None) if wizard is not None else None

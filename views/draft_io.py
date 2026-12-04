@@ -86,9 +86,14 @@ INITIAL_FLAG_VALUES = {
     "labor_role": None,
     "labor_delay_exception": None,
     "is_no_contract": None,
+    "rental_role": None,
     "lease_status": None,
     "property_returned": None,
     "payment_status": None,
+    "lessee_deposit_paid": None,
+    "lessee_deposit_refund_status": None,
+    "lessee_premises_delivered": None,
+    "lessee_termination_basis": None,
     "divorce_registered": None,
     "enforcement_basis": None,
     "cs_claim_mode": None,
@@ -346,9 +351,14 @@ def _capture_flags(page, case_type):
         }
     if case_type == "rental":
         return {
+            "rental_role": page.get_rental_role(),
             "lease_status": page.get_lease_status(),
             "property_returned": page.get_property_returned(),
             "payment_status": page.get_payment_status(),
+            "lessee_deposit_paid": page.get_deposit_paid(),
+            "lessee_deposit_refund_status": page.get_deposit_refund_status(),
+            "lessee_premises_delivered": page.get_premises_delivered(),
+            "lessee_termination_basis": page.get_lessee_termination_basis(),
         }
     if case_type == "child_support":
         return {
@@ -548,6 +558,11 @@ def _apply_flags(page, document):
             flags["is_no_contract"],
         )
     elif case_type == "rental":
+        role_index = page.rental_role_combo.findData(flags["rental_role"])
+        if flags["rental_role"] is not None and role_index < 0:
+            raise AssertionError("草稿中的原告身份不在当前支持范围内。")
+        page.rental_role_combo.setCurrentIndex(role_index if role_index >= 0 else 0)
+
         index = page.lease_status_combo.findData(flags["lease_status"])
         if flags["lease_status"] is not None and index < 0:
             raise AssertionError("草稿中的合同状态不在当前支持范围内。")
@@ -561,6 +576,33 @@ def _apply_flags(page, document):
             raise AssertionError("草稿中的租金支付情况不在当前支持范围内。")
         page.payment_status_combo.setCurrentIndex(
             payment_index if payment_index >= 0 else 0
+        )
+
+        _set_tri_state(
+            page.deposit_paid_yes, page.deposit_paid_no, page.deposit_paid_unknown,
+            flags["lessee_deposit_paid"],
+        )
+        dep_status_index = page.deposit_refund_status_combo.findData(
+            flags["lessee_deposit_refund_status"]
+        )
+        if flags["lessee_deposit_refund_status"] is not None and dep_status_index < 0:
+            raise AssertionError("草稿中的押金退还状态不在当前支持范围内。")
+        page.deposit_refund_status_combo.setCurrentIndex(
+            dep_status_index if dep_status_index >= 0 else 0
+        )
+        _set_tri_state(
+            page.premises_delivered_yes,
+            page.premises_delivered_no,
+            page.premises_delivered_unknown,
+            flags["lessee_premises_delivered"],
+        )
+        term_index = page.lessee_term_basis_combo.findData(
+            flags["lessee_termination_basis"]
+        )
+        if flags["lessee_termination_basis"] is not None and term_index < 0:
+            raise AssertionError("草稿中的承租人合同终止状态不在当前支持范围内。")
+        page.lessee_term_basis_combo.setCurrentIndex(
+            term_index if term_index >= 0 else 0
         )
     elif case_type == "child_support":
         mode_index = page.claim_mode_combo.findData(flags["cs_claim_mode"])

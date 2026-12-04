@@ -36,11 +36,11 @@ def _party_blocks(model, plaintiff_label="原告", defendant_label="被告",
         )
 
     for rep in getattr(model, "statutory_representatives", ()) or ():
-        idx = getattr(rep, "plaintiff_index", 0)
-        p_name = getattr(plaintiffs[idx], "name", "") if 0 <= idx < len(plaintiffs) else ""
-        rep_text = DocumentGenerator.format_statutory_rep_text(rep, p_name)
+        p_names = DocumentGenerator._rep_plaintiff_names(rep, plaintiffs)
+        rep_text = DocumentGenerator.format_statutory_rep_text(rep, p_names)
         if rep_text:
-            blocks.append(("法定代理人", rep_text))
+            rep_label = "共同法定代理人" if len(p_names) > 1 else "法定代理人"
+            blocks.append((rep_label, rep_text))
 
     agent_text = DocumentGenerator.format_agent_text(getattr(model, "agent", None))
     if agent_text:
@@ -66,12 +66,20 @@ def _appendix_text(model, copy_label="本状"):
 
 def _statutory_footer_names(model):
     reps = getattr(model, "statutory_representatives", ()) or ()
+    plaintiffs = model.party_manager.plaintiffs
+    first_rep_name = ""
+    rep_names_seen = []
     for rep in reps:
         rep_name = (getattr(rep, "name", "") or "").strip()
         if rep_name:
-            plaintiffs = model.party_manager.plaintiffs
-            p_name = getattr(plaintiffs[0], "name", "") if plaintiffs else ""
-            return p_name, rep_name
+            if not first_rep_name:
+                first_rep_name = rep_name
+            for name in DocumentGenerator._rep_plaintiff_names(rep, plaintiffs):
+                if name not in rep_names_seen:
+                    rep_names_seen.append(name)
+    if first_rep_name:
+        signer = "、".join(rep_names_seen) if rep_names_seen else (getattr(plaintiffs[0], "name", "") if plaintiffs else "")
+        return signer, first_rep_name
     return "", ""
 
 

@@ -79,8 +79,8 @@ def _labour_states():
     }
 
 
-def _child_support_v12_roundtrip(path):
-    """Save a fictional child-support v12 draft, reload it and verify route replay."""
+def _child_support_v13_roundtrip(path):
+    """Save a fictional child-support v13 draft, reload it and verify route replay."""
     from utils.child_support_security import CAPACITY_MINOR, CLAIM_MODE_ARREARS
 
     wizard = LawsuitWizard()
@@ -188,7 +188,7 @@ def run_packaged_self_test(output_path):
         results["labour"] = {"ok": False, "error": type(exc).__name__}
 
     try:
-        results["child_support"] = _child_support_v12_roundtrip(
+        results["child_support"] = _child_support_v13_roundtrip(
             os.path.join(os.path.dirname(output_path), "self-test-child-support.cfdraft")
         )
     except Exception as exc:  # noqa: BLE001

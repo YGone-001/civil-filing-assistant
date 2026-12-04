@@ -24,8 +24,8 @@ from views.draft_io import capture_draft, has_meaningful_session
         (
             "rental",
             "rental_claim_page",
-            "展开租赁专项费用核对提示",
-            "收起租赁专项费用核对提示",
+            "展开租赁专项费用与承租人核对提示",
+            "收起租赁专项费用与承租人核对提示",
             (
                 "代垫水电、燃气、物业等费用",
                 "不定期租赁",
@@ -33,7 +33,7 @@ from views.draft_io import capture_draft, has_meaningful_session
                 "正常损耗",
                 "2026 年 12 月 2 日",
             ),
-            "租赁专项费用核对提示",
+            "租赁专项费用与承租人核对提示",
         ),
         (
             "divorce",
@@ -128,7 +128,7 @@ def test_civil_pages_show_preservation_fee_anti_duplication_hint(qapp, page_attr
     assert "《诉讼费用交纳办法》第10、14、29条" in hint_text
 
 
-def test_labor_page_omits_civil_preservation_fee_hint_and_schema_is_v12(qapp):
+def test_labor_page_omits_civil_preservation_fee_hint_and_schema_is_v13(qapp):
     wizard, _ = make_wizard()
     assert "财产保全申请费" not in wizard.labor_claim_page.supplement_hint.text()
-    assert SCHEMA_VERSION == 12
+    assert SCHEMA_VERSION == 13

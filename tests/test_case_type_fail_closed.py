@@ -59,10 +59,16 @@ def _fake_view(case_type):
             get_delay_exception=lambda: None,
         ),
         rental_claim_page=SimpleNamespace(
+            get_rental_role=lambda: "lessor",
             get_obligation_rows=lambda: [],
             get_lease_status=lambda: None,
             get_property_returned=lambda: None,
             get_payment_status=lambda: None,
+            get_lessee_claims=lambda: (),
+            get_deposit_paid=lambda: None,
+            get_deposit_refund_status=lambda: None,
+            get_premises_delivered=lambda: None,
+            get_lessee_termination_basis=lambda: None,
         ),
         child_support_claim_page=SimpleNamespace(
             get_claim_mode=lambda: None,

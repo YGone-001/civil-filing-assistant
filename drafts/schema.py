@@ -58,6 +58,7 @@ from utils.child_support_security import (
     CLAIM_MODES,
     ENFORCEMENT_BASIS_TYPES,
     INCREASE_GROUNDS,
+    MAX_MINOR_PLAINTIFFS,
     PLAINTIFF_CAPACITIES,
     PRIOR_INSTRUMENT_TYPES,
 )
@@ -66,9 +67,15 @@ from utils.labor_security import (
     LABOR_REFUSAL_GROUNDS,
     LABOR_ROLES,
 )
+from utils.rental_security import (
+    DEPOSIT_REFUND_STATUSES,
+    LESSEE_CLAIMS,
+    LESSEE_TERMINATION_BASES,
+    RENTAL_ROLES,
+)
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -190,6 +197,8 @@ TRI_STATE_FLAGS = (
     "labor_delay_exception",
     "is_no_contract",
     "property_returned",
+    "lessee_deposit_paid",
+    "lessee_premises_delivered",
     "divorce_registered",
     "cs_adult_hs_enrolled",
     "cs_adult_independent",
@@ -202,8 +211,11 @@ STRING_FLAGS = (
     "labor_procedure",
     "labor_refusal_ground",
     "labor_role",
+    "rental_role",
     "lease_status",
     "payment_status",
+    "lessee_deposit_refund_status",
+    "lessee_termination_basis",
     "enforcement_basis",
     "cs_claim_mode",
     "cs_plaintiff_capacity",
@@ -215,8 +227,11 @@ STRING_FLAG_VALUES = {
     "labor_procedure": LABOR_PROCEDURES,
     "labor_refusal_ground": LABOR_REFUSAL_GROUNDS,
     "labor_role": LABOR_ROLES,
+    "rental_role": RENTAL_ROLES,
     "lease_status": RENTAL_LEASE_STATUSES,
     "payment_status": RENTAL_PAYMENT_STATUSES,
+    "lessee_deposit_refund_status": DEPOSIT_REFUND_STATUSES,
+    "lessee_termination_basis": LESSEE_TERMINATION_BASES,
     "enforcement_basis": ENFORCEMENT_BASIS_TYPES,
     "cs_claim_mode": CLAIM_MODES,
     "cs_plaintiff_capacity": PLAINTIFF_CAPACITIES,
@@ -366,6 +381,16 @@ TEXT_FIELDS = {
         ("r_demand_record", "demand_record", LONG_TEXT_LIMIT, False),
         ("r_defendant_obligations", "defendant_obligations", LONG_TEXT_LIMIT, False),
         ("r_termination_date", "termination_date", TEXT_LIMIT, False),
+        ("r_lessee_claims", "lessee_claims_edit", TEXT_LIMIT, False),
+        ("r_deposit_amount", "deposit_amount", NUMERIC_LIMIT, True),
+        ("r_deposit_pay_date", "deposit_pay_date", TEXT_LIMIT, False),
+        ("r_deposit_deduction_note", "deposit_deduction_note", LONG_TEXT_LIMIT, False),
+        ("r_deposit_refund_amount", "deposit_refund_amount", NUMERIC_LIMIT, True),
+        ("r_prepaid_period", "prepaid_period", TEXT_LIMIT, False),
+        ("r_prepaid_refund_amount", "prepaid_refund_amount", NUMERIC_LIMIT, True),
+        ("r_delivery_date", "delivery_date", TEXT_LIMIT, False),
+        ("r_undelivered_reason", "undelivered_reason", LONG_TEXT_LIMIT, False),
+        ("r_lessee_termination_reason", "lessee_termination_reason", LONG_TEXT_LIMIT, False),
         ("r_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
         ("r_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
         ("r_court_name", "court_name", TEXT_LIMIT, False),
@@ -404,7 +429,16 @@ FLAG_FIELDS = {
         "is_no_contract",
     ),
     "divorce": (),
-    "rental": ("lease_status", "property_returned", "payment_status"),
+    "rental": (
+        "rental_role",
+        "lease_status",
+        "property_returned",
+        "payment_status",
+        "lessee_deposit_paid",
+        "lessee_deposit_refund_status",
+        "lessee_premises_delivered",
+        "lessee_termination_basis",
+    ),
     "child_support": (
         "cs_claim_mode",
         "cs_plaintiff_capacity",
@@ -532,6 +566,12 @@ def _validate_fields(case_type, value):
             if any(token not in INCREASE_GROUNDS for token in tokens):
                 raise DraftValidationError(
                     "字段 cs_increase_grounds 包含不受支持的增加抚养费法定事由标识。"
+                )
+        if case_type == "rental" and spec.key == "r_lessee_claims" and text:
+            tokens = [part.strip() for part in text.split(",") if part.strip()]
+            if any(token not in LESSEE_CLAIMS for token in tokens):
+                raise DraftValidationError(
+                    "字段 r_lessee_claims 包含不受支持的承租人诉求标识。"
                 )
         validated[spec.key] = text
     return validated
@@ -712,8 +752,8 @@ def _validate_support_payments(case_type, value):
     )
 
 
-def _validate_statutory_representatives(case_type, value):
-    """Validate the optional statutory-representative list (max 1 in v11)."""
+def _validate_statutory_representatives(case_type, value, plaintiff_count):
+    """Validate the optional statutory-representative list (max 1 record covering 1-5 minor plaintiffs)."""
     if not isinstance(value, list):
         raise DraftValidationError("statutory_representatives 必须是数组。")
     if len(value) > 1:
@@ -721,6 +761,7 @@ def _validate_statutory_representatives(case_type, value):
     if case_type != "child_support" and value:
         raise DraftValidationError(f"{case_type} 草稿不应包含法定代理人记录。")
 
+    max_idx = max(1, plaintiff_count)
     validated = []
     for index, record in enumerate(value):
         label = f"statutory_representatives[{index}]"
@@ -733,13 +774,32 @@ def _validate_statutory_representatives(case_type, value):
             raise DraftValidationError(
                 f"{label}.service_address_source 不是受支持的取值。"
             )
-        p_idx = mapping["plaintiff_index"]
-        if isinstance(p_idx, bool) or p_idx != 0:
-            raise DraftValidationError(f"{label}.plaintiff_index 必须为 0。")
+        p_indices = mapping["plaintiff_indices"]
+        if (
+            not isinstance(p_indices, list)
+            or not p_indices
+            or len(p_indices) > MAX_MINOR_PLAINTIFFS
+        ):
+            raise DraftValidationError(
+                f"{label}.plaintiff_indices 必须为非空数组且不超过上限。"
+            )
+        seen_indices = set()
+        normalized_indices = []
+        for idx in p_indices:
+            if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx >= max_idx:
+                raise DraftValidationError(
+                    f"{label}.plaintiff_indices 包含越界或无效索引。"
+                )
+            if idx in seen_indices:
+                raise DraftValidationError(
+                    f"{label}.plaintiff_indices 不得包含重复索引。"
+                )
+            seen_indices.add(idx)
+            normalized_indices.append(idx)
         confirmed = mapping["confirmed"]
         if not isinstance(confirmed, bool):
             raise DraftValidationError(f"{label}.confirmed 必须是布尔值。")
-        row["plaintiff_index"] = p_idx
+        row["plaintiff_indices"] = normalized_indices
         row["confirmed"] = confirmed
         validated.append(row)
     return tuple(validated)
@@ -817,6 +877,8 @@ def _migrate(mapping):
         upgraded = _migrate_v10_to_v11(upgraded)
     if upgraded.get("schema_version") == 11:
         upgraded = _migrate_v11_to_v12(upgraded)
+    if upgraded.get("schema_version") == 12:
+        upgraded = _migrate_v12_to_v13(upgraded)
     return upgraded
 
 
@@ -1080,6 +1142,68 @@ def _migrate_v11_to_v12(mapping):
     return upgraded
 
 
+_RENTAL_FIELDS_ADDED_IN_V13 = (
+    "r_lessee_claims",
+    "r_deposit_amount",
+    "r_deposit_pay_date",
+    "r_deposit_deduction_note",
+    "r_deposit_refund_amount",
+    "r_prepaid_period",
+    "r_prepaid_refund_amount",
+    "r_delivery_date",
+    "r_undelivered_reason",
+    "r_lessee_termination_reason",
+)
+
+_RENTAL_FLAGS_ADDED_IN_V13 = (
+    "rental_role",
+    "lessee_deposit_paid",
+    "lessee_deposit_refund_status",
+    "lessee_premises_delivered",
+    "lessee_termination_basis",
+)
+
+
+def _migrate_v12_to_v13(mapping):
+    """Version 12 -> 13 shape: rental lessee role & multi-minor plaintiff indices."""
+    upgraded = dict(mapping)
+    if upgraded.get("case_type") == "rental":
+        fields = upgraded.get("fields")
+        if isinstance(fields, dict):
+            fields = dict(fields)
+            for key in _RENTAL_FIELDS_ADDED_IN_V13:
+                if key in fields:
+                    raise DraftValidationError("fields 的字段集合不符合草稿格式。")
+                fields[key] = ""
+            upgraded["fields"] = fields
+        flags = upgraded.get("factual_flags")
+        if isinstance(flags, dict):
+            flags = dict(flags)
+            for key in _RENTAL_FLAGS_ADDED_IN_V13:
+                if key in flags:
+                    raise DraftValidationError("factual_flags 的字段集合不符合草稿格式。")
+                flags[key] = None
+            upgraded["factual_flags"] = flags
+    reps = upgraded.get("statutory_representatives")
+    if isinstance(reps, list):
+        migrated_reps = []
+        for record in reps:
+            if isinstance(record, dict):
+                if "plaintiff_indices" in record or "plaintiff_index" not in record:
+                    raise DraftValidationError("statutory_representatives 的字段集合不符合草稿格式。")
+                rec = dict(record)
+                old_idx = rec.pop("plaintiff_index")
+                if isinstance(old_idx, bool) or not isinstance(old_idx, int) or old_idx < 0:
+                    raise DraftValidationError("statutory_representatives.plaintiff_index 无效。")
+                rec["plaintiff_indices"] = [old_idx]
+                migrated_reps.append(rec)
+            else:
+                migrated_reps.append(record)
+        upgraded["statutory_representatives"] = migrated_reps
+    upgraded["schema_version"] = 13
+    return upgraded
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -1135,7 +1259,7 @@ def validate_document(payload):
         case_type, mapping["rental_obligations"], len(parties["defendants"])
     )
     statutory_representatives = _validate_statutory_representatives(
-        case_type, mapping["statutory_representatives"]
+        case_type, mapping["statutory_representatives"], len(parties["plaintiffs"])
     )
     support_payments = _validate_support_payments(
         case_type, mapping["support_payments"]

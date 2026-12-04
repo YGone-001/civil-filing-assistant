@@ -127,6 +127,21 @@ class SecurityGuard:
             "termination_date",
             "lease_status",
             "property_returned",
+            "rental_role",
+            "lessee_claims",
+            "deposit_paid",
+            "deposit_amount",
+            "deposit_pay_date",
+            "deposit_refund_status",
+            "deposit_deduction_note",
+            "deposit_refund_amount",
+            "prepaid_period",
+            "prepaid_refund_amount",
+            "premises_delivered",
+            "delivery_date",
+            "undelivered_reason",
+            "lessee_termination_basis",
+            "lessee_termination_reason",
             "divorce_reg_date",
             "agreement_date",
             "enforcement_basis",
@@ -155,6 +170,8 @@ class SecurityGuard:
                     setattr(model, attr, "X" * len(v) if v else "")
                 elif isinstance(v, list):
                     v.clear()
+                elif isinstance(v, tuple):
+                    setattr(model, attr, ())
                 else:
                     try:
                         setattr(model, attr, None)

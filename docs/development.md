@@ -32,7 +32,7 @@ flowchart LR
 
 ## 草稿格式
 
-草稿使用 v12 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v11。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
+草稿使用 v13 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v12。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
 
 [views/draft_io.py](../views/draft_io.py) 在向导控件与草稿之间转换。[DraftPresenter](../presenters/draft_presenter.py) 编排快照、校验与还原。存储层在写盘前使用当前 Windows 用户的 DPAPI 加密，加密失败时保留当前填写内容。打开草稿时先在独立向导中还原并校验，成功后才替换当前窗口。
 
@@ -69,7 +69,7 @@ git diff --check
 powershell -ExecutionPolicy Bypass -File .\tools\exe_ui_smoke.ps1
 ```
 
-脚本在演示模式下检查默认借贷、部分还款、仲裁前与非终局裁决四条路径，还会运行打包自检，覆盖草稿保存与恢复、劳动程序九状态切换以及抚养费 v12 草稿与路由回放。生成的测试文件写入临时目录。Windows CI 的检查项见 [工作流](../.github/workflows/ci.yml)。
+脚本在演示模式下检查默认借贷、部分还款、仲裁前与非终局裁决四条路径，还会运行打包自检，覆盖草稿保存与恢复、劳动程序九状态切换以及抚养费 v13 草稿与路由回放。生成的测试文件写入临时目录。Windows CI 的检查项见 [工作流](../.github/workflows/ci.yml)。
 
 ### 组装 Windows 发布 ZIP
 
@@ -133,6 +133,7 @@ civil-filing-assistant/
 │   ├── facts_examples.py       # 事实理由范例
 │   ├── labor_security.py       # 劳动争议程序状态与准入
 │   ├── preferences.py          # 本地导出目录偏好持久化
+│   ├── rental_security.py      # 租赁合同角色与承租人/出租人准入
 │   └── security_check.py       # 进程内敏感字段尽力清理
 ├── tests/                      # pytest 测试套件
 ├── tools/                      # 校验、签名与 EXE 冒烟脚本

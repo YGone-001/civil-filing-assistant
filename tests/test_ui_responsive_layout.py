@@ -71,6 +71,21 @@ def test_claim_pages_need_no_horizontal_scroll_at_minimum_width(qapp, case_type)
         assert bar.maximum() == 0, (case_type, bar.maximum())
 
 
+@pytest.mark.parametrize("rental_role", ["lessor", "lessee"])
+def test_rental_page_needs_no_horizontal_scroll_for_both_roles(qapp, rental_role):
+    wizard, _ = make_wizard()
+    wizard.resize(wizard.minimumSize())
+    wizard.show()
+    prepare_case(wizard, "rental")
+    page = wizard.rental_claim_page
+    page.set_rental_role(rental_role)
+    wizard.setCurrentId(wizard.PAGE_RENTAL_CLAIM)
+    qapp.processEvents()
+    for area in page.findChildren(QScrollArea):
+        bar = area.horizontalScrollBar()
+        assert bar.maximum() == 0, (rental_role, bar.maximum())
+
+
 @pytest.mark.parametrize(
     "claim_mode,capacity",
     [

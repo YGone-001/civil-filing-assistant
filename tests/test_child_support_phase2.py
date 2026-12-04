@@ -421,8 +421,8 @@ def test_evidence_library_and_page_switch_between_modes_and_capacities(qapp):
     assert "法定代理人身份证件" not in row_names
 
 
-def test_v12_adult_hs_increase_encrypted_draft_roundtrip(qapp, monkeypatch, tmp_path):
-    """Encrypted DPAPI v12 draft roundtrip preserves C3-A/C3-B fields, checkboxes and route."""
+def test_v13_adult_hs_increase_encrypted_draft_roundtrip(qapp, monkeypatch, tmp_path):
+    """Encrypted DPAPI v13 draft roundtrip preserves C3-A/C3-B fields, checkboxes and route."""
     wizard, _, _ = _setup_adult_hs_wizard(
         monkeypatch, tmp_path, claim_mode=CLAIM_MODE_INCREASE
     )
@@ -434,14 +434,14 @@ def test_v12_adult_hs_increase_encrypted_draft_roundtrip(qapp, monkeypatch, tmp_
 
     payload = capture_draft(wizard, "evidence")
     document = schema.validate_document(payload)
-    assert document.schema_version == 12
+    assert document.schema_version == 13
     assert document.factual_flags["cs_claim_mode"] == CLAIM_MODE_INCREASE
     assert document.factual_flags["cs_plaintiff_capacity"] == CAPACITY_ADULT_HIGH_SCHOOL
     assert document.factual_flags["cs_adult_hs_enrolled"] is True
     assert document.factual_flags["cs_adult_independent"] is False
     assert document.factual_flags["cs_prior_instrument"] == PRIOR_INSTRUMENT_COURT
 
-    draft_path = tmp_path / "child_support_phase2_v12.cfdraft"
+    draft_path = tmp_path / "child_support_phase2_v13.cfdraft"
     save_draft(str(draft_path), document)
     restored_doc = load_draft(str(draft_path))
     assert restored_doc == document

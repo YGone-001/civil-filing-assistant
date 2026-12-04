@@ -94,8 +94,8 @@ class ChildSupportClaimPage(_TitledPage):
         self.scope_notice = QLabel(
             "【适用范围提示】当前「抚养费纠纷」适用于父母离婚后，"
             "追索离婚协议约定已到期未付抚养费，或因实际需要变化请求增加（确定）抚养费标准。"
-            "未满 18 周岁未成年子女由经确认的法定代理人代为起诉；"
-            "已满 18 周岁、具备完全行为能力且尚在校接受高中及其以下学历教育的成年子女，须由本人起诉。"
+            "未满 18 周岁未成年子女由经确认的法定代理人代为起诉（支持 1–5 名同一法定代理人直接抚养的未成年子女合并起诉）；"
+            "已满 18 周岁、具备完全行为能力且尚在校接受高中及其以下学历教育的成年子女，须由本人单独起诉。"
             "已有法院判决／调解／公证执行文书而仅追索既定欠款时，应核对申请强制执行；"
             "但依原判决／调解／协议请求增加未来抚养费标准的，可依法另行起诉。"
         )
@@ -300,7 +300,7 @@ class ChildSupportClaimPage(_TitledPage):
             self.rep_service_address_source.setCurrentIndex(unconfirmed_idx)
 
         self.rep_confirmed = QCheckBox(
-            "本人确认上述人员具备代未成年原告提起本案诉讼的法定代理资格"
+            "本人确认上述人员具备代本案全部未成年原告提起诉讼的法定代理资格"
         )
 
         rep_sec.addRow("法定代理人姓名:", self.rep_name)
@@ -602,9 +602,15 @@ class ChildSupportClaimPage(_TitledPage):
             return []
         if not for_draft and not self.rep_name.text().strip():
             return []
+        wizard = self.wizard()
+        p_count = (
+            max(1, len(wizard.party_page.plaintiff_widgets))
+            if wizard is not None and hasattr(wizard, "party_page")
+            else 1
+        )
         return [
             {
-                "plaintiff_index": 0,
+                "plaintiff_indices": list(range(p_count)),
                 "name": self.rep_name.text().strip(),
                 "gender": self.rep_gender.currentText().strip(),
                 "birth_date": self.rep_birth_date.text().strip(),
@@ -772,12 +778,14 @@ class ChildSupportClaimPage(_TitledPage):
         plaintiff_count = 1
         plaintiff_is_company = False
         plaintiff_birth_date = ""
+        plaintiff_birth_dates = None
         if wizard is not None and hasattr(wizard, "party_page"):
             widgets = wizard.party_page.plaintiff_widgets
             plaintiff_count = len(widgets)
             if widgets:
                 plaintiff_is_company = any(w["is_company"].isChecked() for w in widgets)
                 plaintiff_birth_date = widgets[0]["birth"].text().strip()
+                plaintiff_birth_dates = [w["birth"].text().strip() for w in widgets]
         capacity = self.get_plaintiff_capacity()
         return evaluate_child_support_eligibility(
             claim_mode=self.get_claim_mode(),
@@ -789,6 +797,7 @@ class ChildSupportClaimPage(_TitledPage):
             plaintiff_count=plaintiff_count,
             plaintiff_is_company=plaintiff_is_company,
             plaintiff_birth_date=plaintiff_birth_date,
+            plaintiff_birth_dates=plaintiff_birth_dates,
             adult_hs_enrolled=self.get_adult_hs_enrolled(),
             adult_independent=self.get_adult_independent(),
             rep_name=self.rep_name.text() if capacity == CAPACITY_MINOR else "",

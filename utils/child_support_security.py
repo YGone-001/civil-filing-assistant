@@ -22,6 +22,7 @@ from models.calculations import (
 from models.validation import DateStatus, parse_full_date
 
 CLAIM_MODE_ARREARS = "arrears"
+MAX_MINOR_PLAINTIFFS = 5
 CLAIM_MODE_INCREASE = "increase_standard"
 CLAIM_MODES = (
     CLAIM_MODE_ARREARS,
@@ -204,6 +205,7 @@ def evaluate_child_support_eligibility(
     plaintiff_count=1,
     plaintiff_is_company=False,
     plaintiff_birth_date="",
+    plaintiff_birth_dates=None,
     adult_hs_enrolled=None,
     adult_independent=None,
     rep_name="",
@@ -298,37 +300,64 @@ def evaluate_child_support_eligibility(
                 "无法确认时请先核对已有离婚材料。",
             )
 
-    # G3: Single natural-person plaintiff & capacity / education / independence checks.
-    if plaintiff_count != 1 or plaintiff_is_company:
+    # G3: Natural-person plaintiff(s) & capacity / education / independence checks.
+    if plaintiff_is_company:
         return ChildSupportEligibility(
             False,
-            "当前「抚养费纠纷」仅支持单名自然人子女作为原告；"
-            "多名原告或单位主体不在当前模板范围内，请核对当事人页面或另行准备文书。",
+            "当前「抚养费纠纷」仅支持自然人子女作为原告；单位主体不在当前模板范围内，请核对当事人页面或另行准备文书。",
         )
-    birth_parsed = parse_full_date(plaintiff_birth_date)
-    if birth_parsed.status == DateStatus.EMPTY:
-        return ChildSupportEligibility(
-            False,
-            "请在“当事人”页面填写原告的出生日期，以核实其年龄与诉讼行为能力。",
-        )
-    if birth_parsed.status != DateStatus.VALID or birth_parsed.value is None:
-        return ChildSupportEligibility(
-            False,
-            "原告的出生日期格式无效，请在“当事人”页面按 YYYY-MM-DD 修正。",
-        )
-    birthday = birth_parsed.value
-    if birthday > today:
-        return ChildSupportEligibility(False, "原告的出生日期晚于今天，请核对后修正。")
-    age = today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
 
     if plaintiff_capacity == CAPACITY_MINOR:
-        if age >= 18:
+        if plaintiff_count < 1 or plaintiff_count > MAX_MINOR_PLAINTIFFS:
             return ChildSupportEligibility(
                 False,
-                "原告按出生日期已年满 18 周岁，不再属于未满 18 周岁未成年人；"
-                "如系尚在校接受高中及其以下学历教育的成年子女，请在上方切换原告状态为“本人起诉”。",
+                f"当前「抚养费纠纷」最多支持 {MAX_MINOR_PLAINTIFFS} 名由同一法定代理人直接抚养的未成年子女合并起诉；"
+                "请核对当事人页面的原告数量或分案起诉。",
             )
-        # G4 (minor): Confirmed statutory representative bound to minor plaintiff (民诉法第60条).
+        if plaintiff_birth_dates is not None:
+            birth_list = [str(d or "").strip() for d in plaintiff_birth_dates]
+        elif plaintiff_count == 1:
+            birth_list = [str(plaintiff_birth_date or "").strip()]
+        else:
+            birth_list = []
+
+        if len(birth_list) != plaintiff_count:
+            return ChildSupportEligibility(
+                False,
+                "请确保每名未成年原告均已在“当事人”页面填写出生日期。",
+            )
+
+        for idx, raw_birth in enumerate(birth_list, 1):
+            who = "原告" if plaintiff_count == 1 else f"第 {idx} 名原告"
+            birth_parsed = parse_full_date(raw_birth)
+            if birth_parsed.status == DateStatus.EMPTY:
+                return ChildSupportEligibility(
+                    False,
+                    f"请在“当事人”页面填写{who}的出生日期，以核实其年龄与诉讼行为能力。",
+                )
+            if birth_parsed.status != DateStatus.VALID or birth_parsed.value is None:
+                return ChildSupportEligibility(
+                    False,
+                    f"{who}的出生日期格式无效，请在“当事人”页面按 YYYY-MM-DD 修正。",
+                )
+            birthday = birth_parsed.value
+            if birthday > today:
+                return ChildSupportEligibility(False, f"{who}的出生日期晚于今天，请核对后修正。")
+            age = today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
+            if age >= 18:
+                if plaintiff_count == 1:
+                    return ChildSupportEligibility(
+                        False,
+                        "原告按出生日期已年满 18 周岁，不再属于未满 18 周岁未成年人；"
+                        "如系尚在校接受高中及其以下学历教育的成年子女，请在上方切换原告状态为“本人起诉”。",
+                    )
+                return ChildSupportEligibility(
+                    False,
+                    f"第 {idx} 名原告按出生日期已年满 18 周岁。多名子女合并起诉仅支持全部未满 18 周岁且由同一法定代理人代诉的未成年子女；"
+                    "已满 18 周岁的高中在校生须由本人另行单独起诉（《民事诉讼法》第六十条）。",
+                )
+
+        # G4 (minor): Confirmed statutory representative bound to minor plaintiff(s) (民诉法第60条).
         if not str(rep_name or "").strip():
             return ChildSupportEligibility(False, "请填写法定代理人姓名。")
         if not str(rep_relation or "").strip():
@@ -346,6 +375,27 @@ def evaluate_child_support_eligibility(
             )
     else:
         # C3-B: Adult high-school-or-below student suing in own name without statutory rep.
+        if plaintiff_count != 1:
+            return ChildSupportEligibility(
+                False,
+                "已满 18 周岁、尚在校接受高中及其以下学历教育的原告须由本人单独起诉（《民事诉讼法》第六十条），"
+                "不支持与其他成年子女或未成年弟妹合并在同案起诉，请调整当事人页面原告人数或分案提交。",
+            )
+        birth_parsed = parse_full_date(plaintiff_birth_date)
+        if birth_parsed.status == DateStatus.EMPTY:
+            return ChildSupportEligibility(
+                False,
+                "请在“当事人”页面填写原告的出生日期，以核实其年龄与诉讼行为能力。",
+            )
+        if birth_parsed.status != DateStatus.VALID or birth_parsed.value is None:
+            return ChildSupportEligibility(
+                False,
+                "原告的出生日期格式无效，请在“当事人”页面按 YYYY-MM-DD 修正。",
+            )
+        birthday = birth_parsed.value
+        if birthday > today:
+            return ChildSupportEligibility(False, "原告的出生日期晚于今天，请核对后修正。")
+        age = today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
         if age < 18:
             return ChildSupportEligibility(
                 False,

@@ -199,6 +199,7 @@ def fill_case_facts(wizard, case_type, confirm_flags=True):
         p.court_name.setText("北京市朝阳区人民法院")
     elif case_type == "rental":
         p = wizard.rental_claim_page
+        p.set_rental_role("lessor")
         p.property_address.setText("示例市示例区示例路5号602室")
         p.contract_date.setText("2023-01-01")
         p.lease_start.setText("2023-01-01")
@@ -320,6 +321,7 @@ def fill_minimal_case(wizard, case_type, plaintiffs=None, defendants=None):
         p.court_name.setText("示例人民法院")
     elif case_type == "rental":
         p = wizard.rental_claim_page
+        p.set_rental_role("lessor")
         p.property_address.setText("示例市示例区示例路5号602室")
         p.contract_date.setText("2023-01-01")
         p.lease_start.setText("2023-01-01")
