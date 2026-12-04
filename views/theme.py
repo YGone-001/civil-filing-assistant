@@ -234,7 +234,7 @@ QRadioButton::indicator {{
     width: 16px;
     height: 16px;
     border: 1px solid {COLOR_SECONDARY_BORDER};
-    border-radius: 8px;
+    border-radius: 9px;
     background-color: {COLOR_WHITE};
 }}
 
@@ -243,7 +243,10 @@ QRadioButton::indicator:hover {{
 }}
 
 QRadioButton::indicator:checked {{
+    width: 8px;
+    height: 8px;
     border: 5px solid {COLOR_PRIMARY};
+    border-radius: 9px;
     background-color: {COLOR_WHITE};
 }}
 

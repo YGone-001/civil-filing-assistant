@@ -64,12 +64,14 @@ class WelcomePage(_TitledPage):
             docs_row.addWidget(chip)
         layout.addLayout(docs_row)
 
-        # The six supported case types, so first-time users know what the
+        # The seven supported case types, so first-time users know what the
         # wizard can produce before they commit to any entry work.
-        capability = QLabel("支持六类常见案由：民间借贷 · 买卖合同 · 物业服务 · 劳动报酬 · 离婚析产 · 租赁合同")
-        capability.setObjectName(PAGE_LEAD)
-        capability.setWordWrap(True)
-        layout.addWidget(capability)
+        self.capability_label = QLabel(
+            "支持七类常见案由：民间借贷 · 买卖合同 · 物业服务 · 劳动报酬 · 离婚析产 · 租赁合同 · 抚养费纠纷"
+        )
+        self.capability_label.setObjectName(PAGE_LEAD)
+        self.capability_label.setWordWrap(True)
+        layout.addWidget(self.capability_label)
 
         privacy_note = QLabel(
             "案件信息在本机处理。草稿以加密文件保存到您选择的位置，"

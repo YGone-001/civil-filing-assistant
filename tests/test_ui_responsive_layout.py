@@ -139,3 +139,73 @@ def test_party_page_needs_no_horizontal_scroll_with_multiple_parties(qapp):
     page = wizard.party_page
     for area in page.findChildren(QScrollArea):
         assert area.horizontalScrollBar().maximum() == 0
+
+
+def _indicator_outer_width(qss_block):
+    import re
+
+    w_match = re.search(r"width:\s*(\d+)px", qss_block)
+    b_match = re.search(r"border:\s*(\d+)px", qss_block)
+    assert w_match and b_match, qss_block
+    return int(w_match.group(1)) + 2 * int(b_match.group(1))
+
+
+def test_radio_button_checked_state_preserves_size_hint_and_text_width(qapp):
+    from utils.rental_security import RENTAL_ROLE_LESSEE
+    from views.theme import APP_STYLESHEET, apply_theme
+
+    base_at = APP_STYLESHEET.find("QRadioButton::indicator {")
+    checked_at = APP_STYLESHEET.find("QRadioButton::indicator:checked {")
+    assert base_at != -1 and checked_at != -1
+    base_block = APP_STYLESHEET[base_at:APP_STYLESHEET.find("}", base_at) + 1]
+    checked_block = APP_STYLESHEET[checked_at:APP_STYLESHEET.find("}", checked_at) + 1]
+    assert _indicator_outer_width(base_block) == _indicator_outer_width(checked_block)
+
+    wizard = None
+    prev_sheet = qapp.styleSheet()
+    try:
+        apply_theme(qapp)
+        wizard, _ = make_wizard()
+        wizard.resize(wizard.minimumSize())
+        wizard.show()
+
+        prepare_case(wizard, "rental")
+        rental_page = wizard.rental_claim_page
+        rental_page.set_rental_role(RENTAL_ROLE_LESSEE)
+        wizard.setCurrentId(wizard.PAGE_RENTAL_CLAIM)
+        qapp.processEvents()
+
+        for radio, other in (
+            (rental_page.premises_delivered_yes, rental_page.premises_delivered_unknown),
+            (rental_page.deposit_paid_yes, rental_page.deposit_paid_unknown),
+            (rental_page.returned_yes, rental_page.returned_unknown),
+        ):
+            other.setChecked(True)
+            qapp.processEvents()
+            unchecked_w = radio.sizeHint().width()
+            radio.setChecked(True)
+            qapp.processEvents()
+            checked_w = radio.sizeHint().width()
+            assert abs(checked_w - unchecked_w) <= 1, (radio.text(), unchecked_w, checked_w)
+            min_needed = radio.fontMetrics().horizontalAdvance(radio.text()) + 24
+            assert radio.width() >= min_needed, (radio.text(), radio.width(), min_needed)
+
+        prepare_case(wizard, "child_support")
+        cs_page = wizard.child_support_claim_page
+        wizard.setCurrentId(wizard.PAGE_CHILD_SUPPORT_CLAIM)
+        qapp.processEvents()
+        cs_radio = cs_page.divorce_reg_yes
+        cs_page.divorce_reg_unknown.setChecked(True)
+        qapp.processEvents()
+        unchecked_w = cs_radio.sizeHint().width()
+        cs_radio.setChecked(True)
+        qapp.processEvents()
+        checked_w = cs_radio.sizeHint().width()
+        assert abs(checked_w - unchecked_w) <= 1, (cs_radio.text(), unchecked_w, checked_w)
+        min_needed = cs_radio.fontMetrics().horizontalAdvance(cs_radio.text()) + 24
+        assert cs_radio.width() >= min_needed, (cs_radio.text(), cs_radio.width(), min_needed)
+    finally:
+        if wizard is not None:
+            wizard.hide()
+            wizard.deleteLater()
+        qapp.setStyleSheet(prev_sheet)
