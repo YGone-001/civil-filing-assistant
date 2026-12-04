@@ -161,3 +161,50 @@ def test_wizard_window_renders_styled(qapp):
     pixmap = wizard.grab()
     assert not pixmap.isNull()
     assert pixmap.width() >= 400
+
+
+def test_case_card_selection_updates_child_label_styles(qapp):
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QLabel
+
+    from views import theme
+
+    prev_sheet = qapp.styleSheet()
+    wizard = None
+    try:
+        theme.apply_theme(qapp)
+        wizard, _ = make_wizard()
+        wizard.resize(wizard.minimumSize())
+        wizard.show()
+        wizard.setCurrentId(wizard.PAGE_CASE_SELECTION)
+        qapp.processEvents()
+
+        page = wizard.case_selection_page
+        assert "退押金" in page.CASE_DESCRIPTIONS["rental"]
+        assert "1–5名" in page.CASE_DESCRIPTIONS["child_support"]
+        assert "调增抚养费" in page.CASE_DESCRIPTIONS["child_support"]
+
+        cards = dict(page._case_cards)
+        loan_card = cards["loan"]
+        divorce_card = cards["divorce"]
+        assert loan_card.property(theme.CASE_CARD_SELECTED) == "true"
+
+        divorce_card.click()
+        qapp.processEvents()
+
+        assert loan_card.property(theme.CASE_CARD_SELECTED) == "false"
+        assert divorce_card.property(theme.CASE_CARD_SELECTED) == "true"
+
+        loan_badge = loan_card.findChild(QLabel, theme.CASE_CARD_BADGE)
+        divorce_badge = divorce_card.findChild(QLabel, theme.CASE_CARD_BADGE)
+        assert loan_badge is not None and divorce_badge is not None
+
+        loan_px = loan_badge.grab().toImage().pixelColor(3, 3)
+        divorce_px = divorce_badge.grab().toImage().pixelColor(3, 3)
+        assert divorce_px == QColor(theme.COLOR_PRIMARY)
+        assert loan_px == QColor(theme.COLOR_SECONDARY_BG)
+    finally:
+        if wizard is not None:
+            wizard.hide()
+            wizard.deleteLater()
+        qapp.setStyleSheet(prev_sheet)

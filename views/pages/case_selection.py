@@ -26,8 +26,8 @@ class CaseSelectionPage(_TitledPage):
         "property": "适用于业主与物业公司之间的物业费、服务合同纠纷。",
         "labor": "适用于工资、加班费等劳动报酬追索（注意仲裁前置）。",
         "divorce": "适用于离婚、子女抚养与财产分割等婚姻家庭纠纷。",
-        "rental": "适用于房屋租赁中的欠租、解除合同与腾退返还争议。",
-        "child_support": "适用于离婚登记后，未成年子女依离婚协议追索已到期未付抚养费。",
+        "rental": "适用于出租人追租腾退，或承租人退押金、退预付租金及解约交房。",
+        "child_support": "适用于离婚后1–5名未成年或高中在校成年子女追索、调增抚养费。",
     }
 
     # Single-character badges rendered in each selection card.
@@ -156,10 +156,15 @@ class CaseSelectionPage(_TitledPage):
             selected = "true" if key == current_key else "false"
             if card.property("caseCardSelected") != selected:
                 card.setProperty("caseCardSelected", selected)
-                style = card.style()
-                if style is not None:
-                    style.unpolish(card)
-                    style.polish(card)
+                # Qt does not automatically restyle descendant QLabels when a
+                # parent's dynamic QSS property changes, so repolish both the
+                # button card and its child badge/title/description labels.
+                for widget in (card, *card.findChildren(QLabel)):
+                    style = widget.style()
+                    if style is not None:
+                        style.unpolish(widget)
+                        style.polish(widget)
+                    widget.update()
 
     def _on_case_type_changed(self, _text):
         self._refresh_case_context()
