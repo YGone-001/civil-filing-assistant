@@ -16,9 +16,18 @@ from models.calculations import (
 )
 from models.constants import (
     DISBURSEMENT_KEYS,
+    GUARANTEE_PERIOD_AGREED,
+    GUARANTEE_PERIOD_MODES,
+    GUARANTEE_PERIOD_UNAGREED,
+    GUARANTEE_TYPES,
+    GUARANTEE_TYPE_GENERAL,
+    GUARANTEE_TYPE_JOINT,
     LOAN_DISBURSEMENT_MODES,
     LOAN_DISBURSEMENT_MULTIPLE,
     LOAN_DISBURSEMENT_SINGLE,
+    LOAN_GUARANTOR_MODES,
+    LOAN_GUARANTOR_NONE,
+    LOAN_GUARANTOR_PRESENT,
     MAX_DISBURSEMENT_ROWS,
 )
 from models.validation import DateStatus, parse_full_date
@@ -150,6 +159,104 @@ def loan_disbursement_issue(
     return ""
 
 
+def loan_guarantor_issue(
+    guarantor_mode,
+    guarantor_rows=None,
+    defendant_names=None,
+    *,
+    today=None,
+):
+    """Fail-closed validator for private-loan guarantor configuration."""
+    if today is None:
+        today = datetime.date.today()
+    if guarantor_mode in (None, LOAN_GUARANTOR_NONE):
+        return ""
+    if guarantor_mode not in LOAN_GUARANTOR_MODES:
+        return "保证人设置取值无效，请重新选择无保证人或有保证人。"
+
+    rows = list(guarantor_rows or [])
+    names = list(defendant_names or [])
+    marked = []
+    for index, row in enumerate(rows):
+        if bool(row.get("is_guarantor")):
+            label = (names[index] if index < len(names) else "").strip() or f"第 {index + 1} 名被告"
+            marked.append((index, row, label))
+
+    if not marked:
+        return "已选择“有保证人”，请至少将一名被告标记为保证人（如无保证人，请切回“无保证人”）。"
+
+    for _index, row, label in marked:
+        g_type = row.get("guarantee_type")
+        if g_type not in GUARANTEE_TYPES:
+            return (
+                f"请为保证人（{label}）明确选择保证方式（一般保证或连带责任保证；"
+                "依《民法典》第六百八十六条，本工具不代为推定保证方式）。"
+            )
+        p_mode = row.get("guarantee_period_mode")
+        if p_mode not in GUARANTEE_PERIOD_MODES:
+            return f"请为保证人（{label}）确认保证期间情况（已约定具体期间，或未约定／约定不明）。"
+        if (
+            p_mode == GUARANTEE_PERIOD_AGREED
+            and not str(row.get("guarantee_period_text", "") or "").strip()
+        ):
+            return (
+                f"已为保证人（{label}）选择“已约定保证期间”，"
+                "请填写具体约定期间（如主债务履行期届满之日起二年）。"
+            )
+        g_date = str(row.get("guarantee_date", "") or "").strip()
+        if g_date:
+            parsed_date = parse_full_date(g_date)
+            if parsed_date.status != DateStatus.VALID:
+                return f"保证人（{label}）的保证合意／签约日期格式无法识别，请使用 YYYY-MM-DD。"
+            if parsed_date.value > today:
+                return f"保证人（{label}）的保证合意／签约日期不能晚于今天。"
+
+    total_defendants = max(len(rows), len(names))
+    borrower_count = total_defendants - len(marked)
+    if (
+        any(row.get("guarantee_type") == GUARANTEE_TYPE_GENERAL for _, row, _ in marked)
+        and borrower_count <= 0
+    ):
+        return (
+            "已标记“一般保证人”，但当前所有被告均被标记为保证人（缺乏主借款人被告）。"
+            "依《民法典》第六百八十七条，一般保证人享有先诉抗辩权，"
+            "请在“当事人信息”添加主借款人作为被告或取消其中借款人的保证人勾选。"
+        )
+    return ""
+
+
+def loan_guarantor_warnings(guarantor_mode, guarantor_rows=None):
+    """Return non-blocking statutory advisories for confirmed guarantors."""
+    if guarantor_mode != LOAN_GUARANTOR_PRESENT:
+        return []
+    rows = list(guarantor_rows or [])
+    marked = [row for row in rows if bool(row.get("is_guarantor"))]
+    if not marked:
+        return []
+
+    warnings = []
+    if any(row.get("guarantee_type") == GUARANTEE_TYPE_GENERAL for row in marked):
+        warnings.append(
+            "提示：一般保证人依法享有先诉抗辩权（《民法典》第六百八十七条），"
+            "在主债务人财产经依法强制执行仍不能履行前，一般保证人有权拒绝承担保证责任；"
+            "起诉状对保证方式的认定以合同原文及《民法典》第六百八十六条为准，本工具不代为推定。"
+        )
+    if any(row.get("guarantee_period_mode") == GUARANTEE_PERIOD_UNAGREED for row in marked):
+        warnings.append(
+            "提示：未约定或约定不明保证期间的，依《民法典》第六百九十二条法定为主债务履行期限届满之日起六个月；"
+            "本工具仅如实提示该法定规则，不代为计算或判断保证期间是否已经届满，请核对债权主张与催告证据时间。"
+        )
+    borrower_count = len(rows) - len(marked)
+    if borrower_count <= 0 and all(
+        row.get("guarantee_type") == GUARANTEE_TYPE_JOINT for row in marked
+    ):
+        warnings.append(
+            "提示：当前所有被告均被标记为连带责任保证人，单独起诉连带责任保证人虽符合《民法典》第六百八十八条，"
+            "仍建议核对是否遗漏主借款人或存在另案执行衔接。"
+        )
+    return warnings
+
+
 def loan_repayment_issue(
     has_repayment,
     repayment_records=None,
@@ -228,6 +335,8 @@ class LoanCaseModel(CaseTemplate):
         # Structured fact fields
         self.disbursement_mode = LOAN_DISBURSEMENT_SINGLE
         self.disbursement_records = []
+        self.guarantor_mode = LOAN_GUARANTOR_NONE
+        self.guarantor_rows = []
         self.loan_date = ""
         self.loan_reason = ""
         self.principal_amount = ""
@@ -252,6 +361,31 @@ class LoanCaseModel(CaseTemplate):
             self.principal_amount,
         )
 
+    def _guarantor_issue(self):
+        defendant_names = [party.name for party in self.party_manager.defendants]
+        return loan_guarantor_issue(
+            self.guarantor_mode,
+            self.guarantor_rows,
+            defendant_names,
+        )
+
+    def _partition_guarantor_defendants(self):
+        if self.guarantor_mode != LOAN_GUARANTOR_PRESENT:
+            return [], [], [], False
+        rows = list(self.guarantor_rows or [])
+        names = [party.name for party in self.party_manager.defendants]
+        borrower_names = []
+        marked_items = []
+        for index, row in enumerate(rows):
+            d_name = (names[index] if index < len(names) else "").strip() or f"第{index + 1}名被告"
+            if bool(row.get("is_guarantor")):
+                marked_items.append((d_name, row))
+            else:
+                borrower_names.append(d_name)
+        if not marked_items:
+            return [], [], [], False
+        return borrower_names, marked_items, names, True
+
     def _repayment_issue(self):
         return loan_repayment_issue(
             self.has_repayment,
@@ -263,7 +397,7 @@ class LoanCaseModel(CaseTemplate):
     def _outstanding_principal(self):
         return self.remaining_principal if self.has_repayment is True else self.principal_amount
 
-    def _disbursement_records_sentence(self):
+    def _disbursement_records_sentence(self, payee_ref="被告"):
         """Render user-supplied disbursement rows verbatim without offset."""
         records, _, _, _, _ = summarize_loan_disbursements(self.disbursement_records)
         parts = []
@@ -276,7 +410,7 @@ class LoanCaseModel(CaseTemplate):
                 amount = _format_money(_to_decimal(amount_text, "出借金额"))
             except (CalculationError, InvalidOperation):
                 amount = amount_text
-            sentence = f"{index}. {date_text}，通过{method}向被告支付 {amount} 元"
+            sentence = f"{index}. {date_text}，通过{method}向{payee_ref}支付 {amount} 元"
             if voucher:
                 sentence += f"（凭证：{voucher}）"
             parts.append(sentence + "。")
@@ -307,19 +441,48 @@ class LoanCaseModel(CaseTemplate):
         d_issue = self._disbursement_issue()
         if d_issue:
             raise ValueError(d_issue)
+        g_issue = self._guarantor_issue()
+        if g_issue:
+            raise ValueError(g_issue)
         issue = self._repayment_issue()
         if issue:
             raise ValueError(issue)
+        borrower_names, marked_items, _names, has_guarantors = (
+            self._partition_guarantor_defendants()
+        )
+        joint_items = [
+            (name, row)
+            for name, row in marked_items
+            if row.get("guarantee_type") == GUARANTEE_TYPE_JOINT
+        ]
+        general_items = [
+            (name, row)
+            for name, row in marked_items
+            if row.get("guarantee_type") == GUARANTEE_TYPE_GENERAL
+        ]
         claims = []
         outstanding = self._outstanding_principal()
         principal_label = "剩余借款本金" if self.has_repayment is True else "借款本金"
-        claims.append(f"判令被告向原告偿还{principal_label}人民币 {outstanding} 元；")
+        if has_guarantors and borrower_names:
+            borrower_target = f"被告{'、'.join(borrower_names)}"
+            claims.append(
+                f"判令{borrower_target}向原告偿还{principal_label}人民币 {outstanding} 元；"
+            )
+        elif has_guarantors and joint_items:
+            joint_target = f"被告{'、'.join(name for name, _ in joint_items)}"
+            claims.append(
+                f"判令{joint_target}就上述{principal_label}人民币 {outstanding} 元向原告承担连带清偿责任；"
+            )
+        else:
+            claims.append(f"判令被告向原告偿还{principal_label}人民币 {outstanding} 元；")
+
+        interest_claims = []
         if self.interest_rate and self.disbursement_mode == LOAN_DISBURSEMENT_MULTIPLE:
             # Multi-advance loans have different disbursement start dates, so never
             # synthesize a single lump-sum temporary interest figure.
             if self.has_repayment is True:
                 if self.interest_start_date:
-                    claims.append(
+                    interest_claims.append(
                         f"判令被告向原告支付利息（以剩余未还本金 {outstanding} 元为基数，"
                         f"参考起算日 {self.interest_start_date} 起至实际清偿之日止，"
                         f"按年利率 {self.interest_rate}% 计算；"
@@ -327,7 +490,7 @@ class LoanCaseModel(CaseTemplate):
                         "以双方结算及证据为准，请人工核对）；"
                     )
                 else:
-                    claims.append(
+                    interest_claims.append(
                         f"判令被告向原告支付利息（以剩余未还本金 {outstanding} 元为参考基数，"
                         f"按年利率 {self.interest_rate}% 结合各笔款项实际交付及还款情况计至实际清偿之日止；"
                         "因存在多笔分次出借及还款记录，具体计息基数、期间、冲抵顺序及金额"
@@ -335,14 +498,14 @@ class LoanCaseModel(CaseTemplate):
                     )
             else:
                 if self.interest_start_date:
-                    claims.append(
+                    interest_claims.append(
                         f"判令被告向原告支付利息（以各笔实际出借本金合计 {outstanding} 元为参考基数，"
                         f"参考起算日 {self.interest_start_date}，按年利率 {self.interest_rate}% 计至实际清偿之日止；"
                         "因属多笔分次出借，各笔款项应结合实际交付日期分别核定计息期间，"
                         "具体金额以实际清偿日结算为准，利率适用性请人工核对）；"
                     )
                 else:
-                    claims.append(
+                    interest_claims.append(
                         f"判令被告向原告支付利息（按各笔出借本金及实际交付日期分别起算至实际清偿之日止，"
                         f"按年利率 {self.interest_rate}% 计算；"
                         "因属多笔分次出借，本工具不自动暂计利息总额，"
@@ -352,7 +515,7 @@ class LoanCaseModel(CaseTemplate):
             if self.has_repayment is True:
                 # The repayment allocation is user-confirmed, not calculated:
                 # never present an automatically reduced interest figure.
-                claims.append(
+                interest_claims.append(
                     f"判令被告向原告支付利息（以剩余未还本金 {outstanding} 元为基数，"
                     f"自 {self.interest_start_date} 起至实际清偿之日止，按年利率 {self.interest_rate}% 计算；"
                     f"因存在还款记录，具体计息基数、期间和金额以双方结算及证据为准，请人工核对）；"
@@ -374,7 +537,7 @@ class LoanCaseModel(CaseTemplate):
                         raise CalculationError("借款本金或年利率为负数")
                     interest = principal * (rate / Decimal("100")) * (Decimal(days) / Decimal("365"))
                     interest_str = _format_money(interest)
-                    claims.append(
+                    interest_claims.append(
                         f"判令被告向原告支付利息（以 {self.principal_amount} 元为基数，"
                         f"自 {self.interest_start_date} 起至实际清偿之日止，按年利率 {self.interest_rate}% 计算，"
                         f"暂计至 {cutoff.isoformat()} 为 {interest_str} 元；上述金额为按前述方式测算的参考值，"
@@ -383,11 +546,40 @@ class LoanCaseModel(CaseTemplate):
                 except (CalculationError, InvalidOperation, ValueError):
                     # Keep the claim neutral and editable instead of asserting a
                     # legal ceiling or inventing an amount.
-                    claims.append(
+                    interest_claims.append(
                         f"判令被告向原告支付利息（以 {self.principal_amount} 元为基数，"
                         f"自 {self.interest_start_date} 起至实际清偿之日止，按年利率 {self.interest_rate}% 计算，"
                         f"具体金额以实际清偿日结算为准，利率适用性请人工核对）；"
                     )
+        for ic in interest_claims:
+            if has_guarantors and borrower_names:
+                ic = ic.replace(
+                    "判令被告向原告支付利息",
+                    f"判令被告{'、'.join(borrower_names)}向原告支付利息",
+                    1,
+                )
+            elif has_guarantors and joint_items:
+                joint_target = f"被告{'、'.join(name for name, _ in joint_items)}"
+                ic = ic.replace(
+                    "判令被告向原告支付利息（",
+                    f"判令{joint_target}就借款利息向原告承担连带清偿责任（",
+                    1,
+                )
+            claims.append(ic)
+        if has_guarantors and borrower_names:
+            for g_name, row in joint_items:
+                scope = str(row.get("guarantee_scope", "") or "").strip()
+                scope_note = f"（担保范围：{scope}）" if scope else ""
+                claims.append(
+                    f"判令被告{g_name}对上述借款债务承担连带清偿责任{scope_note}；"
+                )
+            for g_name, row in general_items:
+                scope = str(row.get("guarantee_scope", "") or "").strip()
+                scope_note = f"；担保范围：{scope}" if scope else ""
+                claims.append(
+                    f"判令被告{g_name}对上述借款债务承担一般保证责任"
+                    f"（依法在主债务人财产经强制执行仍不能履行时承担保证责任{scope_note}）；"
+                )
         claims.append("本案诉讼费由被告承担。")
         return claims
 
@@ -395,9 +587,20 @@ class LoanCaseModel(CaseTemplate):
         d_issue = self._disbursement_issue()
         if d_issue:
             raise ValueError(d_issue)
+        g_issue = self._guarantor_issue()
+        if g_issue:
+            raise ValueError(g_issue)
         issue = self._repayment_issue()
         if issue:
             raise ValueError(issue)
+        borrower_names, marked_items, _names, has_guarantors = (
+            self._partition_guarantor_defendants()
+        )
+        borrower_ref = (
+            (f"被告{'、'.join(borrower_names)}" if borrower_names else "主借款人")
+            if has_guarantors
+            else "被告"
+        )
         # The opening is drawn only from supplied facts; no party relationship
         # (such as "friends") is asserted.
         if self.disbursement_mode == LOAN_DISBURSEMENT_MULTIPLE:
@@ -409,44 +612,72 @@ class LoanCaseModel(CaseTemplate):
             else:
                 date_span = earliest or self.loan_date
             fact_str = (
-                f"{date_span}，被告因{self.loan_reason}先后分 {len(records)} 笔向原告借款，"
-                f"原告累计向被告支付借款本金 {self.principal_amount} 元。"
-                f"具体出借明细如下：{self._disbursement_records_sentence()}"
+                f"{date_span}，{borrower_ref}因{self.loan_reason}先后分 {len(records)} 笔向原告借款，"
+                f"原告累计向{borrower_ref}支付借款本金 {self.principal_amount} 元。"
+                f"具体出借明细如下：{self._disbursement_records_sentence(payee_ref=borrower_ref)}"
             )
         else:
             fact_str = (
-                f"{self.loan_date}，被告因{self.loan_reason}向原告借款，"
-                f"原告通过{self.payment_method}向被告支付借款本金 {self.principal_amount} 元。"
+                f"{self.loan_date}，{borrower_ref}因{self.loan_reason}向原告借款，"
+                f"原告通过{self.payment_method}向{borrower_ref}支付借款本金 {self.principal_amount} 元。"
             )
 
         # The IOU statement is emitted only when the user explicitly confirmed
         # the state; an unconfirmed (``None``) status asserts neither outcome.
         if self.has_iou is True:
-            fact_str += "被告出具了借条。"
+            fact_str += f"{borrower_ref}出具了借条。"
         elif self.has_iou is False:
-            fact_str += "被告未出具借条。"
+            fact_str += f"{borrower_ref}未出具借条。"
 
         if self.interest_rate:
             fact_str += f"双方约定借款年利率为 {self.interest_rate}%。"
 
+        if has_guarantors:
+            for g_name, row in marked_items:
+                g_date = str(row.get("guarantee_date", "") or "").strip()
+                date_prefix = f"{g_date}，" if g_date else ""
+                type_text = (
+                    "一般保证"
+                    if row.get("guarantee_type") == GUARANTEE_TYPE_GENERAL
+                    else "连带责任保证"
+                )
+                scope = str(row.get("guarantee_scope", "") or "").strip()
+                scope_part = f"（担保范围：{scope}）" if scope else ""
+                if row.get("guarantee_period_mode") == GUARANTEE_PERIOD_AGREED:
+                    p_text = str(row.get("guarantee_period_text", "") or "").strip()
+                    period_part = f"，约定保证期间为{p_text}"
+                else:
+                    period_part = (
+                        "，双方未明确约定保证期间"
+                        "（具体保证期间起算及是否届满请依《民法典》第六百九十二条人工核对）"
+                    )
+                fact_str += (
+                    f"{date_prefix}被告{g_name}为上述借款提供{type_text}{scope_part}{period_part}。"
+                )
+
         if self.has_repayment is True:
             fact_str += (
-                f"被告已偿还部分借款，尚欠剩余本金 {self.remaining_principal} 元。"
+                f"{borrower_ref}已偿还部分借款，尚欠剩余本金 {self.remaining_principal} 元。"
                 f"还款情况如下：{self._repayment_records_sentence()}"
             )
             if self.disbursement_mode == LOAN_DISBURSEMENT_MULTIPLE:
                 fact_str += "上述各笔出借与还款的本息结算及冲抵顺序以双方结算及法院核定为准。"
             if self.demand_date and self.demand_method:
+                demand_target = "被告" if has_guarantors else borrower_ref
                 fact_str += (
-                    f"原告于{self.demand_date}通过{self.demand_method}向被告催讨，"
-                    f"被告未偿还上述剩余借款。"
+                    f"原告于{self.demand_date}通过{self.demand_method}向{demand_target}催讨，"
+                    f"{borrower_ref}未偿还上述剩余借款。"
                 )
             else:
-                fact_str += "被告未偿还上述剩余借款。"
+                fact_str += f"{borrower_ref}未偿还上述剩余借款。"
         elif self.demand_date and self.demand_method:
-            fact_str += f"原告于{self.demand_date}通过{self.demand_method}向被告催讨，被告未偿还借款。"
+            demand_target = "被告" if has_guarantors else borrower_ref
+            fact_str += (
+                f"原告于{self.demand_date}通过{self.demand_method}向{demand_target}催讨，"
+                f"{borrower_ref}未偿还借款。"
+            )
         else:
-            fact_str += "被告未偿还借款。"
+            fact_str += f"{borrower_ref}未偿还借款。"
 
         fact_str += "为维护原告合法权益，特诉至贵院，请依法支持原告的诉讼请求。"
         return fact_str

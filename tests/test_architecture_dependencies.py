@@ -70,6 +70,8 @@ def test_case_model_facade_reexports_identical_objects():
         "EvidenceItem": base.EvidenceItem,
         "CaseTemplate": base.CaseTemplate,
         "loan_disbursement_issue": loan.loan_disbursement_issue,
+        "loan_guarantor_issue": loan.loan_guarantor_issue,
+        "loan_guarantor_warnings": loan.loan_guarantor_warnings,
         "loan_repayment_issue": loan.loan_repayment_issue,
         "summarize_loan_disbursements": loan.summarize_loan_disbursements,
         "LoanCaseModel": loan.LoanCaseModel,
@@ -140,7 +142,13 @@ def test_utils_security_modules_reexport_canonical_model_constants_and_labor_eva
 
     assert loan_security.LOAN_DISBURSEMENT_MODES is constants.LOAN_DISBURSEMENT_MODES
     assert loan_security.DISBURSEMENT_KEYS is constants.DISBURSEMENT_KEYS
+    assert loan_security.LOAN_GUARANTOR_MODES is constants.LOAN_GUARANTOR_MODES
+    assert loan_security.GUARANTEE_TYPES is constants.GUARANTEE_TYPES
+    assert loan_security.GUARANTEE_PERIOD_MODES is constants.GUARANTEE_PERIOD_MODES
+    assert loan_security.LOAN_GUARANTOR_KEYS is constants.LOAN_GUARANTOR_KEYS
     assert loan_security.loan_disbursement_issue is loan.loan_disbursement_issue
+    assert loan_security.loan_guarantor_issue is loan.loan_guarantor_issue
+    assert loan_security.loan_guarantor_warnings is loan.loan_guarantor_warnings
     assert loan_security.loan_repayment_issue is loan.loan_repayment_issue
     assert loan_security.summarize_loan_disbursements is loan.summarize_loan_disbursements
 

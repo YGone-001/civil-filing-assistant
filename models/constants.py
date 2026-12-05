@@ -551,3 +551,51 @@ DISBURSEMENT_TEXT_LIMITS = {
     "voucher": 200,
 }
 DISBURSEMENT_KEYS = tuple(DISBURSEMENT_TEXT_LIMITS)
+
+# Private-loan A5 Step 2 extensions (structured guarantor support)
+LOAN_GUARANTOR_NONE = "none"
+LOAN_GUARANTOR_PRESENT = "present"
+LOAN_GUARANTOR_MODES = (
+    LOAN_GUARANTOR_NONE,
+    LOAN_GUARANTOR_PRESENT,
+)
+LOAN_GUARANTOR_MODE_LABELS = {
+    LOAN_GUARANTOR_NONE: "无保证人（默认）",
+    LOAN_GUARANTOR_PRESENT: "有保证人（在下方标记被告中的保证人并确认保证方式与期间）",
+}
+
+GUARANTEE_TYPE_GENERAL = "general"
+GUARANTEE_TYPE_JOINT = "joint"
+GUARANTEE_TYPES = (
+    GUARANTEE_TYPE_GENERAL,
+    GUARANTEE_TYPE_JOINT,
+)
+GUARANTEE_TYPE_LABELS = {
+    GUARANTEE_TYPE_GENERAL: "一般保证（《民法典》第687条，享有先诉抗辩权）",
+    GUARANTEE_TYPE_JOINT: "连带责任保证（《民法典》第688条）",
+}
+
+GUARANTEE_PERIOD_AGREED = "agreed"
+GUARANTEE_PERIOD_UNAGREED = "unagreed"
+GUARANTEE_PERIOD_MODES = (
+    GUARANTEE_PERIOD_AGREED,
+    GUARANTEE_PERIOD_UNAGREED,
+)
+GUARANTEE_PERIOD_LABELS = {
+    GUARANTEE_PERIOD_AGREED: "已约定保证期间（请填写具体期间）",
+    GUARANTEE_PERIOD_UNAGREED: "未约定或约定不明（法定 6 个月提示，见《民法典》第692条）",
+}
+
+LOAN_GUARANTOR_TEXT_LIMITS = {
+    "guarantee_date": 20,
+    "guarantee_period_text": 200,
+    "guarantee_scope": 300,
+}
+LOAN_GUARANTOR_KEYS = (
+    "is_guarantor",
+    "guarantee_type",
+    "guarantee_period_mode",
+    "guarantee_period_text",
+    "guarantee_date",
+    "guarantee_scope",
+)

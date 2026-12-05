@@ -32,7 +32,7 @@ flowchart LR
 
 ## 草稿格式
 
-草稿使用 v16 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v15。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
+草稿使用 v17 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v16。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
 
 [views/draft_io.py](../views/draft_io.py) 在向导控件与草稿之间转换。[DraftPresenter](../presenters/draft_presenter.py) 编排快照、校验与还原。存储层在写盘前使用当前 Windows 用户的 DPAPI 加密，加密失败时保留当前填写内容。打开草稿时先在独立向导中还原并校验，成功后才替换当前窗口。
 

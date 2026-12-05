@@ -22,6 +22,7 @@ class EvidenceLibrary:
         *,
         include_child_support=False,
         loan_multi_disbursement=False,
+        loan_has_guarantor=False,
         rental_role="lessor",
         contract_role="seller",
         child_support_mode="arrears",
@@ -41,6 +42,13 @@ class EvidenceLibrary:
                     (
                         "多笔出借汇总明细及对应银行/微信/支付宝逐笔转账凭证",
                         "证明各笔款项实际交付时间、金额、交付方式及累计本金数额。",
+                    )
+                )
+            if loan_has_guarantor:
+                items.append(
+                    (
+                        "保证合同／借条担保条款及向保证人催告凭证",
+                        "证明保证人提供担保的意思表示、保证方式、担保范围及保证期间内主张权利的事实。",
                     )
                 )
             return items

@@ -39,6 +39,7 @@ def _blank_payload(case_type):
         "evidence": {"state": "NOT_INITIALIZED", "rows": []},
         "repayments": [],
         "loan_disbursements": [],
+        "loan_guarantors": [],
         "rental_obligations": [],
         "statutory_representatives": [],
         "support_payments": [],
@@ -70,6 +71,8 @@ def _loan_payload(**overrides):
         _strip_v15_fields(payload)
     elif payload["schema_version"] == 15:
         _strip_v16_fields(payload)
+    elif payload["schema_version"] == 16:
+        _strip_v17_fields(payload)
     return payload
 
 
@@ -96,6 +99,8 @@ def _rental_payload(**overrides):
         _strip_v15_fields(payload)
     elif payload["schema_version"] == 15:
         _strip_v16_fields(payload)
+    elif payload["schema_version"] == 16:
+        _strip_v17_fields(payload)
     return payload
 
 
@@ -116,6 +121,8 @@ def _child_support_payload(**overrides):
         _strip_v15_fields(payload)
     elif payload["schema_version"] == 15:
         _strip_v16_fields(payload)
+    elif payload["schema_version"] == 16:
+        _strip_v17_fields(payload)
     return payload
 
 
@@ -222,6 +229,14 @@ def _strip_v16_fields(payload):
     payload.pop("loan_disbursements", None)
     if payload.get("case_type") == "loan":
         for key in schema._LOAN_FLAGS_ADDED_IN_V16:
+            payload["factual_flags"].pop(key, None)
+    return _strip_v17_fields(payload)
+
+
+def _strip_v17_fields(payload):
+    payload.pop("loan_guarantors", None)
+    if payload.get("case_type") == "loan":
+        for key in schema._LOAN_FLAGS_ADDED_IN_V17:
             payload["factual_flags"].pop(key, None)
     return payload
 
@@ -823,6 +838,7 @@ def test_version_one_non_labor_draft_is_migrated_unchanged():
         "has_iou": True,
         "has_repayment": None,
         "loan_disbursement_mode": None,
+        "loan_guarantor_mode": None,
     }
 
 
@@ -920,6 +936,7 @@ def test_version_five_loan_draft_leaves_repayment_unconfirmed():
         "has_iou": True,
         "has_repayment": None,
         "loan_disbursement_mode": None,
+        "loan_guarantor_mode": None,
     }
 
 
@@ -947,6 +964,7 @@ def test_version_seven_loan_draft_leaves_repayment_unconfirmed():
         "has_iou": True,
         "has_repayment": None,
         "loan_disbursement_mode": None,
+        "loan_guarantor_mode": None,
     }
     assert document.fields["principal"] == "50000"
     assert document.fields["remaining_principal"] == ""

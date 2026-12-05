@@ -16,14 +16,30 @@ from models.calculations import CalculationError, MAX_MONETARY_OPERAND, parse_de
 from models.constants import (  # noqa: F401  (re-exported for callers/tests)
     DISBURSEMENT_KEYS,
     DISBURSEMENT_TEXT_LIMITS,
+    GUARANTEE_PERIOD_AGREED,
+    GUARANTEE_PERIOD_LABELS,
+    GUARANTEE_PERIOD_MODES,
+    GUARANTEE_PERIOD_UNAGREED,
+    GUARANTEE_TYPES,
+    GUARANTEE_TYPE_GENERAL,
+    GUARANTEE_TYPE_JOINT,
+    GUARANTEE_TYPE_LABELS,
     LOAN_DISBURSEMENT_LABELS,
     LOAN_DISBURSEMENT_MODES,
     LOAN_DISBURSEMENT_MULTIPLE,
     LOAN_DISBURSEMENT_SINGLE,
+    LOAN_GUARANTOR_KEYS,
+    LOAN_GUARANTOR_MODES,
+    LOAN_GUARANTOR_MODE_LABELS,
+    LOAN_GUARANTOR_NONE,
+    LOAN_GUARANTOR_PRESENT,
+    LOAN_GUARANTOR_TEXT_LIMITS,
     MAX_DISBURSEMENT_ROWS,
 )
 from models.loan import (  # noqa: F401  (re-exported for callers/tests)
     loan_disbursement_issue,
+    loan_guarantor_issue,
+    loan_guarantor_warnings,
     loan_repayment_issue,
     summarize_loan_disbursements,
 )
@@ -72,6 +88,9 @@ def evaluate_loan_eligibility(
     principal_amount="",
     payment_method="",
     disbursement_records=None,
+    guarantor_mode=None,
+    guarantor_rows=None,
+    defendant_names=None,
     interest_rate="",
     interest_start_date="",
     has_repayment=None,
@@ -125,6 +144,15 @@ def evaluate_loan_eligibility(
             focus = "has_repayment"
         return LoanEligibility(False, rep_issue, focus_key=focus)
 
+    guar_issue = loan_guarantor_issue(
+        guarantor_mode,
+        guarantor_rows,
+        defendant_names,
+        today=today,
+    )
+    if guar_issue:
+        return LoanEligibility(False, guar_issue, focus_key="guarantor_panel")
+
     if bool((demand_date or "").strip()) != bool((demand_method or "").strip()):
         return LoanEligibility(
             False,
@@ -168,5 +196,6 @@ def evaluate_loan_eligibility(
                 "提示：本案同时存在多笔出借与还款记录，系统不自动在各笔本金与利息之间进行冲抵分配"
                 "（《民法典》第560–561条），请人工核对结算明细。"
             )
+    warnings.extend(loan_guarantor_warnings(guarantor_mode, guarantor_rows))
 
     return LoanEligibility(True, warning="\n".join(warnings))

@@ -50,6 +50,8 @@ from models.labor import LaborCaseModel  # noqa: F401
 from models.loan import (  # noqa: F401
     LoanCaseModel,
     loan_disbursement_issue,
+    loan_guarantor_issue,
+    loan_guarantor_warnings,
     loan_repayment_issue,
     summarize_loan_disbursements,
 )

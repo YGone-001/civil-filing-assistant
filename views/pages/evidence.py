@@ -206,7 +206,10 @@ class EvidencePage(_TitledPage):
         from utils.evidence_library import EvidenceLibrary
 
         if case_type == "loan":
-            from utils.loan_security import LOAN_DISBURSEMENT_MULTIPLE
+            from utils.loan_security import (
+                LOAN_DISBURSEMENT_MULTIPLE,
+                LOAN_GUARANTOR_PRESENT,
+            )
 
             wizard = self.wizard()
             page = getattr(wizard, "loan_claim_page", None) if wizard is not None else None
@@ -214,9 +217,15 @@ class EvidencePage(_TitledPage):
                 page is not None
                 and page.get_disbursement_mode() == LOAN_DISBURSEMENT_MULTIPLE
             )
+            has_guarantor = (
+                page is not None
+                and page.get_guarantor_mode() == LOAN_GUARANTOR_PRESENT
+                and any(row.get("is_guarantor") for row in page.get_guarantor_rows())
+            )
             return EvidenceLibrary.get_default_evidence(
                 case_type,
                 loan_multi_disbursement=multi,
+                loan_has_guarantor=has_guarantor,
             )
         if case_type == "divorce":
             return EvidenceLibrary.get_default_evidence(

@@ -69,13 +69,17 @@ from models.constants import (
     BUYER_CLAIMS,
     DISBURSEMENT_KEYS,
     DISBURSEMENT_TEXT_LIMITS,
+    GUARANTEE_PERIOD_MODES,
+    GUARANTEE_TYPES,
+    LOAN_GUARANTOR_KEYS,
+    LOAN_GUARANTOR_TEXT_LIMITS,
     MAX_DISBURSEMENT_ROWS,
 )
 from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
 from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -169,7 +173,8 @@ _DOCUMENT_KEYS_V8 = _DOCUMENT_KEYS_V3 + ("agent",)
 _DOCUMENT_KEYS_V9 = _DOCUMENT_KEYS_V8 + ("repayments",)
 _DOCUMENT_KEYS_V10 = _DOCUMENT_KEYS_V9 + ("rental_obligations",)
 _DOCUMENT_KEYS_V15 = _DOCUMENT_KEYS_V10 + ("statutory_representatives", "support_payments")
-_DOCUMENT_KEYS = _DOCUMENT_KEYS_V15 + ("loan_disbursements",)
+_DOCUMENT_KEYS_V16 = _DOCUMENT_KEYS_V15 + ("loan_disbursements",)
+_DOCUMENT_KEYS = _DOCUMENT_KEYS_V16 + ("loan_guarantors",)
 
 #: Agent record contract: ``None`` (section never opened) or a complete
 #: record. An empty string for ``type`` means "no role stated".
@@ -226,6 +231,7 @@ class DraftDocument:
     statutory_representatives: tuple = ()
     support_payments: tuple = ()
     loan_disbursements: tuple = ()
+    loan_guarantors: tuple = ()
 
     def to_payload(self):
         """Return the wire representation (insertion ordered, no extra keys)."""
@@ -245,6 +251,7 @@ class DraftDocument:
             },
             "repayments": [dict(row) for row in self.repayment_rows],
             "loan_disbursements": [dict(row) for row in self.loan_disbursements],
+            "loan_guarantors": [dict(row) for row in self.loan_guarantors],
             "rental_obligations": [dict(row) for row in self.rental_obligations],
             "statutory_representatives": [
                 dict(row) for row in self.statutory_representatives
@@ -523,6 +530,41 @@ def _validate_loan_disbursements(case_type, value):
     )
 
 
+def _validate_loan_guarantors(case_type, value, defendant_count):
+    """Validate per-defendant private-loan guarantor rows."""
+    if not isinstance(value, list):
+        raise DraftValidationError("loan_guarantors 必须是数组。")
+    if value and (case_type != "loan" or len(value) != defendant_count):
+        raise DraftValidationError("借贷保证人记录必须与被告卡片逐一对应。")
+
+    validated = []
+    for index, raw_row in enumerate(value):
+        label = f"loan_guarantors[{index}]"
+        mapping = _require_mapping(raw_row, label)
+        _require_exact_keys(mapping, LOAN_GUARANTOR_KEYS, label)
+
+        is_guarantor = mapping["is_guarantor"]
+        if not isinstance(is_guarantor, bool):
+            raise DraftValidationError(f"{label}.is_guarantor 必须是布尔值。")
+        g_type = mapping["guarantee_type"]
+        if g_type is not None and g_type not in GUARANTEE_TYPES:
+            raise DraftValidationError(f"{label}.guarantee_type 不是受支持的取值。")
+        p_mode = mapping["guarantee_period_mode"]
+        if p_mode is not None and p_mode not in GUARANTEE_PERIOD_MODES:
+            raise DraftValidationError(
+                f"{label}.guarantee_period_mode 不是受支持的取值。"
+            )
+        row = {
+            "is_guarantor": is_guarantor,
+            "guarantee_type": g_type,
+            "guarantee_period_mode": p_mode,
+        }
+        for key, limit in LOAN_GUARANTOR_TEXT_LIMITS.items():
+            row[key] = _require_text(mapping[key], f"{label}.{key}", limit)
+        validated.append(row)
+    return tuple(validated)
+
+
 def _validate_support_payments(case_type, value):
     """Validate the optional child-support payment ledger."""
     return _validate_ledger_rows(
@@ -667,6 +709,8 @@ def _migrate(mapping):
         upgraded = _migrate_v14_to_v15(upgraded)
     if upgraded.get("schema_version") == 15:
         upgraded = _migrate_v15_to_v16(upgraded)
+    if upgraded.get("schema_version") == 16:
+        upgraded = _migrate_v16_to_v17(upgraded)
     return upgraded
 
 
@@ -1103,6 +1147,28 @@ def _migrate_v15_to_v16(mapping):
     return upgraded
 
 
+_LOAN_FLAGS_ADDED_IN_V17 = ("loan_guarantor_mode",)
+
+
+def _migrate_v16_to_v17(mapping):
+    """Version 16 -> 17 shape: private-loan guarantor mode & per-defendant roles."""
+    upgraded = dict(mapping)
+    if "loan_guarantors" in upgraded:
+        raise DraftValidationError("草稿文档的字段集合不符合草稿格式。")
+    upgraded["loan_guarantors"] = []
+    if upgraded.get("case_type") == "loan":
+        flags = upgraded.get("factual_flags")
+        if isinstance(flags, dict):
+            flags = dict(flags)
+            for key in _LOAN_FLAGS_ADDED_IN_V17:
+                if key in flags:
+                    raise DraftValidationError("factual_flags 的字段集合不符合草稿格式。")
+                flags[key] = None
+            upgraded["factual_flags"] = flags
+    upgraded["schema_version"] = 17
+    return upgraded
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -1131,6 +1197,8 @@ def validate_document(payload):
             expected_keys = _DOCUMENT_KEYS_V10
         elif version <= 15:
             expected_keys = _DOCUMENT_KEYS_V15
+        elif version == 16:
+            expected_keys = _DOCUMENT_KEYS_V16
         else:
             expected_keys = _DOCUMENT_KEYS
         _require_exact_keys(mapping, expected_keys, "草稿文档")
@@ -1158,6 +1226,9 @@ def validate_document(payload):
     loan_disbursements = _validate_loan_disbursements(
         case_type, mapping["loan_disbursements"]
     )
+    loan_guarantors = _validate_loan_guarantors(
+        case_type, mapping["loan_guarantors"], len(parties["defendants"])
+    )
     agent = _validate_agent(mapping["agent"])
     rental_obligations = _validate_rental_obligations(
         case_type, mapping["rental_obligations"], len(parties["defendants"])
@@ -1180,6 +1251,7 @@ def validate_document(payload):
         evidence_rows=rows,
         repayment_rows=repayments,
         loan_disbursements=loan_disbursements,
+        loan_guarantors=loan_guarantors,
         rental_obligations=rental_obligations,
         statutory_representatives=statutory_representatives,
         support_payments=support_payments,

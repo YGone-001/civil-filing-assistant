@@ -8,8 +8,10 @@ confirmations, and optional demand pairing."""
 
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -25,12 +27,24 @@ from models.calculations import format_money as _format_money, validate_rate_tex
 from models.validation import ValidationStatus
 from utils.loan_security import (
     DISBURSEMENT_KEYS,
+    GUARANTEE_PERIOD_AGREED,
+    GUARANTEE_PERIOD_LABELS,
+    GUARANTEE_PERIOD_MODES,
+    GUARANTEE_TYPES,
+    GUARANTEE_TYPE_LABELS,
     LOAN_DISBURSEMENT_LABELS,
     LOAN_DISBURSEMENT_MODES,
     LOAN_DISBURSEMENT_MULTIPLE,
     LOAN_DISBURSEMENT_SINGLE,
+    LOAN_GUARANTOR_MODES,
+    LOAN_GUARANTOR_MODE_LABELS,
+    LOAN_GUARANTOR_NONE,
+    LOAN_GUARANTOR_PRESENT,
+    LOAN_GUARANTOR_TEXT_LIMITS,
     evaluate_loan_eligibility,
     loan_disbursement_issue,
+    loan_guarantor_issue,
+    loan_guarantor_warnings,
     loan_repayment_issue,
     summarize_loan_disbursements,
 )
@@ -63,6 +77,7 @@ class LoanClaimPage(_TitledPage):
         super().__init__()
         self.set_page_title("填写案情与请求（民间借贷）")
         self._cached_disbursement_total = ""
+        self._guarantor_rows = {}
 
         root = QVBoxLayout()
 
@@ -283,8 +298,29 @@ class LoanClaimPage(_TitledPage):
         self.repayment_panel.setVisible(False)
         amounts.addRow("还款明细:", self.repayment_panel)
 
-        # --- 三、催款情况（选填） -------------------------------------------
-        demand = _section(root, "三、催款情况（选填）")
+        # --- 三、保证人信息（如有） -----------------------------------------
+        guarantor = _section(root, "三、保证人信息（如有）")
+
+        self.guarantor_mode_combo = _compact_combo()
+        for mode in LOAN_GUARANTOR_MODES:
+            self.guarantor_mode_combo.addItem(LOAN_GUARANTOR_MODE_LABELS[mode], mode)
+        self.guarantor_mode_combo.setAccessibleName("保证人设置")
+        guarantor.addRow("是否有保证人:", self.guarantor_mode_combo)
+
+        self.guarantor_container = QWidget()
+        self._guarantor_layout = QVBoxLayout(self.guarantor_container)
+        self._guarantor_layout.setContentsMargins(0, 0, 0, 0)
+        self.guarantor_container.setVisible(False)
+        guarantor.addRow(self.guarantor_container)
+
+        self.guarantor_hint = QLabel("")
+        self.guarantor_hint.setObjectName(WARNING_LABEL)
+        self.guarantor_hint.setWordWrap(True)
+        self.guarantor_hint.setVisible(False)
+        guarantor.addRow("", self.guarantor_hint)
+
+        # --- 四、催款情况（选填） -------------------------------------------
+        demand = _section(root, "四、催款情况（选填）")
 
         self.demand_date = QLineEdit()
         self.demand_date.setPlaceholderText("如: 2023年10月（未催款的可不填）")
@@ -305,8 +341,8 @@ class LoanClaimPage(_TitledPage):
 
         add_supplement_section(self, root, "loan", enable_lawyer_fee_quick_fill=True)
 
-        # --- 四、建议管辖法院 ------------------------------------------------
-        court = _section(root, "四、建议管辖法院")
+        # --- 五、建议管辖法院 ------------------------------------------------
+        court = _section(root, "五、建议管辖法院")
 
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 广州市天河区人民法院")
@@ -342,6 +378,13 @@ class LoanClaimPage(_TitledPage):
         self.repayment_table.itemChanged.connect(self._refresh_repayment)
         self.remaining_principal.textChanged.connect(self._refresh_repayment)
         self.principal.textChanged.connect(self._refresh_disbursement)
+        self.guarantor_mode_combo.currentIndexChanged.connect(
+            self._on_guarantor_mode_changed
+        )
+
+    def initializePage(self):
+        super().initializePage()
+        self.sync_guarantor_rows()
 
     # ------------------------------------------------------------------ #
     # Disbursement mode & multi-advance ledger helpers
@@ -522,10 +565,221 @@ class LoanClaimPage(_TitledPage):
         return bool(self.get_repayment_rows())
 
     # ------------------------------------------------------------------ #
+    # Structured guarantor controls bound to PartyPage defendant cards
+    # ------------------------------------------------------------------ #
+
+    def get_guarantor_mode(self):
+        """Return ``'none'`` or ``'present'``."""
+        return self.guarantor_mode_combo.currentData() or LOAN_GUARANTOR_NONE
+
+    def set_guarantor_mode(self, mode):
+        index = self.guarantor_mode_combo.findData(mode)
+        self.guarantor_mode_combo.setCurrentIndex(index if index >= 0 else 0)
+
+    def _defendant_cards(self):
+        wizard = self.wizard()
+        return wizard.party_page.defendant_widgets if wizard is not None else []
+
+    def _named_defendant_cards(self):
+        return [card for card in self._defendant_cards() if card["name"].text().strip()]
+
+    def _add_guarantor_row_ui(self):
+        group = QGroupBox()
+        outer = QVBoxLayout(group)
+
+        is_guarantor = QCheckBox("标记该被告为保证人")
+        outer.addWidget(is_guarantor)
+
+        detail_widget = QWidget()
+        form = QFormLayout(detail_widget)
+        form.setContentsMargins(0, 0, 0, 0)
+
+        g_type = _compact_combo()
+        g_type.addItem("请选择保证方式（必选，不代为推定）", None)
+        for key in GUARANTEE_TYPES:
+            g_type.addItem(GUARANTEE_TYPE_LABELS[key], key)
+
+        p_mode = _compact_combo()
+        p_mode.addItem("请选择保证期间情况（必选）", None)
+        for key in GUARANTEE_PERIOD_MODES:
+            p_mode.addItem(GUARANTEE_PERIOD_LABELS[key], key)
+
+        p_text_label = QLabel("约定保证期间:")
+        p_text = QLineEdit()
+        p_text.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_period_text"])
+        p_text.setPlaceholderText("如: 主债务履行期限届满之日起二年")
+
+        g_date = DateLineEdit(restrict_future=True)
+        g_date.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_date"])
+        g_date.setPlaceholderText("选填 YYYY-MM-DD，如 2024-01-01")
+
+        g_scope = QLineEdit()
+        g_scope.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_scope"])
+        g_scope.setPlaceholderText("选填，如: 借款本金、利息及实现债权的费用")
+
+        form.addRow("保证方式:", g_type)
+        form.addRow("保证期间:", p_mode)
+        form.addRow(p_text_label, p_text)
+        form.addRow("保证签约日期:", g_date)
+        form.addRow("担保范围:", g_scope)
+
+        detail_widget.setVisible(False)
+        p_text_label.setVisible(False)
+        p_text.setVisible(False)
+        outer.addWidget(detail_widget)
+
+        row_state = {
+            "group": group,
+            "is_guarantor": is_guarantor,
+            "detail_widget": detail_widget,
+            "guarantee_type": g_type,
+            "guarantee_period_mode": p_mode,
+            "period_text_label": p_text_label,
+            "guarantee_period_text": p_text,
+            "guarantee_date": g_date,
+            "guarantee_scope": g_scope,
+        }
+
+        def _sync_row_visibility(*_):
+            checked = is_guarantor.isChecked()
+            detail_widget.setVisible(checked)
+            agreed = checked and p_mode.currentData() == GUARANTEE_PERIOD_AGREED
+            p_text_label.setVisible(agreed)
+            p_text.setVisible(agreed)
+            self._sync_all_hints()
+
+        is_guarantor.toggled.connect(_sync_row_visibility)
+        g_type.currentIndexChanged.connect(lambda *_: self._sync_all_hints())
+        p_mode.currentIndexChanged.connect(_sync_row_visibility)
+        p_text.textChanged.connect(lambda *_: self._sync_all_hints())
+        g_date.textChanged.connect(lambda *_: self._sync_all_hints())
+        g_scope.textChanged.connect(lambda *_: self._sync_all_hints())
+
+        self._guarantor_layout.addWidget(group)
+        return row_state
+
+    def sync_guarantor_rows(self):
+        """Keep guarantor controls bound to PartyPage defendant cards."""
+        cards = self._defendant_cards()
+        current = {card["group"] for card in cards}
+        for removed in list(self._guarantor_rows.keys() - current):
+            state = self._guarantor_rows.pop(removed)
+            self._guarantor_layout.removeWidget(state["group"])
+            state["group"].deleteLater()
+
+        is_present = self.get_guarantor_mode() == LOAN_GUARANTOR_PRESENT
+        named_number = 0
+        for card in cards:
+            if card["group"] not in self._guarantor_rows:
+                self._guarantor_rows[card["group"]] = self._add_guarantor_row_ui()
+            state = self._guarantor_rows[card["group"]]
+            name = card["name"].text().strip()
+            state["group"].setVisible(bool(is_present and name))
+            if name:
+                named_number += 1
+                state["group"].setTitle(f"被告{named_number} · {name}")
+                state["is_guarantor"].setAccessibleName(f"被告{named_number} 标记为保证人")
+                state["guarantee_type"].setAccessibleName(f"被告{named_number} 保证方式")
+                state["guarantee_period_mode"].setAccessibleName(f"被告{named_number} 保证期间")
+                state["guarantee_period_text"].setAccessibleName(f"被告{named_number} 约定保证期间")
+                state["guarantee_date"].setAccessibleName(f"被告{named_number} 保证签约日期")
+                state["guarantee_scope"].setAccessibleName(f"被告{named_number} 担保范围")
+
+        self.guarantor_container.setVisible(
+            is_present and bool(self._named_defendant_cards())
+        )
+        self._sync_all_hints()
+
+    def _on_guarantor_mode_changed(self, *_args):
+        self.sync_guarantor_rows()
+
+    def get_guarantor_rows(self, *, for_draft=False):
+        cards = self._defendant_cards() if for_draft else self._named_defendant_cards()
+        rows = []
+        for card in cards:
+            state = self._guarantor_rows.get(card["group"])
+            if state is None:
+                rows.append({
+                    "is_guarantor": False,
+                    "guarantee_type": None,
+                    "guarantee_period_mode": None,
+                    "guarantee_period_text": "",
+                    "guarantee_date": "",
+                    "guarantee_scope": "",
+                })
+            else:
+                rows.append({
+                    "is_guarantor": state["is_guarantor"].isChecked(),
+                    "guarantee_type": state["guarantee_type"].currentData(),
+                    "guarantee_period_mode": state["guarantee_period_mode"].currentData(),
+                    "guarantee_period_text": state["guarantee_period_text"].text().strip(),
+                    "guarantee_date": state["guarantee_date"].text().strip(),
+                    "guarantee_scope": state["guarantee_scope"].text().strip(),
+                })
+        return rows
+
+    def restore_guarantor_rows(self, rows):
+        self.sync_guarantor_rows()
+        for card, row in zip(self._defendant_cards(), rows or ()):
+            state = self._guarantor_rows.get(card["group"])
+            if state is None:
+                continue
+            widgets = (
+                state["is_guarantor"],
+                state["guarantee_type"],
+                state["guarantee_period_mode"],
+                state["guarantee_period_text"],
+                state["guarantee_date"],
+                state["guarantee_scope"],
+            )
+            for widget in widgets:
+                widget.blockSignals(True)
+            try:
+                state["is_guarantor"].setChecked(bool(row.get("is_guarantor")))
+                type_idx = state["guarantee_type"].findData(row.get("guarantee_type"))
+                state["guarantee_type"].setCurrentIndex(type_idx if type_idx >= 0 else 0)
+                period_idx = state["guarantee_period_mode"].findData(
+                    row.get("guarantee_period_mode")
+                )
+                state["guarantee_period_mode"].setCurrentIndex(
+                    period_idx if period_idx >= 0 else 0
+                )
+                state["guarantee_period_text"].setText(
+                    str(row.get("guarantee_period_text", "") or "")
+                )
+                state["guarantee_date"].setText(str(row.get("guarantee_date", "") or ""))
+                state["guarantee_scope"].setText(str(row.get("guarantee_scope", "") or ""))
+                checked = state["is_guarantor"].isChecked()
+                state["detail_widget"].setVisible(checked)
+                agreed = (
+                    checked
+                    and state["guarantee_period_mode"].currentData()
+                    == GUARANTEE_PERIOD_AGREED
+                )
+                state["period_text_label"].setVisible(agreed)
+                state["guarantee_period_text"].setVisible(agreed)
+            finally:
+                for widget in widgets:
+                    widget.blockSignals(False)
+        self.sync_guarantor_rows()
+
+    def has_user_guarantor_input(self):
+        return any(
+            bool(row.get("is_guarantor"))
+            or row.get("guarantee_type") is not None
+            or row.get("guarantee_period_mode") is not None
+            or any(str(row.get(key, "") or "").strip() for key in LOAN_GUARANTOR_TEXT_LIMITS)
+            for row in self.get_guarantor_rows(for_draft=True)
+        )
+
+    # ------------------------------------------------------------------ #
     # Shared eligibility evaluation & hints
     # ------------------------------------------------------------------ #
 
     def evaluate_current(self, *, require_required_fields=False, require_court=False):
+        defendant_names = [
+            card["name"].text().strip() for card in self._named_defendant_cards()
+        ]
         return evaluate_loan_eligibility(
             disbursement_mode=self.get_disbursement_mode(),
             loan_date=self.loan_date.text(),
@@ -533,6 +787,9 @@ class LoanClaimPage(_TitledPage):
             principal_amount=self.principal.text(),
             payment_method=self.payment_method.text(),
             disbursement_records=self.get_disbursement_rows(),
+            guarantor_mode=self.get_guarantor_mode(),
+            guarantor_rows=self.get_guarantor_rows(),
+            defendant_names=defendant_names,
             interest_rate=self.rate.text(),
             interest_start_date=self.start_date.text(),
             has_repayment=self.get_has_repayment(),
@@ -552,6 +809,16 @@ class LoanClaimPage(_TitledPage):
             self.principal.text(),
         )
 
+    def _guarantor_issue(self):
+        defendant_names = [
+            card["name"].text().strip() for card in self._named_defendant_cards()
+        ]
+        return loan_guarantor_issue(
+            self.get_guarantor_mode(),
+            self.get_guarantor_rows(),
+            defendant_names,
+        )
+
     def _repayment_issue(self):
         return loan_repayment_issue(
             self.get_has_repayment(),
@@ -566,13 +833,33 @@ class LoanClaimPage(_TitledPage):
 
         disb_issue = self._disbursement_issue()
         rep_issue = self._repayment_issue()
+        guar_issue = self._guarantor_issue()
         cond_issue = self._conditional_issue()
-        elig = self.evaluate_current(require_required_fields=False, require_court=False)
 
         if self.get_disbursement_mode() == LOAN_DISBURSEMENT_MULTIPLE:
-            _set_status(self.disbursement_hint, disb_issue or elig.warning)
+            multi_warnings = []
+            if self.rate.text().strip():
+                multi_warnings.append(
+                    "提示：多笔分次出借涉及各笔款项实际交付日期不同，本工具不自动逐笔暂计利息总额；"
+                    "起诉状将采用中性计息表述并提示结合各笔交付日期人工核对结算。"
+                )
+            if self.get_has_repayment() is True:
+                multi_warnings.append(
+                    "提示：本案同时存在多笔出借与还款记录，系统不自动在各笔本金与利息之间进行冲抵分配"
+                    "（《民法典》第560–561条），请人工核对结算明细。"
+                )
+            _set_status(self.disbursement_hint, disb_issue or "\n".join(multi_warnings))
         else:
             _set_status(self.disbursement_hint, "")
+
+        if self.get_guarantor_mode() == LOAN_GUARANTOR_PRESENT:
+            guar_warnings = loan_guarantor_warnings(
+                self.get_guarantor_mode(), self.get_guarantor_rows()
+            )
+            _set_status(self.guarantor_hint, guar_issue or "\n".join(guar_warnings))
+        else:
+            _set_status(self.guarantor_hint, "")
+
         _set_status(self.repayment_hint, rep_issue)
         _set_status(self.cond_hint, cond_issue)
         self.completeChanged.emit()
@@ -616,12 +903,15 @@ class LoanClaimPage(_TitledPage):
                 "remaining_principal": self.remaining_principal,
                 "repayment_table": self.repayment_table,
                 "has_repayment": self.repayment_group.checkedButton() or self.repayment_unknown,
+                "guarantor_panel": self.guarantor_mode_combo,
                 "demand_date": self.demand_date,
             }
             if cond_elig.focus_key in ("disbursement_table", "disbursement_mode", "principal"):
                 _set_status(self.disbursement_hint, cond_elig.reason)
             elif cond_elig.focus_key in ("remaining_principal", "repayment_table", "has_repayment"):
                 _set_status(self.repayment_hint, cond_elig.reason)
+            elif cond_elig.focus_key == "guarantor_panel":
+                _set_status(self.guarantor_hint, cond_elig.reason)
             else:
                 _set_status(self.cond_hint, cond_elig.reason)
             target = focus_map.get(cond_elig.focus_key)

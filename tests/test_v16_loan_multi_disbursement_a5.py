@@ -369,7 +369,7 @@ def test_a5_loan_multi_ui_no_silent_overwrite_layout_and_export_gate(
 
 
 def test_v16_dpapi_roundtrip_v15_migration_and_wipe(qapp, tmp_path):
-    assert SCHEMA_VERSION == 16
+    assert SCHEMA_VERSION >= 16
 
     wizard, _ = make_wizard()
     restored = None
@@ -377,7 +377,7 @@ def test_v16_dpapi_roundtrip_v15_migration_and_wipe(qapp, tmp_path):
         _populate_multi_loan_wizard(wizard, sync_principal=True, with_repayment=True)
         payload = capture_draft(wizard, "evidence")
         document = schema.validate_document(payload)
-        assert document.schema_version == 16
+        assert document.schema_version == SCHEMA_VERSION
         assert document.factual_flags["loan_disbursement_mode"] == LOAN_DISBURSEMENT_MULTIPLE
         assert len(document.loan_disbursements) == 2
         assert document.loan_disbursements[0]["voucher"] == "示例网银回单-001"
@@ -426,7 +426,7 @@ def test_v16_dpapi_roundtrip_v15_migration_and_wipe(qapp, tmp_path):
     v15_payload["fields"]["loan_date"] = "2024-01-01"
     v15_payload["fields"]["principal"] = "30000"
     upgraded = schema.validate_document(v15_payload)
-    assert upgraded.schema_version == 16
+    assert upgraded.schema_version == SCHEMA_VERSION
     assert upgraded.loan_disbursements == ()
     assert upgraded.factual_flags["loan_disbursement_mode"] is None
     assert upgraded.fields["principal"] == "30000"
@@ -448,7 +448,7 @@ def test_v16_dpapi_roundtrip_v15_migration_and_wipe(qapp, tmp_path):
     with pytest.raises(DraftValidationError):
         schema.validate_document(bad_amt)
 
-    # Unknown v17 must fail closed
-    bad_v17 = {**upgraded.to_payload(), "schema_version": 17}
+    # Unknown future version must fail closed
+    bad_future = {**upgraded.to_payload(), "schema_version": SCHEMA_VERSION + 1}
     with pytest.raises(DraftValidationError):
-        schema.validate_document(bad_v17)
+        schema.validate_document(bad_future)

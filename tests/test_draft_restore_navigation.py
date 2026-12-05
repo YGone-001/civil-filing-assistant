@@ -442,6 +442,7 @@ def test_unconfirmed_tri_state_survives_restore_navigation(qapp, tmp_path, monke
         "has_iou": None,
         "has_repayment": False,
         "loan_disbursement_mode": "single",
+        "loan_guarantor_mode": "none",
     }
 
     path = _navigate_and_save(wizard, draft, tmp_path, monkeypatch, "loan", 3, prepare=False)

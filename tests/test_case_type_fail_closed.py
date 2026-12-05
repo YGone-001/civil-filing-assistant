@@ -46,6 +46,8 @@ def _fake_view(case_type):
         loan_claim_page=SimpleNamespace(
             get_disbursement_mode=lambda: "single",
             get_disbursement_rows=lambda: [],
+            get_guarantor_mode=lambda: "none",
+            get_guarantor_rows=lambda: [],
             get_has_iou=lambda: None,
             get_has_repayment=lambda: None,
             get_repayment_rows=lambda: [],

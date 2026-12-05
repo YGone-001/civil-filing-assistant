@@ -131,4 +131,4 @@ def test_civil_pages_show_preservation_fee_anti_duplication_hint(qapp, page_attr
 def test_labor_page_omits_civil_preservation_fee_hint_and_schema_is_current(qapp):
     wizard, _ = make_wizard()
     assert "财产保全申请费" not in wizard.labor_claim_page.supplement_hint.text()
-    assert SCHEMA_VERSION == 16
+    assert SCHEMA_VERSION == 17
