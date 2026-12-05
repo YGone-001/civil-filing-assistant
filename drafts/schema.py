@@ -47,42 +47,32 @@ from models.case_model import (
     AGENT_TYPES,
     AGENT_AUTHORITY_LIMIT,
     OPTIONAL_PARTY_FIELDS,
-    RENTAL_LEASE_STATUSES,
     RENTAL_OBLIGATION_TEXT_LIMITS,
-    RENTAL_PAYMENT_STATUSES,
     SERVICE_ADDRESS_SOURCES,
     STATUTORY_REP_KEYS,
     STATUTORY_REP_TEXT_LIMITS,
 )
-from utils.child_support_security import (
-    CLAIM_MODES,
-    ENFORCEMENT_BASIS_TYPES,
-    INCREASE_GROUNDS,
-    MAX_MINOR_PLAINTIFFS,
-    PLAINTIFF_CAPACITIES,
-    PRIOR_INSTRUMENT_TYPES,
+from models.field_registry import (
+    CASE_TYPES,
+    CLAIM_PAGE_NAMES_BY_CASE,
+    FLAG_FIELDS,
+    FieldSpec,
+    LONG_TEXT_LIMIT,
+    NUMERIC_LIMIT,
+    STRING_FLAGS,
+    STRING_FLAG_VALUES,
+    TEXT_FIELDS,
+    TEXT_LIMIT,
+    TRI_STATE_FLAGS,
 )
-from utils.labor_security import (
-    LABOR_PROCEDURES,
-    LABOR_REFUSAL_GROUNDS,
-    LABOR_ROLES,
-)
-from utils.rental_security import (
-    DEPOSIT_REFUND_STATUSES,
-    LESSEE_CLAIMS,
-    LESSEE_TERMINATION_BASES,
-    RENTAL_ROLES,
-)
+from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
+from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
 SCHEMA_VERSION = 13
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
-
-#: Case categories this build can restore. Mirrors
-#: ``presenters.model_builder.SUPPORTED_CASE_TYPES`` and is asserted equal there.
-CASE_TYPES = ("loan", "contract", "property", "labor", "divorce", "rental", "child_support")
 
 #: Stable page names used by ``resume_page`` (never numeric Qt ids).
 RESUME_PAGES = (
@@ -113,11 +103,8 @@ EVIDENCE_STATES = (
 #: States that may not carry any row, enforced on both save and load.
 EMPTY_EVIDENCE_STATES = ("NOT_INITIALIZED", "USER_EXPLICITLY_CLEARED")
 
-#: Bounds. Generous enough for real free-text input, small enough to keep a
-#: hostile file from turning into a memory or UI problem.
-TEXT_LIMIT = 2000
-LONG_TEXT_LIMIT = 8000
-NUMERIC_LIMIT = 40
+#: Bounds kept local for non-field records; text-field limits live in
+#: :mod:`models.field_registry` (``TEXT_LIMIT``, ``LONG_TEXT_LIMIT``, ``NUMERIC_LIMIT``).
 MAX_PARTIES_PER_SIDE = 20
 MAX_EVIDENCE_ROWS = 50
 MAX_DOCUMENT_BYTES = MAX_PLAINTEXT_BYTES
@@ -188,67 +175,6 @@ _PARTY_GROUP_KEYS_V9 = ("plaintiffs", "defendants")
 _PARTY_GROUP_KEYS = (*_PARTY_GROUP_KEYS_V9, "third_parties")
 _EVIDENCE_KEYS = ("state", "rows")
 
-#: Confirmations whose third state (``None`` = 未确认) is meaningful.
-TRI_STATE_FLAGS = (
-    "has_iou",
-    "has_repayment",
-    "is_delivered",
-    "is_signed",
-    "labor_delay_exception",
-    "is_no_contract",
-    "property_returned",
-    "lessee_deposit_paid",
-    "lessee_premises_delivered",
-    "divorce_registered",
-    "cs_adult_hs_enrolled",
-    "cs_adult_independent",
-)
-
-#: Classification fields stored as ``None`` (unconfirmed) or one of the
-#: vocabulary strings owned by :mod:`utils.labor_security` (imported, so the
-#: two can never drift).
-STRING_FLAGS = (
-    "labor_procedure",
-    "labor_refusal_ground",
-    "labor_role",
-    "rental_role",
-    "lease_status",
-    "payment_status",
-    "lessee_deposit_refund_status",
-    "lessee_termination_basis",
-    "enforcement_basis",
-    "cs_claim_mode",
-    "cs_plaintiff_capacity",
-    "cs_prior_instrument",
-)
-
-#: Allowed values per string classification flag.
-STRING_FLAG_VALUES = {
-    "labor_procedure": LABOR_PROCEDURES,
-    "labor_refusal_ground": LABOR_REFUSAL_GROUNDS,
-    "labor_role": LABOR_ROLES,
-    "rental_role": RENTAL_ROLES,
-    "lease_status": RENTAL_LEASE_STATUSES,
-    "payment_status": RENTAL_PAYMENT_STATUSES,
-    "lessee_deposit_refund_status": DEPOSIT_REFUND_STATUSES,
-    "lessee_termination_basis": LESSEE_TERMINATION_BASES,
-    "enforcement_basis": ENFORCEMENT_BASIS_TYPES,
-    "cs_claim_mode": CLAIM_MODES,
-    "cs_plaintiff_capacity": PLAINTIFF_CAPACITIES,
-    "cs_prior_instrument": PRIOR_INSTRUMENT_TYPES,
-}
-
-#: Case type -> the page name that owns its claim inputs.
-CLAIM_PAGE_NAMES_BY_CASE = {
-    "loan": "loan_claim",
-    "contract": "contract_claim",
-    "property": "property_claim",
-    "labor": "labor_claim",
-    "divorce": "divorce_claim",
-    "rental": "rental_claim",
-    "child_support": "child_support_claim",
-}
-
 __all__ = [
     "CASE_TYPES",
     "CLAIM_PAGE_NAMES_BY_CASE",
@@ -266,189 +192,6 @@ __all__ = [
     "to_json_bytes",
     "validate_document",
 ]
-
-
-@dataclass(frozen=True)
-class FieldSpec:
-    """One case-specific text input of the draft.
-
-    ``key`` is the wizard field identifier already registered by the page, so
-    the draft never invents a second naming scheme; ``widget`` is the page
-    attribute that owns the value, which is what the UI adapter reads and
-    writes.
-    """
-
-    key: str
-    widget: str
-    limit: int = TEXT_LIMIT
-    numeric: bool = False
-
-
-def _specs(entries):
-    return tuple(
-        FieldSpec(key, widget, limit, numeric) for key, widget, limit, numeric in entries
-    )
-
-
-#: Case-specific text inputs, in a fixed order. ``widget`` strips the page's
-#: two-character registration prefix (``c_``, ``p_``, ``l_``, ``d_``).
-TEXT_FIELDS = {
-    "loan": _specs((
-        ("loan_date", "loan_date", TEXT_LIMIT, False),
-        ("loan_reason", "loan_reason", TEXT_LIMIT, False),
-        ("principal", "principal", NUMERIC_LIMIT, True),
-        ("remaining_principal", "remaining_principal", NUMERIC_LIMIT, True),
-        ("payment_method", "payment_method", TEXT_LIMIT, False),
-        ("rate", "rate", NUMERIC_LIMIT, True),
-        ("start_date", "start_date", TEXT_LIMIT, False),
-        ("demand_date", "demand_date", TEXT_LIMIT, False),
-        ("demand_method", "demand_method", TEXT_LIMIT, False),
-        ("loan_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
-        ("loan_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
-        ("court_name", "court_name", TEXT_LIMIT, False),
-    )),
-    "contract": _specs((
-        ("c_contract_date", "contract_date", TEXT_LIMIT, False),
-        ("c_contract_name", "contract_name", TEXT_LIMIT, False),
-        ("c_product_name", "product_name", TEXT_LIMIT, False),
-        ("c_total_amount", "total_amount", NUMERIC_LIMIT, True),
-        ("c_delivery_date", "delivery_date", TEXT_LIMIT, False),
-        ("c_unpaid_amount", "unpaid_amount", NUMERIC_LIMIT, True),
-        ("c_penalty_amount", "penalty_amount", NUMERIC_LIMIT, True),
-        ("c_court_name", "court_name", TEXT_LIMIT, False),
-        ("c_overdue_start", "overdue_start", TEXT_LIMIT, False),
-        ("c_overdue_end", "overdue_end", TEXT_LIMIT, False),
-        ("c_lpr_value", "lpr_value", NUMERIC_LIMIT, True),
-        ("c_lpr_multiple", "lpr_multiple", NUMERIC_LIMIT, True),
-        ("c_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
-        ("c_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
-    )),
-    "property": _specs((
-        ("p_property_addr", "property_addr", TEXT_LIMIT, False),
-        ("p_house_area", "house_area", NUMERIC_LIMIT, True),
-        ("p_fee_rate", "fee_rate", NUMERIC_LIMIT, True),
-        ("p_period_start", "period_start", TEXT_LIMIT, False),
-        ("p_period_end", "period_end", TEXT_LIMIT, False),
-        ("p_late_fee_logic", "late_fee_logic", TEXT_LIMIT, False),
-        ("p_demand_record", "demand_record", LONG_TEXT_LIMIT, False),
-        ("p_total_input", "total_input", NUMERIC_LIMIT, True),
-        ("p_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
-        ("p_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
-        ("p_court_name", "court_name", TEXT_LIMIT, False),
-    )),
-    "labor": _specs((
-        ("l_emp_join_date", "emp_join_date", TEXT_LIMIT, False),
-        ("l_job_title", "job_title", TEXT_LIMIT, False),
-        ("l_monthly_salary", "monthly_salary", NUMERIC_LIMIT, True),
-        ("l_unpaid_months", "unpaid_months", TEXT_LIMIT, False),
-        ("l_emp_term_date", "emp_term_date", TEXT_LIMIT, False),
-        ("l_overtime_hours", "overtime_hours", NUMERIC_LIMIT, True),
-        ("l_overtime_pay", "overtime_pay", NUMERIC_LIMIT, True),
-        ("l_social_sec_info", "social_sec_info", TEXT_LIMIT, False),
-        ("l_court_name", "court_name", TEXT_LIMIT, False),
-        ("l_arb_commission", "arb_commission", TEXT_LIMIT, False),
-        ("l_arb_case_no", "arb_case_no", TEXT_LIMIT, False),
-        ("l_arb_receipt_date", "arb_receipt_date", TEXT_LIMIT, False),
-        ("l_arb_application_date", "arb_application_date", TEXT_LIMIT, False),
-        ("l_arb_acceptance_date", "arb_acceptance_date", TEXT_LIMIT, False),
-        ("l_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
-        ("l_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
-    )),
-    "divorce": _specs((
-        ("d_marriage_date", "marriage_date", TEXT_LIMIT, False),
-        ("d_child_name", "child_name", TEXT_LIMIT, False),
-        ("d_child_birthday", "child_birthday", TEXT_LIMIT, False),
-        ("d_custody_preference", "custody_preference", TEXT_LIMIT, False),
-        ("d_support_monthly", "support_monthly", NUMERIC_LIMIT, True),
-        ("d_divorce_reason", "divorce_reason", TEXT_LIMIT, False),
-        ("d_separation_start_date", "separation_start_date", TEXT_LIMIT, False),
-        ("d_asset_description", "asset_description", TEXT_LIMIT, False),
-        ("d_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
-        ("d_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
-        ("d_court_name", "court_name", TEXT_LIMIT, False),
-    )),
-    "rental": _specs((
-        ("r_property_address", "property_address", TEXT_LIMIT, False),
-        ("r_contract_date", "contract_date", TEXT_LIMIT, False),
-        ("r_lease_start", "lease_start", TEXT_LIMIT, False),
-        ("r_lease_end", "lease_end", TEXT_LIMIT, False),
-        ("r_monthly_rent", "monthly_rent", NUMERIC_LIMIT, True),
-        ("r_payment_cycle", "payment_cycle", TEXT_LIMIT, False),
-        ("r_arrears_start", "arrears_start", TEXT_LIMIT, False),
-        ("r_arrears_end", "arrears_end", TEXT_LIMIT, False),
-        ("r_arrears_amount", "arrears_amount", NUMERIC_LIMIT, True),
-        ("r_late_fee", "late_fee", NUMERIC_LIMIT, True),
-        ("r_demand_record", "demand_record", LONG_TEXT_LIMIT, False),
-        ("r_defendant_obligations", "defendant_obligations", LONG_TEXT_LIMIT, False),
-        ("r_termination_date", "termination_date", TEXT_LIMIT, False),
-        ("r_lessee_claims", "lessee_claims_edit", TEXT_LIMIT, False),
-        ("r_deposit_amount", "deposit_amount", NUMERIC_LIMIT, True),
-        ("r_deposit_pay_date", "deposit_pay_date", TEXT_LIMIT, False),
-        ("r_deposit_deduction_note", "deposit_deduction_note", LONG_TEXT_LIMIT, False),
-        ("r_deposit_refund_amount", "deposit_refund_amount", NUMERIC_LIMIT, True),
-        ("r_prepaid_period", "prepaid_period", TEXT_LIMIT, False),
-        ("r_prepaid_refund_amount", "prepaid_refund_amount", NUMERIC_LIMIT, True),
-        ("r_delivery_date", "delivery_date", TEXT_LIMIT, False),
-        ("r_undelivered_reason", "undelivered_reason", LONG_TEXT_LIMIT, False),
-        ("r_lessee_termination_reason", "lessee_termination_reason", LONG_TEXT_LIMIT, False),
-        ("r_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
-        ("r_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
-        ("r_court_name", "court_name", TEXT_LIMIT, False),
-    )),
-    "child_support": _specs((
-        ("cs_divorce_reg_date", "divorce_reg_date", TEXT_LIMIT, False),
-        ("cs_agreement_date", "agreement_date", TEXT_LIMIT, False),
-        ("cs_prior_case_no", "prior_case_no", TEXT_LIMIT, False),
-        ("cs_agreed_payment_rule", "agreed_payment_rule", LONG_TEXT_LIMIT, False),
-        ("cs_arrears_period", "arrears_period", TEXT_LIMIT, False),
-        ("cs_confirmed_balance", "confirmed_balance", NUMERIC_LIMIT, True),
-        ("cs_demand_record", "demand_record", LONG_TEXT_LIMIT, False),
-        ("cs_prior_monthly_amount", "prior_monthly_amount", NUMERIC_LIMIT, True),
-        ("cs_proposed_monthly_amount", "proposed_monthly_amount", NUMERIC_LIMIT, True),
-        ("cs_increase_effective_date", "increase_effective_date", TEXT_LIMIT, False),
-        ("cs_increase_grounds", "increase_grounds_edit", TEXT_LIMIT, False),
-        ("cs_increase_reason_detail", "increase_reason_detail", LONG_TEXT_LIMIT, False),
-        ("cs_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False),
-        ("cs_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False),
-        ("cs_court_name", "court_name", TEXT_LIMIT, False),
-    )),
-}
-
-#: Confirmations stored per case type, in a fixed order. Labour drafts carry
-#: the procedural classification (state, refusal ground, party role, delay
-#: exception) alongside the ordinary no-contract confirmation.
-FLAG_FIELDS = {
-    "loan": ("has_iou", "has_repayment"),
-    "contract": ("is_delivered", "is_signed"),
-    "property": (),
-    "labor": (
-        "labor_procedure",
-        "labor_refusal_ground",
-        "labor_role",
-        "labor_delay_exception",
-        "is_no_contract",
-    ),
-    "divorce": (),
-    "rental": (
-        "rental_role",
-        "lease_status",
-        "property_returned",
-        "payment_status",
-        "lessee_deposit_paid",
-        "lessee_deposit_refund_status",
-        "lessee_premises_delivered",
-        "lessee_termination_basis",
-    ),
-    "child_support": (
-        "cs_claim_mode",
-        "cs_plaintiff_capacity",
-        "cs_adult_hs_enrolled",
-        "cs_adult_independent",
-        "divorce_registered",
-        "enforcement_basis",
-        "cs_prior_instrument",
-    ),
-}
 
 
 def factual_flag_names(case_type):

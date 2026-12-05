@@ -31,11 +31,16 @@ from dataclasses import dataclass
 
 from drafts.schema import (
     CLAIM_PAGE_NAMES_BY_CASE,
-    FLAG_FIELDS,
     SCHEMA_VERSION,
     TEXT_FIELDS,
 )
 from models.case_model import OPTIONAL_PARTY_FIELDS
+from models.field_registry import (
+    FLAG_SPECS,
+    INITIAL_FIELD_VALUES,
+    INITIAL_FLAG_VALUES,
+    read_flag_from_page,
+)
 from presenters.model_builder import is_supported_case_type
 
 #: Draft page name -> wizard attribute holding the numeric Qt page id.
@@ -65,44 +70,9 @@ CLAIM_PAGE_ATTR_BY_CASE = {
     "child_support": "child_support_claim_page",
 }
 
-#: Registered text inputs whose widget starts *non-empty*. Everything else in
-#: ``drafts.schema.TEXT_FIELDS`` starts blank, so "text differs from this
-#: table" is exactly "the user edited it". Kept narrow (two calculator
-#: parameters) and pinned to the real page constructors by tests.
-INITIAL_FIELD_VALUES = {
-    "c_lpr_value": "3.45",
-    "c_lpr_multiple": "4",
-}
-
-#: Initial state of every persisted confirmation: ``None`` is the tri-state
-#: "未确认" default of every control (and the unselected classification combo).
-INITIAL_FLAG_VALUES = {
-    "has_iou": None,
-    "has_repayment": None,
-    "is_delivered": None,
-    "is_signed": None,
-    "labor_procedure": None,
-    "labor_refusal_ground": None,
-    "labor_role": None,
-    "labor_delay_exception": None,
-    "is_no_contract": None,
-    "rental_role": None,
-    "lease_status": None,
-    "property_returned": None,
-    "payment_status": None,
-    "lessee_deposit_paid": None,
-    "lessee_deposit_refund_status": None,
-    "lessee_premises_delivered": None,
-    "lessee_termination_basis": None,
-    "divorce_registered": None,
-    "enforcement_basis": None,
-    "cs_claim_mode": None,
-    "cs_plaintiff_capacity": None,
-    "cs_adult_hs_enrolled": None,
-    "cs_adult_independent": None,
-    "cs_prior_instrument": None,
-}
-
+#: Initial field/flag values are owned by :mod:`models.field_registry`
+#: and re-exported here for callers/tests inspecting adapter defaults.
+#:
 #: Party-card widget keys that hold user-editable values. ``is_company`` is a
 #: checkbox and is checked separately. ``gender`` and ``ethnicity`` are combo
 #: boxes; :func:`_read_text`/:func:`_write_text` branch on ``currentText`` for
@@ -333,44 +303,12 @@ def _capture_flags(page, case_type):
     Classification strings (``None`` = not yet selected) and tri-state values
     are both captured exactly as shown; nothing is inferred.
     """
-    names = FLAG_FIELDS[case_type]
-    if not names:
-        return {}
-    if case_type == "loan":
-        return {"has_iou": page.get_has_iou(), "has_repayment": page.get_has_repayment()}
-    if case_type == "contract":
-        flags = page.get_flags()
-        return {"is_delivered": flags["is_delivered"], "is_signed": flags["is_signed"]}
-    if case_type == "labor":
-        return {
-            "labor_procedure": page.get_labor_procedure(),
-            "labor_refusal_ground": page.get_refusal_ground(),
-            "labor_role": page.get_labor_role(),
-            "labor_delay_exception": page.get_delay_exception(),
-            "is_no_contract": page.get_has_no_contract(),
-        }
-    if case_type == "rental":
-        return {
-            "rental_role": page.get_rental_role(),
-            "lease_status": page.get_lease_status(),
-            "property_returned": page.get_property_returned(),
-            "payment_status": page.get_payment_status(),
-            "lessee_deposit_paid": page.get_deposit_paid(),
-            "lessee_deposit_refund_status": page.get_deposit_refund_status(),
-            "lessee_premises_delivered": page.get_premises_delivered(),
-            "lessee_termination_basis": page.get_lessee_termination_basis(),
-        }
-    if case_type == "child_support":
-        return {
-            "cs_claim_mode": page.get_claim_mode(),
-            "cs_plaintiff_capacity": page.get_plaintiff_capacity(),
-            "cs_adult_hs_enrolled": page.get_adult_hs_enrolled(),
-            "cs_adult_independent": page.get_adult_independent(),
-            "divorce_registered": page.get_divorce_registered(),
-            "enforcement_basis": page.get_enforcement_basis(),
-            "cs_prior_instrument": page.get_prior_instrument(),
-        }
-    raise AssertionError(f"未登记的事实确认项：{case_type}")
+    if case_type not in FLAG_SPECS:
+        raise AssertionError(f"未登记的事实确认项：{case_type}")
+    return {
+        spec.name: read_flag_from_page(page, spec)
+        for spec in FLAG_SPECS[case_type]
+    }
 
 
 def capture_draft(wizard, resume_page=None):
@@ -534,117 +472,23 @@ def _apply_flags(page, document):
     case_type = document.case_type
     flags = document.factual_flags
 
-    if case_type == "loan":
-        _set_tri_state(page.iou_yes, page.iou_no, page.iou_unknown, flags["has_iou"])
-        _set_tri_state(
-            page.repayment_yes, page.repayment_no, page.repayment_unknown, flags["has_repayment"]
-        )
-    elif case_type == "contract":
-        _set_tri_state(page.del_yes, page.del_no, page.del_unknown, flags["is_delivered"])
-        _set_tri_state(page.sign_yes, page.sign_no, page.sign_unknown, flags["is_signed"])
-    elif case_type == "labor":
-        index = page.procedure_combo.findData(flags["labor_procedure"])
-        if flags["labor_procedure"] is not None and index < 0:
-            raise AssertionError("草稿中的程序状态不在当前支持范围内。")
-        page.procedure_combo.setCurrentIndex(index if index >= 0 else 0)
-        _select_choice(page._refusal_buttons, flags["labor_refusal_ground"])
-        _select_choice(page._role_buttons, flags["labor_role"])
-        _set_tri_state(
-            page.delay_yes, page.delay_no, page.delay_unknown,
-            flags["labor_delay_exception"],
-        )
-        _set_tri_state(
-            page.no_contract_yes, page.no_contract_no, page.no_contract_unknown,
-            flags["is_no_contract"],
-        )
-    elif case_type == "rental":
-        role_index = page.rental_role_combo.findData(flags["rental_role"])
-        if flags["rental_role"] is not None and role_index < 0:
-            raise AssertionError("草稿中的原告身份不在当前支持范围内。")
-        page.rental_role_combo.setCurrentIndex(role_index if role_index >= 0 else 0)
-
-        index = page.lease_status_combo.findData(flags["lease_status"])
-        if flags["lease_status"] is not None and index < 0:
-            raise AssertionError("草稿中的合同状态不在当前支持范围内。")
-        page.lease_status_combo.setCurrentIndex(index if index >= 0 else 0)
-        _set_tri_state(
-            page.returned_yes, page.returned_no, page.returned_unknown,
-            flags["property_returned"],
-        )
-        payment_index = page.payment_status_combo.findData(flags["payment_status"])
-        if flags["payment_status"] is not None and payment_index < 0:
-            raise AssertionError("草稿中的租金支付情况不在当前支持范围内。")
-        page.payment_status_combo.setCurrentIndex(
-            payment_index if payment_index >= 0 else 0
-        )
-
-        _set_tri_state(
-            page.deposit_paid_yes, page.deposit_paid_no, page.deposit_paid_unknown,
-            flags["lessee_deposit_paid"],
-        )
-        dep_status_index = page.deposit_refund_status_combo.findData(
-            flags["lessee_deposit_refund_status"]
-        )
-        if flags["lessee_deposit_refund_status"] is not None and dep_status_index < 0:
-            raise AssertionError("草稿中的押金退还状态不在当前支持范围内。")
-        page.deposit_refund_status_combo.setCurrentIndex(
-            dep_status_index if dep_status_index >= 0 else 0
-        )
-        _set_tri_state(
-            page.premises_delivered_yes,
-            page.premises_delivered_no,
-            page.premises_delivered_unknown,
-            flags["lessee_premises_delivered"],
-        )
-        term_index = page.lessee_term_basis_combo.findData(
-            flags["lessee_termination_basis"]
-        )
-        if flags["lessee_termination_basis"] is not None and term_index < 0:
-            raise AssertionError("草稿中的承租人合同终止状态不在当前支持范围内。")
-        page.lessee_term_basis_combo.setCurrentIndex(
-            term_index if term_index >= 0 else 0
-        )
-    elif case_type == "child_support":
-        mode_index = page.claim_mode_combo.findData(flags["cs_claim_mode"])
-        if flags["cs_claim_mode"] is not None and mode_index < 0:
-            raise AssertionError("草稿中的抚养费诉求类型不在当前支持范围内。")
-        page.claim_mode_combo.setCurrentIndex(mode_index if mode_index >= 0 else 0)
-
-        cap_index = page.capacity_combo.findData(flags["cs_plaintiff_capacity"])
-        if flags["cs_plaintiff_capacity"] is not None and cap_index < 0:
-            raise AssertionError("草稿中的原告年龄与学历状态不在当前支持范围内。")
-        page.capacity_combo.setCurrentIndex(cap_index if cap_index >= 0 else 0)
-
-        _set_tri_state(
-            page.adult_hs_yes,
-            page.adult_hs_no,
-            page.adult_hs_unknown,
-            flags["cs_adult_hs_enrolled"],
-        )
-        _set_tri_state(
-            page.adult_indep_yes,
-            page.adult_indep_no,
-            page.adult_indep_unknown,
-            flags["cs_adult_independent"],
-        )
-        _set_tri_state(
-            page.divorce_reg_yes,
-            page.divorce_reg_no,
-            page.divorce_reg_unknown,
-            flags["divorce_registered"],
-        )
-        basis_index = page.enforcement_basis_combo.findData(flags["enforcement_basis"])
-        if flags["enforcement_basis"] is not None and basis_index < 0:
-            raise AssertionError("草稿中的文书来源不在当前支持范围内。")
-        page.enforcement_basis_combo.setCurrentIndex(
-            basis_index if basis_index >= 0 else 0
-        )
-        prior_index = page.prior_instrument_combo.findData(flags["cs_prior_instrument"])
-        if flags["cs_prior_instrument"] is not None and prior_index < 0:
-            raise AssertionError("草稿中的原抚养费标准依据不在当前支持范围内。")
-        page.prior_instrument_combo.setCurrentIndex(
-            prior_index if prior_index >= 0 else 0
-        )
+    for spec in FLAG_SPECS[case_type]:
+        value = flags[spec.name]
+        if spec.control == "tri_state_radios":
+            yes_btn, no_btn, unknown_btn = (
+                getattr(page, attr) for attr in spec.control_attrs
+            )
+            _set_tri_state(yes_btn, no_btn, unknown_btn, value)
+        elif spec.control == "combo":
+            combo = getattr(page, spec.control_attrs[0])
+            index = combo.findData(value)
+            if value is not None and index < 0:
+                raise AssertionError(f"草稿中的{spec.error_label}不在当前支持范围内。")
+            combo.setCurrentIndex(index if index >= 0 else 0)
+        elif spec.control == "choice_buttons":
+            _select_choice(getattr(page, spec.control_attrs[0]), value)
+        else:
+            raise AssertionError(f"未知的控件类型：{spec.control}")
 
     # Re-evaluate the page's conditional requirement for the restored state so
     # the on-screen hint and the Next button tell the truth immediately.
