@@ -114,7 +114,7 @@ def test_supported_case_type_count_consistent_across_welcome_help_wizard_and_rea
 
     readme_text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     matrix_match = re.search(
-        r"## 支持的案由与文书\s+(.*?)\n\n",
+        r"### 支持的案由与文书\s+(.*?)(?:\n\n|\Z)",
         readme_text,
         re.DOTALL,
     )

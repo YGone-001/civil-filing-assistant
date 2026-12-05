@@ -1,12 +1,102 @@
-# 民事立案文书助手
+<p align="center">
+  <img src="./assets/app_icon.png" alt="民事立案文书助手 Logo" width="96" />
+</p>
 
-Windows 桌面向导，帮助个人和基层法律服务人员填写案情、整理证据并生成可编辑的 Word 文书初稿。
+<h1 align="center">民事立案文书助手</h1>
 
-Windows x64 预览包（便携 ZIP／安装程序）和 SHA-256 校验文件见 [GitHub Releases](https://github.com/YGone-001/civil-filing-assistant/releases)。预览版 EXE 未签名，Windows 可能显示「未知发布者」。
+<p align="center">
+  引导填写案情，生成可编辑的立案文书初稿——起诉状／劳动仲裁申请书、证据清单与送达地址确认书的一站式 Windows 桌面生成工具。
+</p>
 
-## 从源码运行
+<p align="center">
+  <a href="https://github.com/YGone-001/civil-filing-assistant/actions/workflows/ci.yml"><img src="https://github.com/YGone-001/civil-filing-assistant/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/YGone-001/civil-filing-assistant/releases"><img src="https://img.shields.io/github/v/release/YGone-001/civil-filing-assistant?include_prereleases" alt="GitHub Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+  <a href="./.python-version"><img src="https://img.shields.io/badge/Python-3.12.10-3776AB" alt="Python 3.12.10" /></a>
+  <a href="#快速开始"><img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6" alt="Platform: Windows x64" /></a>
+</p>
 
-在 Windows 安装 Git 和 Python 3.12.10 后，在 PowerShell 中运行以下命令。
+<p align="center">
+  <a href="#项目简介">项目简介</a> ·
+  <a href="#演示预览">演示预览</a> ·
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#使用示例">使用示例</a> ·
+  <a href="#配置说明">配置说明</a> ·
+  <a href="#项目结构">项目结构</a> ·
+  <a href="#路线图">路线图</a> ·
+  <a href="#贡献指南">贡献指南</a> ·
+  <a href="#许可证">许可证</a>
+</p>
+
+## 项目简介
+
+**民事立案文书助手**（Civil Filing Assistant）是一款基于 PySide6 与 `python-docx` 构建的本地运行 Windows 桌面向导工具，面向需要整理常见民事与劳动立案材料的个人和基层法律服务场景。
+
+工具在用户本机完成全部填写、草稿加解密与 Word 导出流程——无论设备是否联网均可使用，无遥测、无云同步，也不接入法院、仲裁机构或电子诉讼平台。
+
+> [!WARNING]
+> 本工具生成的 Word 文件均为**辅助生成的可编辑初稿**，不构成法律意见，也不代表已通过律师、人民法院或劳动仲裁机构审核。正式提交前，请务必核对事实、金额、证据材料、管辖法院／仲裁机构、程序前置条件及当地最新要求。
+
+## 演示预览
+
+以下界面截图均严格使用虚构示例数据截取（不含任何真实个人或案件信息）。
+
+![欢迎页](./assets/screenshots/01-welcome.png)
+
+| 案情与诉请填写（民间借贷示例） | 核对与导出 |
+| :---: | :---: |
+| ![民间借贷填写页](./assets/screenshots/02-loan-claim.png) | ![核对与导出页](./assets/screenshots/03-export-preview.png) |
+
+如需立即体验完整向导流程，可使用内置虚构示例数据的演示模式启动应用：
+
+```powershell
+.\.venv\Scripts\python.exe main.py --demo
+```
+
+## 核心特性
+
+### 支持的案由与文书
+
+| 案由 | 可整理的内容 |
+| --- | --- |
+| 民间借贷 | 单笔或多笔分次出借明细汇总核对、保证人（一般／连带保证及保证期间显式确认）、还款明细和剩余本金人工确认 |
+| 买卖合同 | 出卖人追讨货款与违约金，或动产货物买受人诉请交货、退货退款、质量减价与解约（含《民法典》第621条质量异议确认，不含房屋买卖） |
+| 租赁合同 | 出租人追索欠租与腾退（含多被告义务），或承租人诉请退还押金、退还预付未到期租金与解约／交房 |
+| 物业服务合同 | 房屋信息、欠费期间和物业费 |
+| 劳动报酬／工资追索 | 仅面向劳动者（员工方）：欠薪、加班费、未签书面劳动合同二倍工资差额、经济补偿金（N）或违法解除赔偿金（2N，与 N 互斥）、未休年休假工资提示，以及仲裁程序状态分流 |
+| 离婚析产／抚养费 | 离婚、夫妻共同财产分割、子女抚养权和抚养费 |
+| 抚养费纠纷 | 离婚后依民政局备案离婚协议追索欠付抚养费或请求增加未来标准；支持 1–5 名同质未成年子女合并起诉，或单名高中及以下在校成年子女独立起诉 |
+
+### 文书输出与程序门禁
+
+- **民事立案路径**：生成三份 `.docx` 文书初稿——《民事起诉状》《证据清单》和《送达地址确认书》。
+- **劳动争议路径（仅面向劳动者）**：在「尚未申请劳动仲裁」阶段仅生成《劳动仲裁申请书》和《证据清单》（共 2 份，不生成面向法院的送达地址确认书）；符合可诉条件的仲裁后员工方状态按民事立案路径导出 3 份文书。
+- **统一程序与主体准入评估**：向导页风险提示、字段完整性校验与导出拦截共用 `utils/*_security.py` 评估器；涉及金额、利息、违约金与抚养费的计算均保留人工核对入口，不静默覆盖用户输入。
+
+### 本机处理、加密草稿与常用档案
+
+- **纯本机处理**：案件信息在本地处理，不主动上传任何业务数据，无遥测与云端同步。
+- **DPAPI 加密草稿（`.cfdraft`）**：支持手动保存和打开草稿（当前 schema 为 v17，显式迁移 v1–v16，拒绝未知未来版本），使用当前 Windows 用户的 DPAPI 密钥加密，需在原电脑与原 Windows 账户下恢复。
+- **DPAPI 加密常用档案（`.cfprofiles`）**：可在向导底部手动将常用当事人、委托代理人和常用法院保存至 `%USERPROFILE%\.civil_filing_assistant\profiles.cfprofiles`（绝不静默自动保存），并支持带破坏性确认的一键「删除全部档案」。
+- **内存尽力清理与安全卸载**：导出后调用 `SecurityGuard.wipe_memory()` 对进程内敏感字段执行尽力清理；Windows 卸载程序不会删除用户保存的 `.cfdraft` 草稿、`.cfprofiles` 档案、`preferences.json` 或已导出的 Word 文书。
+
+## 快速开始
+
+### 前置要求
+
+- **操作系统**：Windows x64（当前唯一支持的桌面目标平台）。
+- **使用预构建安装包／便携包**：需系统已安装 Microsoft Visual C++ x64 Redistributable（详见 [docs/windows-distribution.md](./docs/windows-distribution.md)）。
+- **从源码运行**：Git 与 Python `3.12.10`（版本锁定于 [`.python-version`](./.python-version)）。
+
+### 方式一：下载 Windows 预构建发布包
+
+Windows x64 预览版便携 ZIP、Inno Setup 安装程序及 `.sha256` 校验文件发布在 [GitHub Releases](https://github.com/YGone-001/civil-filing-assistant/releases)。
+
+> [!NOTE]
+> 当前预览版 EXE 尚未进行代码签名，首次运行时 Windows 可能提示「未知发布者」。请在运行前核对发布页提供的 `.sha256` 校验值。
+
+### 方式二：从源码运行
 
 ```powershell
 git clone https://github.com/YGone-001/civil-filing-assistant.git
@@ -16,39 +106,126 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-启动后选择案由，填写当事人和案情，确认需要导出的证据，再到「核对与导出」预览并生成 Word。文书默认保存到桌面，导出位置可更改并记住上次选择，也可一键恢复默认桌面。
+## 使用示例
 
-## 支持的案由与文书
+### 基本使用流程
 
-| 案由 | 可整理的内容 |
-| --- | --- |
-| 民间借贷 | 单笔或多笔分次出借明细汇总、保证人（一般／连带保证）、还款明细和剩余本金 |
-| 买卖合同 | 出卖人追讨货款与违约金，或动产货物买受人诉请交货、退货退款、质量减价与解约（不含房屋买卖） |
-| 租赁合同 | 出租人追索欠租与腾退（含多被告义务），或承租人诉请退还押金、退还预付租金与解约／交房 |
-| 物业服务合同 | 房屋信息、欠费期间和物业费 |
-| 劳动报酬／工资追索 | 员工侧欠薪、加班、未签合同二倍工资、经济补偿金（N）／违法解除赔偿金（2N）、未休年休假工资与仲裁程序分流 |
-| 离婚析产／抚养费 | 离婚、财产分割、子女抚养和抚养费 |
-| 抚养费纠纷 | 离婚后未成年子女（支持 1–5 名同质合并）或高中及以下在校成年子女追索欠付抚养费或请求增加标准 |
+1. 启动向导，选择七类受支持案由之一。
+2. 填写当事人、法定／委托代理人与受诉法院信息（可通过底部「常用档案」手动读取或保存常用条目）。
+3. 填写具体案情、诉讼／仲裁请求与程序／角色确认项，并勾选需要导出的证据清单。
+4. 在「核对与导出」步骤预览生成文本，确认无误后导出可编辑的 `.docx` 文件。
 
-- **民事立案**生成民事起诉状、证据清单和送达地址确认书。
-- **劳动争议**文书面向劳动者（员工方）。尚未申请仲裁时生成劳动仲裁申请书和证据清单。符合工具生成条件的起诉情形按民事立案路径导出。
+> [!TIP]
+> 文书默认导出至当前用户的桌面；若在导出时选择了自定义目录，工具会在本地（`preferences.json`）记住该有效路径，并支持一键恢复默认桌面。
 
-> 文书为辅助生成的可编辑初稿。正式提交前，请核对事实、金额、证据、管辖、程序前置条件和当地要求。
+### 命令行参数（演示与开发调试）
 
-## 草稿、常用档案与隐私
+```powershell
+# 以演示模式启动（显示虚构测试数据填充按钮）
+.\.venv\Scripts\python.exe main.py --demo
 
-案件信息在本机处理，核心功能无需访问在线服务，无遥测、无云同步。
+# 配合演示模式预设借贷部分还款路径
+.\.venv\Scripts\python.exe main.py --demo --demo-loan-repayment
 
-- **加密草稿**：可在向导中手动保存或打开 `.cfdraft` 草稿，使用当前 Windows 用户的 DPAPI 密钥加密，请在原电脑和原账户恢复。
-- **常用信息档案**：可在向导底部“常用档案”中手动将常用当事人、委托代理人和常用法院保存至 `%USERPROFILE%\.civil_filing_assistant\profiles.cfprofiles`（同样使用当前 Windows 用户的 DPAPI 加密），后续一键填入；不会在关闭或翻页时静默自动保存，并可随时一键“删除全部档案”。
-- 卸载程序不会删除用户保存的 `.cfdraft` 草稿、常用档案或已导出的 Word 文书；导出的 Word 文件含案件信息，请妥善保存。
+# 配合演示模式预设劳动争议仲裁状态（not_applied | non_final_award）
+.\.venv\Scripts\python.exe main.py --demo --demo-labor-status not_applied
+```
 
-## 开发
+## 配置说明
 
-架构、草稿格式、Windows 构建、签名和测试命令见 [开发指南](docs/development.md)。
+| 环境变量 | 是否必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `CFA_PREFS_PATH` | 否 | `%USERPROFILE%\.civil_filing_assistant\preferences.json` | 覆盖非敏感本地界面偏好文件（用于记录最近选择的导出目录）的存储路径。 |
+| `CFA_PROFILES_PATH` | 否 | `%USERPROFILE%\.civil_filing_assistant\profiles.cfprofiles` | 覆盖 Windows DPAPI 加密的常用当事人／代理人／法院档案存储路径。 |
+| `QT_QPA_PLATFORM` | 否 | *（Qt Windows 默认值）* | 在无图形界面的环境中运行自动化 Qt 测试时可设为 `offscreen`（见 `.github/workflows/ci.yml`）。 |
+
+## 项目结构
+
+应用采用 Model–View–Presenter（MVP）架构分层：
+
+```mermaid
+flowchart LR
+    Entry["main.py"] --> View["LawsuitWizard<br/>向导界面"]
+    View --> Presenter["MainPresenter<br/>收集数据与编排导出"]
+    Presenter --> Models["CaseModel<br/>生成请求与事实理由"]
+    Presenter --> Batch["BatchExportManager<br/>命名与批量导出"]
+    Models --> Generator["DocumentGenerator<br/>Word 排版"]
+    Batch --> Generator
+    Presenter --> Cleanup["SecurityGuard<br/>导出后尽力清理敏感字段"]
+    View --> DraftPresenter["DraftPresenter<br/>保存与还原草稿"]
+    DraftPresenter --> Drafts["drafts<br/>格式校验与 DPAPI 加密"]
+```
+
+<details>
+<summary>展开查看仓库目录结构</summary>
+
+```text
+civil-filing-assistant/
+├── main.py                      # 桌面应用入口与命令行参数解析
+├── models/                      # 七类案件模型、金额计算、共享校验与文书 IR
+├── presenters/                  # MainPresenter、ModelBuilder 与 DraftPresenter
+├── drafts/                      # 草稿 schema v17 迁移、DPAPI 加密存储与常用档案
+├── views/                       # PySide6 向导页面、弹窗、主题与草稿／档案交互
+├── utils/                       # Word 排版、批量导出、证据库与各类程序准入门禁
+├── tests/                       # pytest 自动化测试套件
+├── installer/                   # Inno Setup Windows 安装包脚本
+├── tools/                       # 构建、打包、签名、EXE 冒烟与模板治理检查脚本
+├── docs/                        # 开发指南、分发许可说明与法律模板治理记录
+├── assets/                      # 应用图标与脱敏界面截图
+├── .github/workflows/ci.yml     # Windows CI 工作流配置
+├── test_generator.py            # Word 文书生成冒烟测试
+├── requirements.txt             # 固定的运行与 PyInstaller 打包依赖
+├── requirements-dev.txt         # 固定的测试依赖
+├── .python-version              # 固定的 Python 版本（3.12.10）
+├── build.bat                    # Windows PyInstaller 构建入口
+├── LICENSE                      # MIT 许可证
+└── AGENTS.md                    # 仓库工程规范与法律内容治理约定
+```
+
+</details>
+
+## 路线图
+
+近期预览版本（`v0.1.0-preview.1` – `v0.5.0-preview.1`）已交付能力：
+
+- [x] 七类常见民事与劳动争议案由向导、角色／程序分流及统一 `utils/*_security.py` 门禁评估
+- [x] Windows DPAPI 加密草稿（schema v17 及 v1–v16 显式迁移）与常用信息加密档案
+- [x] Windows x64 便携 ZIP 打包、Inno Setup 安装程序与 Windows CI 自动化检查
+
+后续计划：
+
+- [ ] 为公开或面向机构分发的 Windows 发布包启用受信任的代码签名（`tools/sign_windows_release.ps1`／符合条件后申请 SignPath Foundation 签名）
+- [ ] `TODO:` 确认 `v0.5.0-preview.1` 之后的发布节奏、新增案由规划，以及是否继续保持仅支持 Windows 桌面端
+
+## 贡献指南
+
+欢迎参与贡献！提交代码或文档前，请先阅读 [docs/development.md](./docs/development.md)（架构说明、Windows 构建、安装包与签名流程）以及 [AGENTS.md](./AGENTS.md)（工程规范与法律模板治理约定）。
+
+请在激活虚拟环境后运行以下完整检查（与 `.github/workflows/ci.yml` 保持一致）：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m compileall -q main.py models presenters utils views drafts test_generator.py tools tests
+.\.venv\Scripts\python.exe tools/check_duplicate_tests.py
+.\.venv\Scripts\python.exe tools/check_template_governance.py
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe test_generator.py
+git diff --check
+```
+
+- **提交信息规范**：须通过 `tools/check_commit_message.py` 校验——仅允许单句简洁摘要，不得包含阶段或里程碑标签（示例：`fix: stabilize civil filing workflows and document export`）。
+- **数据与隐私约束**：测试与示例只能使用明显虚构的占位数据，禁止提交任何真实姓名、证件号、电话、住址或案件材料。
+- `TODO:` 如后续开放更多外部协作，建议补充独立的 `CONTRIBUTING.md` 及 Issue / PR 模板。
 
 ## 许可证
 
-项目自有源码采用 MIT 许可证。分发源码的副本或实质性部分时，须保留版权声明和许可证文本。 [查看 LICENSE](LICENSE)
+本项目自有源码采用 [MIT License](./LICENSE) 开源许可证。
 
-第三方依赖、资源和模板材料适用各自的许可证或授权条款。再分发 Windows 构建产物时，请遵守随包组件的分发条件。
+第三方依赖、资源及 Windows 发布包随附组件——包括 Qt Base `6.12.0` 与 PySide6 `6.12.0`（LGPLv3）、CPython `3.12.10`、`python-docx` `1.2.0`（MIT）及 PyInstaller 启动器例外条款——均适用各自上游许可证。再分发及 LGPL 库替换说明详见 [docs/windows-distribution.md](./docs/windows-distribution.md)。
+
+## 致谢
+
+- [PySide6 / Qt for Python](https://doc.qt.io/qtforpython-6/) 提供 Windows 桌面向导与高 DPI 界面框架
+- [python-docx](https://python-docx.readthedocs.io/) 提供 `.docx` 文书生成能力
+- [PyInstaller](https://pyinstaller.org/) 与 [Inno Setup](https://jrsoftware.org/isinfo.php) 提供 Windows 打包与安装程序构建支持
+- [pytest](https://docs.pytest.org/) 提供自动化测试框架支持
