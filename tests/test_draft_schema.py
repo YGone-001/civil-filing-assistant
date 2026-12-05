@@ -65,6 +65,8 @@ def _loan_payload(**overrides):
         _strip_v13_fields(payload)
     elif payload["schema_version"] == 13:
         _strip_v14_fields(payload)
+    elif payload["schema_version"] == 14:
+        _strip_v15_fields(payload)
     return payload
 
 
@@ -87,6 +89,8 @@ def _rental_payload(**overrides):
         _strip_v13_fields(payload)
     elif payload["schema_version"] == 13:
         _strip_v14_fields(payload)
+    elif payload["schema_version"] == 14:
+        _strip_v15_fields(payload)
     return payload
 
 
@@ -103,6 +107,8 @@ def _child_support_payload(**overrides):
         _strip_v13_fields(payload)
     elif payload["schema_version"] == 13:
         _strip_v14_fields(payload)
+    elif payload["schema_version"] == 14:
+        _strip_v15_fields(payload)
     return payload
 
 
@@ -192,6 +198,15 @@ def _strip_v14_fields(payload):
         for key in schema._LABOR_FIELDS_ADDED_IN_V14:
             payload["fields"].pop(key, None)
         for key in schema._LABOR_FLAGS_ADDED_IN_V14:
+            payload["factual_flags"].pop(key, None)
+    return _strip_v15_fields(payload)
+
+
+def _strip_v15_fields(payload):
+    if payload.get("case_type") == "contract":
+        for key in schema._CONTRACT_FIELDS_ADDED_IN_V15:
+            payload["fields"].pop(key, None)
+        for key in schema._CONTRACT_FLAGS_ADDED_IN_V15:
             payload["factual_flags"].pop(key, None)
     return payload
 

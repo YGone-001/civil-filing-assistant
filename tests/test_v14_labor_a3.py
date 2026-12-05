@@ -363,7 +363,7 @@ def test_a3_evidence_library_and_export_gate_blocks_incomplete_2n(qapp, tmp_path
 
 
 def test_v14_dpapi_roundtrip_and_v13_migration_and_wipe(qapp, tmp_path):
-    assert SCHEMA_VERSION == 14
+    assert SCHEMA_VERSION >= 14
 
     wizard, _ = make_wizard()
     try:
@@ -372,7 +372,7 @@ def test_v14_dpapi_roundtrip_and_v13_migration_and_wipe(qapp, tmp_path):
         )
         payload = capture_draft(wizard, "evidence")
         document = schema.validate_document(payload)
-        assert document.schema_version == 14
+        assert document.schema_version == SCHEMA_VERSION
         assert document.fields["l_double_wage_amount"] == "95700"
         assert document.fields["l_severance_amount"] == "45000"
         assert document.fields["l_annual_leave_days"] == "5"
@@ -433,13 +433,16 @@ def test_v14_dpapi_roundtrip_and_v13_migration_and_wipe(qapp, tmp_path):
         "agent": None,
     }
     upgraded = schema.validate_document(v13_payload)
-    assert upgraded.schema_version == 14
+    assert upgraded.schema_version == SCHEMA_VERSION
     for key in schema._LABOR_FIELDS_ADDED_IN_V14:
         assert upgraded.fields[key] == ""
     for flag in schema._LABOR_FLAGS_ADDED_IN_V14:
         assert upgraded.factual_flags[flag] is None
 
-    # Unknown v15 must fail closed
-    bad_v15 = {**schema.validate_document(v13_payload).to_payload(), "schema_version": 15}
+    # Unknown future version must fail closed
+    bad_future = {
+        **schema.validate_document(v13_payload).to_payload(),
+        "schema_version": SCHEMA_VERSION + 1,
+    }
     with pytest.raises(DraftValidationError):
-        schema.validate_document(bad_v15)
+        schema.validate_document(bad_future)

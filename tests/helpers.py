@@ -146,6 +146,7 @@ def fill_case_facts(wizard, case_type, confirm_flags=True):
         p.court_name.setText("上海市徐汇区人民法院")
     elif case_type == "contract":
         p = wizard.contract_claim_page
+        p.set_contract_role("seller")
         p.contract_date.setText("2023年1月1日")
         p.contract_name.setText("产品购销合同")
         p.product_name.setText("10台测试电脑")
@@ -288,6 +289,7 @@ def fill_minimal_case(wizard, case_type, plaintiffs=None, defendants=None):
         p.court_name.setText("示例人民法院")
     elif case_type == "contract":
         p = wizard.contract_claim_page
+        p.set_contract_role("seller")
         p.contract_date.setText("2023年1月1日")
         p.contract_name.setText("示例合同")
         p.product_name.setText("示例货物")

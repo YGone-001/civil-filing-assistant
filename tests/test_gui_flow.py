@@ -118,6 +118,8 @@ def test_wizard_routes_and_initializes(qapp, case_type):
     assert wizard.nextId() == claim_page_id
     wizard.next()
     assert wizard.currentId() == claim_page_id
+    if case_type == "contract":
+        fill_case_facts(wizard, "contract")
     if case_type == "labor":
         set_labor_arbitrated(wizard.labor_claim_page)
         fill_case_facts(wizard, "labor")

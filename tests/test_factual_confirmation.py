@@ -211,8 +211,12 @@ def test_c2_t07_contradictory_states_are_detected_and_block_export(qapp, monkeyp
 
 
 def test_c2_t07b_finish_button_blocks_contradiction_then_retry_succeeds(qapp, monkeypatch, tmp_path, dialog_recorder):
-    wizard, presenter, desktop = _contract_wizard(tmp_path, monkeypatch, delivery=False, receipt=True)
+    wizard, presenter, desktop = _contract_wizard(tmp_path, monkeypatch, delivery=True, receipt=True)
     finish = navigate_to_export(wizard)
+    # Introduce the delivery/receipt contradiction before clicking Finish so
+    # the export-stage gate itself is still exercised even though ClaimPage also
+    # validates the contradiction on Next.
+    wizard.contract_claim_page.del_no.setChecked(True)
     accepted = []
     wizard.accepted.connect(lambda: accepted.append(True))
     wizard.show()

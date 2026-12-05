@@ -186,6 +186,7 @@ def _penalty_calc_standard_for(method, lpr_value, lpr_multiple):
 
 
 def _fill_contract_custom(view, page, model):
+    model.buyer_claims = page.get_buyer_claims()
     lpr_value = _text(view.field("c_lpr_value"))
     lpr_multiple = _text(view.field("c_lpr_multiple"))
 

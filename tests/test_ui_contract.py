@@ -207,6 +207,8 @@ def test_step_indicators_update_through_full_navigation(qapp, case_type):
     qapp.processEvents()
     for ind in _all_indicators(wizard):
         assert ind.current() == 3
+    if case_type == "contract":
+        fill_case_facts(wizard, "contract")
     if case_type == "labor":
         set_labor_arbitrated(wizard.labor_claim_page)
         fill_case_facts(wizard, "labor")
@@ -332,6 +334,7 @@ def test_contract_validate_page_moves_focus_to_delivery_date_on_error(qapp):
     """Selecting 'delivered' without a date must block Next and focus delivery_date."""
     wizard, _ = make_wizard()
     page = _show_claim_page(wizard, "contract")
+    page.set_contract_role("seller")
     page.del_yes.setChecked(True)
     page.delivery_date.setText("")
 

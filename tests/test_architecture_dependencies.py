@@ -20,7 +20,7 @@ from models import (
     property as property_model,
     rental,
 )
-from utils import child_support_security, labor_security, rental_security
+from utils import child_support_security, contract_security, labor_security, rental_security
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = REPO_ROOT / "models"
@@ -121,6 +121,14 @@ def test_utils_security_modules_reexport_canonical_model_constants_and_labor_eva
     assert child_support_security.PRIOR_INSTRUMENT_TYPES is constants.PRIOR_INSTRUMENT_TYPES
     assert child_support_security.INCREASE_GROUNDS is constants.INCREASE_GROUNDS
     assert child_support_security.parse_increase_grounds is constants.parse_increase_grounds
+
+    assert contract_security.CONTRACT_ROLES is constants.CONTRACT_ROLES
+    assert contract_security.CONTRACT_GOODS_TYPES is constants.CONTRACT_GOODS_TYPES
+    assert contract_security.BUYER_DELIVERY_STATUSES is constants.BUYER_DELIVERY_STATUSES
+    assert contract_security.BUYER_BREACH_TYPES is constants.BUYER_BREACH_TYPES
+    assert contract_security.BUYER_CLAIMS is constants.BUYER_CLAIMS
+    assert contract_security.BUYER_TERMINATION_BASES is constants.BUYER_TERMINATION_BASES
+    assert contract_security.parse_buyer_claims is constants.parse_buyer_claims
 
 
 def test_case_model_facade_remains_compact():

@@ -50,6 +50,13 @@ def _fake_view(case_type):
         contract_claim_page=SimpleNamespace(
             get_flags=lambda: {"is_delivered": None, "is_signed": None},
             get_penalty_calc_basis=lambda: None,
+            get_contract_role=lambda: None,
+            get_buyer_subject_type=lambda: None,
+            get_buyer_delivery_status=lambda: None,
+            get_buyer_breach_type=lambda: None,
+            get_buyer_quality_notified=lambda: None,
+            get_buyer_termination_basis=lambda: None,
+            get_buyer_claims=lambda: (),
         ),
         labor_claim_page=SimpleNamespace(
             get_has_no_contract=lambda: None,

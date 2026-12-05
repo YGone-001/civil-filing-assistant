@@ -40,7 +40,8 @@ def test_case_pages_use_calendar_date_fields(qapp):
     expected = {
         "loan_claim_page": ("loan_date", "start_date"),
         "contract_claim_page": (
-            "contract_date", "delivery_date", "overdue_start", "overdue_end"
+            "contract_date", "delivery_date", "overdue_start", "overdue_end",
+            "buyer_pay_date", "buyer_objection_date", "buyer_termination_date",
         ),
         "property_claim_page": ("period_start", "period_end"),
         "labor_claim_page": (

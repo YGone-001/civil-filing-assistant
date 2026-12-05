@@ -22,6 +22,7 @@ class EvidenceLibrary:
         *,
         include_child_support=False,
         rental_role="lessor",
+        contract_role="seller",
         child_support_mode="arrears",
         child_support_adult_hs=False,
         labor_termination_claim=None,
@@ -35,6 +36,13 @@ class EvidenceLibrary:
                 ("催款聊天记录/通话录音/催告函", "证明原告已催告，被告仍未履行。"),
             ]
         if case_type == "contract":
+            if contract_role == "buyer":
+                return [
+                    ("买卖合同/采购单/订单", "证明合同关系成立及交付、质量、价款等主要约定。"),
+                    ("货款支付凭证（银行转账/微信/支付宝/收据）", "证明买方已按约支付货款的时间与金额。"),
+                    ("交货/物流/到货验收及质检照片、检测报告（如有）", "证明卖方未交货、延迟交货或货物存在质量瑕疵、规格不符的事实。"),
+                    ("质量异议通知/催告函及解除合同通知（聊天记录/函件/快递单）", "证明买方曾在合理检验期间内提出异议、催告履行或依法发出解除通知。"),
+                ]
             return [
                 ("买卖合同/采购单/订单", "证明合同关系成立及主要权利义务内容。"),
                 ("送货单/物流签收单/入库单", "证明原告履行交付义务及被告签收情况。"),

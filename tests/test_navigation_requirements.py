@@ -110,6 +110,7 @@ def _complaint(docs):
 
 def _fill_contract(wizard, delivery="unknown", date=""):
     p = wizard.contract_claim_page
+    p.set_contract_role("seller")
     p.contract_date.setText("2023年1月1日")
     p.contract_name.setText("示例合同")
     p.product_name.setText("示例货物")

@@ -122,6 +122,46 @@ class MainPresenter:
             )
             return self.FINISH_VALIDATION_FAILED
 
+        if case_type == "contract":
+            from utils.contract_security import evaluate_contract_eligibility
+
+            c_page = self.view.contract_claim_page
+            c_eligibility = evaluate_contract_eligibility(
+                contract_role=c_page.get_contract_role(),
+                contract_date=model.contract_date,
+                contract_name=model.contract_name,
+                product_name=model.product_name,
+                total_amount=model.total_amount,
+                delivery_date=model.delivery_date,
+                is_delivered=model.is_delivered,
+                is_signed=model.is_signed,
+                unpaid_amount=model.unpaid_amount,
+                buyer_subject_type=model.buyer_subject_type,
+                buyer_delivery_status=model.buyer_delivery_status,
+                buyer_breach_type=model.buyer_breach_type,
+                buyer_quality_notified=model.buyer_quality_notified,
+                buyer_termination_basis=model.buyer_termination_basis,
+                buyer_claims=model.buyer_claims,
+                buyer_paid_amount=model.buyer_paid_amount,
+                buyer_pay_date=model.buyer_pay_date,
+                buyer_breach_detail=model.buyer_breach_detail,
+                buyer_objection_date=model.buyer_objection_date,
+                buyer_termination_date=model.buyer_termination_date,
+                buyer_refund_amount=model.buyer_refund_amount,
+                buyer_price_reduction_amount=model.buyer_price_reduction_amount,
+                buyer_penalty_amount=model.buyer_penalty_amount,
+                court_name=model.court_name,
+                require_required_fields=True,
+                require_court=True,
+            )
+            if not c_eligibility.eligible:
+                dialogs.warning(
+                    self.view,
+                    "尚不能生成起诉状",
+                    f"{c_eligibility.reason}\n本次未导出任何文件。",
+                )
+                return self.FINISH_VALIDATION_FAILED
+
         if case_type == "loan":
             issue = loan_repayment_issue(
                 model.has_repayment,

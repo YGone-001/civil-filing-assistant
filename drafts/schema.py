@@ -65,11 +65,12 @@ from models.field_registry import (
     TEXT_LIMIT,
     TRI_STATE_FLAGS,
 )
+from models.constants import BUYER_CLAIMS
 from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
 from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -315,6 +316,12 @@ def _validate_fields(case_type, value):
             if any(token not in LESSEE_CLAIMS for token in tokens):
                 raise DraftValidationError(
                     "字段 r_lessee_claims 包含不受支持的承租人诉求标识。"
+                )
+        if case_type == "contract" and spec.key == "c_buyer_claims" and text:
+            tokens = [part.strip() for part in text.split(",") if part.strip()]
+            if any(token not in BUYER_CLAIMS for token in tokens):
+                raise DraftValidationError(
+                    "字段 c_buyer_claims 包含不受支持的买受人诉求标识。"
                 )
         validated[spec.key] = text
     return validated
@@ -624,6 +631,8 @@ def _migrate(mapping):
         upgraded = _migrate_v12_to_v13(upgraded)
     if upgraded.get("schema_version") == 13:
         upgraded = _migrate_v13_to_v14(upgraded)
+    if upgraded.get("schema_version") == 14:
+        upgraded = _migrate_v14_to_v15(upgraded)
     return upgraded
 
 
@@ -988,6 +997,53 @@ def _migrate_v13_to_v14(mapping):
                 flags[key] = None
             upgraded["factual_flags"] = flags
     upgraded["schema_version"] = 14
+    return upgraded
+
+
+_CONTRACT_FIELDS_ADDED_IN_V15 = (
+    "c_buyer_claims",
+    "c_buyer_paid_amount",
+    "c_buyer_pay_date",
+    "c_buyer_breach_detail",
+    "c_buyer_objection_date",
+    "c_buyer_termination_date",
+    "c_buyer_refund_amount",
+    "c_buyer_price_reduction_amount",
+    "c_buyer_penalty_amount",
+    "c_buyer_demand_record",
+)
+
+_CONTRACT_FLAGS_ADDED_IN_V15 = (
+    "contract_role",
+    "buyer_subject_type",
+    "buyer_delivery_status",
+    "buyer_breach_type",
+    "buyer_quality_notified",
+    "buyer_termination_basis",
+)
+
+
+def _migrate_v14_to_v15(mapping):
+    """Version 14 -> 15 shape: sales-contract role & movable-goods buyer fields."""
+    upgraded = dict(mapping)
+    if upgraded.get("case_type") == "contract":
+        fields = upgraded.get("fields")
+        if isinstance(fields, dict):
+            fields = dict(fields)
+            for key in _CONTRACT_FIELDS_ADDED_IN_V15:
+                if key in fields:
+                    raise DraftValidationError("fields 的字段集合不符合草稿格式。")
+                fields[key] = ""
+            upgraded["fields"] = fields
+        flags = upgraded.get("factual_flags")
+        if isinstance(flags, dict):
+            flags = dict(flags)
+            for key in _CONTRACT_FLAGS_ADDED_IN_V15:
+                if key in flags:
+                    raise DraftValidationError("factual_flags 的字段集合不符合草稿格式。")
+                flags[key] = None
+            upgraded["factual_flags"] = flags
+    upgraded["schema_version"] = 15
     return upgraded
 
 

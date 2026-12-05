@@ -415,3 +415,114 @@ DOUBLE_WAGE_FORMULA_HINT = (
     "请注意核对一年普通仲裁时效及是否符合补签／续签例外，如主张具体金额请自行核算后填写；"
     "若暂时留空具体期间和金额，文书将保留人工核对占位表述。"
 )
+
+# --------------------------------------------------------------------------- #
+# Sales-contract A4 vocabularies (seller + movable-goods buyer perspective)
+# --------------------------------------------------------------------------- #
+
+CONTRACT_ROLE_SELLER = "seller"
+CONTRACT_ROLE_BUYER = "buyer"
+CONTRACT_ROLES = (
+    CONTRACT_ROLE_SELLER,
+    CONTRACT_ROLE_BUYER,
+)
+CONTRACT_ROLE_LABELS = {
+    CONTRACT_ROLE_SELLER: "出卖人（卖方追讨货款与违约金／逾期利息）",
+    CONTRACT_ROLE_BUYER: "买受人（买方诉请交货／解除／退货退款／质量减价／违约金，仅限动产货物）",
+}
+
+CONTRACT_GOODS_MOVABLE = "movable_goods"
+CONTRACT_GOODS_REAL_ESTATE = "real_estate"
+CONTRACT_GOODS_TYPES = (
+    CONTRACT_GOODS_MOVABLE,
+    CONTRACT_GOODS_REAL_ESTATE,
+)
+CONTRACT_GOODS_LABELS = {
+    CONTRACT_GOODS_MOVABLE: "动产货物买卖（设备、原材料、商品、车辆等动产）",
+    CONTRACT_GOODS_REAL_ESTATE: "房屋／不动产买卖（商品房、二手房等，本模板不支持）",
+}
+
+BUYER_DELIVERY_NONE = "undelivered"
+BUYER_DELIVERY_PARTIAL = "partial_delivered"
+BUYER_DELIVERY_DEFECTIVE = "delivered_defective"
+BUYER_DELIVERY_STATUSES = (
+    BUYER_DELIVERY_NONE,
+    BUYER_DELIVERY_PARTIAL,
+    BUYER_DELIVERY_DEFECTIVE,
+)
+BUYER_DELIVERY_LABELS = {
+    BUYER_DELIVERY_NONE: "出卖人尚未交货",
+    BUYER_DELIVERY_PARTIAL: "出卖人仅交付部分货物",
+    BUYER_DELIVERY_DEFECTIVE: "已收到货物，但存在质量问题或规格不符",
+}
+
+BUYER_BREACH_NON_DELIVERY = "non_delivery"
+BUYER_BREACH_PARTIAL_OR_DELAY = "partial_or_delayed"
+BUYER_BREACH_QUALITY_DEFECT = "quality_defect"
+BUYER_BREACH_OTHER = "other_breach"
+BUYER_BREACH_TYPES = (
+    BUYER_BREACH_NON_DELIVERY,
+    BUYER_BREACH_PARTIAL_OR_DELAY,
+    BUYER_BREACH_QUALITY_DEFECT,
+    BUYER_BREACH_OTHER,
+)
+BUYER_BREACH_LABELS = {
+    BUYER_BREACH_NON_DELIVERY: "出卖人逾期未交货或拒不交货",
+    BUYER_BREACH_PARTIAL_OR_DELAY: "出卖人仅交付部分货物或严重逾期交货",
+    BUYER_BREACH_QUALITY_DEFECT: "所交货物存在质量问题、型号/规格不符或以次充好",
+    BUYER_BREACH_OTHER: "出卖人存在其他违约行为",
+}
+
+BUYER_CLAIM_DELIVERY = "delivery"
+BUYER_CLAIM_TERMINATION = "termination"
+BUYER_CLAIM_REFUND = "refund"
+BUYER_CLAIM_RETURN_GOODS = "return_goods"
+BUYER_CLAIM_PRICE_REDUCTION = "price_reduction"
+BUYER_CLAIM_PENALTY = "penalty"
+BUYER_CLAIMS = (
+    BUYER_CLAIM_DELIVERY,
+    BUYER_CLAIM_TERMINATION,
+    BUYER_CLAIM_REFUND,
+    BUYER_CLAIM_RETURN_GOODS,
+    BUYER_CLAIM_PRICE_REDUCTION,
+    BUYER_CLAIM_PENALTY,
+)
+BUYER_CLAIM_LABELS = {
+    BUYER_CLAIM_DELIVERY: "请求出卖人继续履行并交付约定货物",
+    BUYER_CLAIM_TERMINATION: "请求解除／确认解除买卖合同",
+    BUYER_CLAIM_REFUND: "退还已付货款（本金部分）",
+    BUYER_CLAIM_RETURN_GOODS: "退货（退还已收到的瑕疵／不符货物）",
+    BUYER_CLAIM_PRICE_REDUCTION: "质量瑕疵减少价款／退还差价（保留货物）",
+    BUYER_CLAIM_PENALTY: "支付违约金／赔偿损失（由买方人工核对填写）",
+}
+
+BUYER_TERM_STATUTORY_FUNDAMENTAL = "statutory_fundamental"
+BUYER_TERM_AGREED = "agreed_clause"
+BUYER_TERM_NOTIFIED = "already_notified"
+BUYER_TERMINATION_BASES = (
+    BUYER_TERM_STATUTORY_FUNDAMENTAL,
+    BUYER_TERM_AGREED,
+    BUYER_TERM_NOTIFIED,
+)
+BUYER_TERMINATION_LABELS = {
+    BUYER_TERM_STATUTORY_FUNDAMENTAL: "因出卖人根本违约（迟延履行催告后仍不履行／质量瑕疵致合同目的不能实现），请求判令解除（《民法典》第563条）",
+    BUYER_TERM_AGREED: "符合合同约定的解除条件，请求判令解除（《民法典》第562条）",
+    BUYER_TERM_NOTIFIED: "买方已依法发出书面解除通知并送达，请求确认合同已解除（《民法典》第565条）",
+}
+
+
+def parse_buyer_claims(raw):
+    """Normalize a collection or comma-separated string into ordered buyer claim codes."""
+    if not raw:
+        return ()
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",")]
+    else:
+        items = [str(part).strip() for part in raw]
+    seen = set()
+    normalized = []
+    for item in items:
+        if item in BUYER_CLAIMS and item not in seen:
+            seen.add(item)
+            normalized.append(item)
+    return tuple(normalized)

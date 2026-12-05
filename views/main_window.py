@@ -531,6 +531,7 @@ class LawsuitWizard(QWizard):
             self.loan_claim_page.court_name.setText("上海市徐汇区人民法院")
 
         elif case_type == "contract":
+            self.contract_claim_page.set_contract_role("seller")
             self.contract_claim_page.contract_date.setText("2023年1月1日")
             self.contract_claim_page.contract_name.setText("产品购销合同")
             self.contract_claim_page.product_name.setText("10台联想电脑")
