@@ -434,7 +434,7 @@ def test_v13_adult_hs_increase_encrypted_draft_roundtrip(qapp, monkeypatch, tmp_
 
     payload = capture_draft(wizard, "evidence")
     document = schema.validate_document(payload)
-    assert document.schema_version == 13
+    assert document.schema_version == schema.SCHEMA_VERSION
     assert document.factual_flags["cs_claim_mode"] == CLAIM_MODE_INCREASE
     assert document.factual_flags["cs_plaintiff_capacity"] == CAPACITY_ADULT_HIGH_SCHOOL
     assert document.factual_flags["cs_adult_hs_enrolled"] is True

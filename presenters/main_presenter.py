@@ -211,6 +211,22 @@ class MainPresenter:
                 application_date=model.arb_application_date,
                 acceptance_date=model.arb_acceptance_date,
                 receipt_date=model.arb_receipt_date,
+                termination_claim=model.labor_termination_claim,
+                termination_basis=model.labor_termination_basis,
+                termination_reason=model.termination_reason,
+                emp_join_date=model.emp_join_date,
+                emp_term_date=model.emp_term_date,
+                avg_monthly_salary=model.avg_monthly_salary,
+                service_years=model.service_years,
+                severance_amount=model.severance_amount,
+                is_no_contract=model.is_no_contract,
+                double_wage_period=model.double_wage_period,
+                double_wage_amount=model.double_wage_amount,
+                has_unpaid_annual_leave=model.has_unpaid_annual_leave,
+                annual_leave_days=model.annual_leave_days,
+                annual_leave_amount=model.annual_leave_amount,
+                unpaid_months=model.unpaid_months,
+                overtime_pay=model.overtime_pay,
             )
             if not eligibility.eligible:
                 dialogs.warning(

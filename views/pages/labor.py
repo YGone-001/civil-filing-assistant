@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QVBoxLayout,
@@ -51,9 +52,16 @@ from views.pages.common import (
 )
 from views.widgets import DateLineEdit
 from utils.labor_security import (
+    DOUBLE_WAGE_FORMULA_HINT,
     LABOR_PROCEDURES,
     LABOR_REFUSAL_GROUNDS,
     LABOR_ROLES,
+    LABOR_SEVERANCE_BASES,
+    LABOR_SEVERANCE_BASIS_LABELS,
+    LABOR_TERMINATION_CLAIMS,
+    LABOR_TERMINATION_CLAIM_LABELS,
+    LABOR_TERM_ILLEGAL_2N,
+    LABOR_TERM_SEVERANCE_N,
     PROCEDURE_ACCEPTANCE_OVERDUE,
     PROCEDURE_AWARD_OVERDUE,
     PROCEDURE_DESCRIPTIONS,
@@ -66,19 +74,30 @@ from utils.labor_security import (
     ROLE_EMPLOYEE,
     ROLE_LABELS,
     LaborProcedureGuard,
+    build_annual_leave_formula_hint,
+    build_termination_formula_hint,
     evaluate_labor_eligibility,
     get_employee_procedure_reference,
 )
 
 
 EMPLOYEE_WAGE_EVIDENCE_TIPS = (
-    "【欠薪举证核对清单（仅页面参考，不写入导出文书）】\n"
+    "【劳动争议举证核对清单（仅页面参考，不写入导出文书）】\n"
     "1. 劳动关系材料：劳动合同、入职通知、工牌/工作证、考勤或排班记录、工作沟通记录、社保/个税缴纳记录等。\n"
     "2. 工资期间与标准：核对入职及离职（或截止）日期、约定月工资标准、欠薪月份区间及加班时间记录。\n"
     "3. 工资发放凭证：工资条、银行发薪流水、微信/支付宝转账记录或用人单位出具的结算凭证。\n"
-    "4. 已有催讨记录：向用人单位催要工资的聊天记录、短信、邮件、通话录音或书面催告材料。\n"
-    "5. 用人单位掌握的材料：如考勤表、工资台账、员工花名册等由用人单位保管，可在自行整理证据时注明“该材料由用人单位掌握”及具体线索。"
+    "4. 已有催讨记录：向用人单位催要工资、补偿或年休假的聊天记录、短信、邮件、通话录音或书面催告材料。\n"
+    "5. 二倍工资、补偿／赔偿金与年休假：书面合同缺失沟通或补签记录、解除/终止通知书（或被迫解除通知及邮寄凭证）、近12个月工资清单、年休假考勤或未休假台账等。\n"
+    "6. 用人单位掌握的材料：如考勤表、工资台账、员工花名册等由用人单位保管，可在自行整理证据时注明“该材料由用人单位掌握”及具体线索。"
 )
+
+
+def _compact_combo(combo):
+    combo.setSizeAdjustPolicy(
+        QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+    )
+    combo.setMinimumContentsLength(12)
+    return combo
 
 
 def _tri_state_group(owner, yes_text, no_text):
@@ -161,7 +180,7 @@ class LaborClaimPage(_TitledPage):
         # --- 一、仲裁程序状态 -------------------------------------------------
         arbitration = _section(root, "一、仲裁程序状态")
 
-        self.procedure_combo = QComboBox()
+        self.procedure_combo = _compact_combo(QComboBox())
         self.procedure_combo.setAccessibleName("劳动仲裁程序状态")
         self.procedure_combo.setAccessibleDescription(
             "选择当前劳动争议所处的仲裁程序阶段；不同阶段可进行的诉讼途径不同"
@@ -319,7 +338,7 @@ class LaborClaimPage(_TitledPage):
         unpaid = _section(root, "三、欠薪与加班")
 
         self.unpaid_months = QLineEdit()
-        self.unpaid_months.setPlaceholderText("如: 2023年12月至2024年2月（整月区间）")
+        self.unpaid_months.setPlaceholderText("如: 2023年12月至2024年2月（无欠薪可留空）")
 
         self.overtime_hours = QLineEdit()
         _decimal_validator(self.overtime_hours)
@@ -329,7 +348,7 @@ class LaborClaimPage(_TitledPage):
         _decimal_validator(self.overtime_pay)
         self.overtime_pay.setPlaceholderText("如: 3500（选填）")
 
-        unpaid.addRow("欠薪月份/区间:", self.unpaid_months)
+        unpaid.addRow("欠薪月份/区间(选填):", self.unpaid_months)
         unpaid.addRow("加班工时(小时，选填):", self.overtime_hours)
         unpaid.addRow("加班费(元，选填):", self.overtime_pay)
 
@@ -341,16 +360,102 @@ class LaborClaimPage(_TitledPage):
         (self.is_no_contract_group, self.no_contract_yes, self.no_contract_no,
          self.no_contract_unknown, no_contract_layout) = _tri_state_group(self, "是", "否")
 
+        self.double_wage_period = QLineEdit()
+        self.double_wage_period.setPlaceholderText("如: 2023年2月15日至2024年1月14日（选填）")
+        self._double_wage_period_label = QLabel("未签合同二倍工资差额期间(选填):")
+
+        self.double_wage_amount = QLineEdit()
+        _decimal_validator(self.double_wage_amount)
+        self.double_wage_amount.setPlaceholderText("人工核实后填写具体元数，留空则保留待核对占位")
+        self._double_wage_amount_label = QLabel("二倍工资差额主张金额(元，选填):")
+
+        self.double_wage_hint = QLabel(DOUBLE_WAGE_FORMULA_HINT)
+        self.double_wage_hint.setObjectName(REMINDER_LABEL)
+        self.double_wage_hint.setWordWrap(True)
+
         self.social_sec_info = QLineEdit()
         self.social_sec_info.setPlaceholderText("如: 未按实际工资基数缴纳（选填）")
 
         contract.addRow("是否未签劳动合同:", no_contract_layout)
+        contract.addRow(self._double_wage_period_label, self.double_wage_period)
+        contract.addRow(self._double_wage_amount_label, self.double_wage_amount)
+        contract.addRow("", self.double_wage_hint)
         contract.addRow("社保缴纳情况:", self.social_sec_info)
+
+        # --- 五、解除／终止补偿赔偿与年休假（选填） -------------------------
+        termination_sec = _section(root, "五、解除／终止补偿赔偿与年休假（选填）")
+
+        self.termination_claim_combo = _compact_combo(QComboBox())
+        self.termination_claim_combo.setAccessibleName("经济补偿或违法解除赔偿金主张")
+        self.termination_claim_combo.addItem("— 未确认／不主张 —", None)
+        for code in LABOR_TERMINATION_CLAIMS:
+            self.termination_claim_combo.addItem(LABOR_TERMINATION_CLAIM_LABELS[code], code)
+        termination_sec.addRow("经济补偿/赔偿金:", self.termination_claim_combo)
+
+        self.termination_basis_combo = _compact_combo(QComboBox())
+        self.termination_basis_combo.setAccessibleName("经济补偿法定情形")
+        self.termination_basis_combo.addItem("— 请选择法定情形（第46条）—", None)
+        for basis in LABOR_SEVERANCE_BASES:
+            self.termination_basis_combo.addItem(LABOR_SEVERANCE_BASIS_LABELS[basis], basis)
+        self._termination_basis_label = QLabel("法定情形(第46条):")
+        termination_sec.addRow(self._termination_basis_label, self.termination_basis_combo)
+
+        self.termination_reason = QPlainTextEdit()
+        self.termination_reason.setMaximumHeight(88)
+        self.termination_reason.setPlaceholderText(
+            "简要说明解除或终止经过与依据（如：用人单位无正当理由口头辞退，或因拖欠工资依法通知解除）"
+        )
+        self._termination_reason_label = QLabel("解除/终止经过与依据:")
+        termination_sec.addRow(self._termination_reason_label, self.termination_reason)
+
+        self.avg_monthly_salary = QLineEdit()
+        _decimal_validator(self.avg_monthly_salary)
+        self.avg_monthly_salary.setPlaceholderText("如: 8500（离职前12个月应发平均工资）")
+        self._avg_salary_label = QLabel("离职前12个月平均工资(元):")
+        termination_sec.addRow(self._avg_salary_label, self.avg_monthly_salary)
+
+        self.service_years = QLineEdit()
+        _decimal_validator(self.service_years)
+        self.service_years.setPlaceholderText("按 N 折算月数填写，如 2.5（满1年算1，6个月以上算1，不满6个月算0.5）")
+        self._service_years_label = QLabel("工作折算年限(N值):")
+        termination_sec.addRow(self._service_years_label, self.service_years)
+
+        self.termination_formula_hint = QLabel("")
+        self.termination_formula_hint.setObjectName(INFO_LABEL)
+        self.termination_formula_hint.setWordWrap(True)
+        termination_sec.addRow("", self.termination_formula_hint)
+
+        self.severance_amount = QLineEdit()
+        _decimal_validator(self.severance_amount)
+        self.severance_amount.setPlaceholderText("请对照封顶规定自行核算后填入具体元数（系统不自动填入）")
+        self._severance_amount_label = QLabel("人工确认主张补偿/赔偿总额(元):")
+        termination_sec.addRow(self._severance_amount_label, self.severance_amount)
+
+        (self.annual_leave_group, self.annual_leave_yes, self.annual_leave_no,
+         self.annual_leave_unknown, annual_leave_layout) = _tri_state_group(self, "是", "否")
+        termination_sec.addRow("是否主张未休年休假工资:", annual_leave_layout)
+
+        self.annual_leave_days = QLineEdit()
+        _decimal_validator(self.annual_leave_days)
+        self.annual_leave_days.setPlaceholderText("如: 5（支持小数，不超过365天）")
+        self._annual_leave_days_label = QLabel("主张未休年休假天数(天):")
+        termination_sec.addRow(self._annual_leave_days_label, self.annual_leave_days)
+
+        self.annual_leave_formula_hint = QLabel("")
+        self.annual_leave_formula_hint.setObjectName(INFO_LABEL)
+        self.annual_leave_formula_hint.setWordWrap(True)
+        termination_sec.addRow("", self.annual_leave_formula_hint)
+
+        self.annual_leave_amount = QLineEdit()
+        _decimal_validator(self.annual_leave_amount)
+        self.annual_leave_amount.setPlaceholderText("人工核算200%差额后填入具体元数（系统不自动填入）")
+        self._annual_leave_amount_label = QLabel("人工确认主张年休假工资(元):")
+        termination_sec.addRow(self._annual_leave_amount_label, self.annual_leave_amount)
 
         add_supplement_section(self, root, "l")
 
-        # --- 五、建议管辖法院 -----------------------------------------------
-        court = _section(root, "五、建议管辖法院")
+        # --- 六、建议管辖法院 -----------------------------------------------
+        court = _section(root, "六、建议管辖法院")
 
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 北京市朝阳区人民法院")
@@ -363,7 +468,7 @@ class LaborClaimPage(_TitledPage):
         self.registerField("l_emp_join_date*", self.emp_join_date)
         self.registerField("l_job_title*", self.job_title)
         self.registerField("l_monthly_salary*", self.monthly_salary)
-        self.registerField("l_unpaid_months*", self.unpaid_months)
+        self.registerField("l_unpaid_months", self.unpaid_months)
         self.registerField("l_emp_term_date", self.emp_term_date)
         self.registerField("l_overtime_hours", self.overtime_hours)
         self.registerField("l_overtime_pay", self.overtime_pay)
@@ -378,14 +483,46 @@ class LaborClaimPage(_TitledPage):
         self.registerField("l_arb_receipt_date", self.arb_receipt_date)
         self.registerField("l_arb_application_date", self.arb_application_date)
         self.registerField("l_arb_acceptance_date", self.arb_acceptance_date)
+        # A3 structured extension fields; conditionally required by the shared
+        # evaluator when the corresponding claim is selected.
+        self.registerField("l_double_wage_period", self.double_wage_period)
+        self.registerField("l_double_wage_amount", self.double_wage_amount)
+        self.registerField("l_termination_reason", self.termination_reason, "plainText")
+        self.registerField("l_avg_monthly_salary", self.avg_monthly_salary)
+        self.registerField("l_service_years", self.service_years)
+        self.registerField("l_severance_amount", self.severance_amount)
+        self.registerField("l_annual_leave_days", self.annual_leave_days)
+        self.registerField("l_annual_leave_amount", self.annual_leave_amount)
 
         self.procedure_combo.currentIndexChanged.connect(self._refresh_conditional)
+        self.termination_claim_combo.currentIndexChanged.connect(self._refresh_conditional)
+        self.termination_basis_combo.currentIndexChanged.connect(self._refresh_conditional)
         self.refusal_group.buttonToggled.connect(lambda *_: self._refresh_conditional())
         self.role_group.buttonToggled.connect(lambda *_: self._refresh_conditional())
         self.delay_group.buttonToggled.connect(lambda *_: self._refresh_conditional())
-        for widget in (self.arb_commission, self.arb_case_no, self.arb_receipt_date,
-                       self.arb_application_date, self.arb_acceptance_date,
-                       self.court_name):
+        self.is_no_contract_group.buttonToggled.connect(lambda *_: self._refresh_conditional())
+        self.annual_leave_group.buttonToggled.connect(lambda *_: self._refresh_conditional())
+        self.termination_reason.textChanged.connect(lambda *_: self._refresh_conditional())
+        for widget in (
+            self.arb_commission,
+            self.arb_case_no,
+            self.arb_receipt_date,
+            self.arb_application_date,
+            self.arb_acceptance_date,
+            self.emp_join_date,
+            self.emp_term_date,
+            self.monthly_salary,
+            self.unpaid_months,
+            self.overtime_pay,
+            self.double_wage_period,
+            self.double_wage_amount,
+            self.avg_monthly_salary,
+            self.service_years,
+            self.severance_amount,
+            self.annual_leave_days,
+            self.annual_leave_amount,
+            self.court_name,
+        ):
             widget.textChanged.connect(lambda *_: self._refresh_conditional())
         self._refresh_conditional()
 
@@ -466,11 +603,57 @@ class LaborClaimPage(_TitledPage):
         self._role_label.setVisible(show_role)
         self._role_row.setVisible(show_role)
 
+        show_double_wage = self.get_has_no_contract() is True
+        self._double_wage_period_label.setVisible(show_double_wage)
+        self.double_wage_period.setVisible(show_double_wage)
+        self._double_wage_amount_label.setVisible(show_double_wage)
+        self.double_wage_amount.setVisible(show_double_wage)
+        self.double_wage_hint.setVisible(show_double_wage)
+
+        term_claim = self.get_termination_claim()
+        show_term = term_claim in (LABOR_TERM_SEVERANCE_N, LABOR_TERM_ILLEGAL_2N)
+        show_term_basis = term_claim == LABOR_TERM_SEVERANCE_N
+        self._termination_basis_label.setVisible(show_term_basis)
+        self.termination_basis_combo.setVisible(show_term_basis)
+        self._termination_reason_label.setVisible(show_term)
+        self.termination_reason.setVisible(show_term)
+        self._avg_salary_label.setVisible(show_term)
+        self.avg_monthly_salary.setVisible(show_term)
+        self._service_years_label.setVisible(show_term)
+        self.service_years.setVisible(show_term)
+        self.termination_formula_hint.setText(
+            build_termination_formula_hint(
+                term_claim,
+                self.avg_monthly_salary.text(),
+                self.service_years.text(),
+            )
+            if show_term
+            else ""
+        )
+        self.termination_formula_hint.setVisible(show_term)
+        self._severance_amount_label.setVisible(show_term)
+        self.severance_amount.setVisible(show_term)
+
+        show_annual = self.get_has_unpaid_annual_leave() is True
+        self._annual_leave_days_label.setVisible(show_annual)
+        self.annual_leave_days.setVisible(show_annual)
+        self.annual_leave_formula_hint.setText(
+            build_annual_leave_formula_hint(
+                self.monthly_salary.text(),
+                self.annual_leave_days.text(),
+            )
+            if show_annual
+            else ""
+        )
+        self.annual_leave_formula_hint.setVisible(show_annual)
+        self._annual_leave_amount_label.setVisible(show_annual)
+        self.annual_leave_amount.setVisible(show_annual)
+
     # ------------------------------------------------------------------ #
     # Shared evaluation (one source of truth with the export gate)
     # ------------------------------------------------------------------ #
 
-    def evaluate_current(self):
+    def evaluate_current(self, *, require_substantive_claim=False):
         """Run the shared eligibility evaluator on the page's current input.
 
         The plaintiff's company/natural-person form is read from the party
@@ -495,6 +678,23 @@ class LaborClaimPage(_TitledPage):
             application_date=self.arb_application_date.text(),
             acceptance_date=self.arb_acceptance_date.text(),
             receipt_date=self.arb_receipt_date.text(),
+            termination_claim=self.get_termination_claim(),
+            termination_basis=self.get_termination_basis(),
+            termination_reason=self.termination_reason.toPlainText(),
+            emp_join_date=self.emp_join_date.text(),
+            emp_term_date=self.emp_term_date.text(),
+            avg_monthly_salary=self.avg_monthly_salary.text(),
+            service_years=self.service_years.text(),
+            severance_amount=self.severance_amount.text(),
+            is_no_contract=self.get_has_no_contract(),
+            double_wage_period=self.double_wage_period.text(),
+            double_wage_amount=self.double_wage_amount.text(),
+            has_unpaid_annual_leave=self.get_has_unpaid_annual_leave(),
+            annual_leave_days=self.annual_leave_days.text(),
+            annual_leave_amount=self.annual_leave_amount.text(),
+            unpaid_months=self.unpaid_months.text(),
+            overtime_pay=self.overtime_pay.text(),
+            require_substantive_claim=require_substantive_claim,
         )
 
     def initializePage(self):
@@ -534,6 +734,10 @@ class LaborClaimPage(_TitledPage):
         self._update_conditional_rows()
         eligibility = self.evaluate_current()
         issue = eligibility.reason if not eligibility.eligible else self._destination_issue()
+        if not issue and super().isComplete():
+            full_check = self.evaluate_current(require_substantive_claim=True)
+            if not full_check.eligible:
+                issue = full_check.reason
         if issue:
             _set_status(self.arbitration_hint, issue)
             self.procedure_warning.setVisible(False)
@@ -564,13 +768,17 @@ class LaborClaimPage(_TitledPage):
     def isComplete(self):
         if not super().isComplete():
             return False
-        return self.evaluate_current().eligible and not self._destination_issue()
+        return (
+            self.evaluate_current(require_substantive_claim=True).eligible
+            and not self._destination_issue()
+        )
 
     def validatePage(self):
-        issue = self._conditional_issue()
+        eligibility = self.evaluate_current(require_substantive_claim=True)
+        issue = eligibility.reason if not eligibility.eligible else self._destination_issue()
         if issue:
             _set_status(self.arbitration_hint, issue)
-            if self.evaluate_current().eligible:
+            if eligibility.eligible:
                 self.court_name.setFocus()
             else:
                 self.procedure_combo.setFocus()
@@ -600,3 +808,15 @@ class LaborClaimPage(_TitledPage):
     def get_has_no_contract(self):
         """Return ``True`` / ``False`` / ``None`` (unconfirmed) no-contract status."""
         return _tri_state_value(self.is_no_contract_group)
+
+    def get_termination_claim(self):
+        """Return selected termination relief code, or ``None``."""
+        return self.termination_claim_combo.currentData()
+
+    def get_termination_basis(self):
+        """Return selected Article 46 severance basis code, or ``None``."""
+        return self.termination_basis_combo.currentData()
+
+    def get_has_unpaid_annual_leave(self):
+        """Return ``True`` / ``False`` / ``None`` (unconfirmed) annual-leave status."""
+        return _tri_state_value(self.annual_leave_group)

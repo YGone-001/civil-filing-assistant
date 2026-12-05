@@ -6,7 +6,15 @@
 import datetime
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
+from models.calculations import (
+    CalculationError,
+    MAX_MONETARY_OPERAND,
+    format_money,
+    parse_decimal,
+    quantize_money,
+)
 from models.constants import (
     ACCEPTANCE_DECISION_DAYS,
     ARBITRATION_NOTICE_BASIS,
@@ -18,6 +26,11 @@ from models.constants import (
     LABOR_PROCEDURES,
     LABOR_REFUSAL_GROUNDS,
     LABOR_ROLES,
+    LABOR_SEVERANCE_BASES,
+    LABOR_TERMINATION_CLAIMS,
+    LABOR_TERM_ILLEGAL_2N,
+    LABOR_TERM_NONE,
+    LABOR_TERM_SEVERANCE_N,
     PROCEDURE_ACCEPTANCE_OVERDUE,
     PROCEDURE_APPLICATION_PENDING,
     PROCEDURE_AWARD_OVERDUE,
@@ -168,6 +181,102 @@ def _delay_exception_reason():
     )
 
 
+def build_termination_formula_hint(
+    termination_claim, avg_monthly_salary="", service_years=""
+):
+    """Return read-only statutory formula & cap guidance for N or 2N claims.
+
+    Never auto-fills any form field and never accounts for local social-average
+    3x wage caps or pre-2008 transition rules; displays only an optional rough
+    arithmetic reference when valid positive numbers are supplied.
+    """
+    if termination_claim not in (LABOR_TERM_SEVERANCE_N, LABOR_TERM_ILLEGAL_2N):
+        return ""
+    if termination_claim == LABOR_TERM_ILLEGAL_2N:
+        base_text = (
+            "【参考口径（不自动填入）】违法解除赔偿金为经济补偿标准的二倍（2N，不存在所谓“2N+1”，"
+            "且主张赔偿金时不得再同时主张经济补偿金N；依据《劳动合同法》第47、87条及实施条例第25条）。"
+            "计发规则：工作满1年按1个月、6个月以上不满1年按1年、不满6个月按半个月计付；"
+            "月平均工资高于当地上年度职工月平均工资三倍的，按三倍封顶且支付年限最高不超过12年。"
+            "用人单位解除行为是否构成违法解除以仲裁机构或人民法院最终认定为准。"
+        )
+        multiplier = Decimal("2")
+        label = "2N 算术参考值"
+    else:
+        base_text = (
+            "【参考口径（不自动填入）】经济补偿金（N）按劳动者在本单位工作年限每满1年支付1个月工资"
+            "（6个月以上不满1年按1年算，不满6个月按半个月算；依据《劳动合同法》第46、47条）。"
+            "计算基数一般为解除／终止前12个月应发平均工资；高于当地上年度职工月平均工资三倍的，"
+            "按三倍封顶且支付年限最高不超过12年。"
+        )
+        multiplier = Decimal("1")
+        label = "N 算术参考值"
+
+    base, err_b = _validate_positive_money(avg_monthly_salary, "前12个月平均工资")
+    years, err_y = _validate_positive_bounded(service_years, "工作折算年限", Decimal("100"))
+    if not err_b and not err_y and base is not None and years is not None:
+        raw = base * years * multiplier
+        if raw <= MAX_MONETARY_OPERAND:
+            est = format_money(quantize_money(raw))
+            base_text += (
+                f"\n当前输入参考：{format_money(base)} × {years} × {multiplier} = {est} 元"
+                "（未计当地社平工资三倍封顶及2008年前后分段口径，仅供人工核对，请核实后自行填写确认金额）。"
+            )
+    return base_text
+
+
+def build_annual_leave_formula_hint(monthly_salary="", annual_leave_days=""):
+    """Return read-only statutory formula guidance for unpaid annual leave."""
+    base_text = (
+        "【参考口径（不自动填入）】《职工带薪年休假条例》第5条及《企业职工带薪年休假实施办法》第10、11条规定："
+        "对职工应休未休的年休假天数，单位应当按照该职工日工资收入的300%支付年休假工资报酬"
+        "（其中已正常发放100%期间工资的，差额部分为200%；日工资收入 = 月工资 ÷ 21.75天，不含加班工资）。"
+        "请注意核对一年普通仲裁时效，并由人工核实后自行填写确认金额。"
+    )
+    salary, err_s = _validate_positive_money(monthly_salary, "月工资标准")
+    days, err_d = _validate_positive_bounded(annual_leave_days, "未休年休假天数", Decimal("365"))
+    if not err_s and not err_d and salary is not None and days is not None:
+        daily = salary / Decimal("21.75")
+        raw = daily * days * Decimal("2")
+        if raw <= MAX_MONETARY_OPERAND:
+            est = format_money(quantize_money(raw))
+            base_text += (
+                f"\n当前输入 200% 差额算术参考值：({format_money(salary)} ÷ 21.75) × {days} × 2 ≈ {est} 元"
+                "（如月工资含加班费或存在部分已休折算请人工核减，请自行确认填写主张金额）。"
+            )
+    return base_text
+
+
+def _validate_positive_money(raw_text, label):
+    text = "" if raw_text is None else str(raw_text).strip()
+    if not text:
+        return None, f"请填写{label}。"
+    try:
+        value = parse_decimal(text, label)
+    except CalculationError:
+        return None, f"{label}格式不正确，请输入大于 0 的数字（最多 12 位整数和 2 位小数）。"
+    if value is None or value <= 0:
+        return None, f"{label}必须大于 0。"
+    if value > MAX_MONETARY_OPERAND or value != quantize_money(value):
+        return None, f"{label}超出支持范围（最多 12 位整数和 2 位小数）。"
+    return value, ""
+
+
+def _validate_positive_bounded(raw_text, label, upper_bound):
+    text = "" if raw_text is None else str(raw_text).strip()
+    if not text:
+        return None, f"请填写{label}。"
+    try:
+        value = parse_decimal(text, label)
+    except CalculationError:
+        return None, f"{label}格式不正确，请输入大于 0 的数字（最多两位小数）。"
+    if value is None or value <= 0:
+        return None, f"{label}必须大于 0。"
+    if value > upper_bound or value != quantize_money(value):
+        return None, f"{label}须大于 0 且不超过 {upper_bound}（最多两位小数）。"
+    return value, ""
+
+
 def evaluate_labor_eligibility(
     procedure,
     *,
@@ -180,6 +289,23 @@ def evaluate_labor_eligibility(
     acceptance_date="",
     receipt_date="",
     today=None,
+    termination_claim=None,
+    termination_basis=None,
+    termination_reason="",
+    emp_join_date="",
+    emp_term_date="",
+    avg_monthly_salary="",
+    service_years="",
+    severance_amount="",
+    is_no_contract=None,
+    double_wage_period="",
+    double_wage_amount="",
+    has_unpaid_annual_leave=None,
+    annual_leave_days="",
+    annual_leave_amount="",
+    unpaid_months="",
+    overtime_pay="",
+    require_substantive_claim=False,
 ):
     """Classify *procedure* and return the fail-closed :class:`LaborEligibility`.
 
@@ -198,6 +324,57 @@ def evaluate_labor_eligibility(
             "请先选择当前的劳动仲裁程序状态，再继续填写。",
         )
 
+    base = _evaluate_procedure_stage(
+        procedure,
+        refusal_ground=refusal_ground,
+        role=role,
+        delay_exception=delay_exception,
+        plaintiff_is_company=plaintiff_is_company,
+        commission=commission,
+        application_date=application_date,
+        acceptance_date=acceptance_date,
+        receipt_date=receipt_date,
+        today=today,
+    )
+    if not base.eligible:
+        return base
+
+    return _evaluate_substantive_extensions(
+        base,
+        today=today,
+        termination_claim=termination_claim,
+        termination_basis=termination_basis,
+        termination_reason=termination_reason,
+        emp_join_date=emp_join_date,
+        emp_term_date=emp_term_date,
+        avg_monthly_salary=avg_monthly_salary,
+        service_years=service_years,
+        severance_amount=severance_amount,
+        is_no_contract=is_no_contract,
+        double_wage_period=double_wage_period,
+        double_wage_amount=double_wage_amount,
+        has_unpaid_annual_leave=has_unpaid_annual_leave,
+        annual_leave_days=annual_leave_days,
+        annual_leave_amount=annual_leave_amount,
+        unpaid_months=unpaid_months,
+        overtime_pay=overtime_pay,
+        require_substantive_claim=require_substantive_claim,
+    )
+
+
+def _evaluate_procedure_stage(
+    procedure,
+    *,
+    refusal_ground,
+    role,
+    delay_exception,
+    plaintiff_is_company,
+    commission,
+    application_date,
+    acceptance_date,
+    receipt_date,
+    today,
+):
     if procedure == PROCEDURE_NOT_APPLIED:
         return _evaluate_arbitration_application(role, plaintiff_is_company, commission)
 
@@ -260,6 +437,111 @@ def evaluate_labor_eligibility(
 
     # Unreachable while LABOR_PROCEDURES is exhaustive; kept fail-closed.
     return LaborEligibility(False, "程序状态无法识别，请重新选择。")
+
+
+def _evaluate_substantive_extensions(
+    base,
+    *,
+    today,
+    termination_claim,
+    termination_basis,
+    termination_reason,
+    emp_join_date,
+    emp_term_date,
+    avg_monthly_salary,
+    service_years,
+    severance_amount,
+    is_no_contract,
+    double_wage_period,
+    double_wage_amount,
+    has_unpaid_annual_leave,
+    annual_leave_days,
+    annual_leave_amount,
+    unpaid_months,
+    overtime_pay,
+    require_substantive_claim,
+):
+    if termination_claim is not None and termination_claim not in LABOR_TERMINATION_CLAIMS:
+        return LaborEligibility(False, "经济补偿／赔偿金主张选项无法识别，请重新选择。")
+
+    claims_termination = termination_claim in (LABOR_TERM_SEVERANCE_N, LABOR_TERM_ILLEGAL_2N)
+    if claims_termination:
+        term_parsed = parse_date_text(emp_term_date)
+        if term_parsed is None:
+            return LaborEligibility(
+                False,
+                "主张经济补偿金（N）或违法解除赔偿金（2N）时，请先填写有效的“离职/截止日期”（格式 YYYY-MM-DD）。",
+            )
+        if term_parsed > today:
+            return LaborEligibility(
+                False,
+                "离职/截止日期晚于今天，尚未解除或终止的劳动关系不能主张经济补偿或违法解除赔偿金。",
+            )
+        join_parsed = parse_date_text(emp_join_date)
+        if join_parsed is not None and term_parsed < join_parsed:
+            return LaborEligibility(False, "离职/截止日期早于入职日期，请核对后修正。")
+        if termination_claim == LABOR_TERM_SEVERANCE_N and termination_basis not in LABOR_SEVERANCE_BASES:
+            return LaborEligibility(
+                False,
+                "主张经济补偿金（N）时，请选择《劳动合同法》第四十六条对应的法定解除／终止情形。",
+            )
+        if not (termination_reason or "").strip():
+            return LaborEligibility(
+                False,
+                "请简要说明解除／终止劳动合同的具体经过与依据事实。",
+            )
+        _, err = _validate_positive_money(avg_monthly_salary, "离职前12个月平均工资(元)")
+        if err:
+            return LaborEligibility(False, err)
+        _, err = _validate_positive_bounded(service_years, "工作折算年限(N值)", Decimal("100"))
+        if err:
+            return LaborEligibility(False, err)
+        _, err = _validate_positive_money(severance_amount, "人工确认主张补偿／赔偿总额(元)")
+        if err:
+            return LaborEligibility(False, err)
+
+    has_double_wage_amount = bool((double_wage_amount or "").strip())
+    if is_no_contract is True and has_double_wage_amount:
+        _, err = _validate_positive_money(double_wage_amount, "二倍工资差额主张金额(元)")
+        if err:
+            return LaborEligibility(False, err)
+
+    if has_unpaid_annual_leave is True:
+        _, err = _validate_positive_bounded(annual_leave_days, "未休年休假天数", Decimal("365"))
+        if err:
+            return LaborEligibility(False, err)
+        _, err = _validate_positive_money(annual_leave_amount, "人工确认主张未休年休假工资(元)")
+        if err:
+            return LaborEligibility(False, err)
+
+    if require_substantive_claim:
+        has_any_claim = (
+            bool((unpaid_months or "").strip())
+            or bool((overtime_pay or "").strip())
+            or is_no_contract is True
+            or claims_termination
+            or has_unpaid_annual_leave is True
+        )
+        if not has_any_claim:
+            return LaborEligibility(
+                False,
+                "请至少填写或勾选一项实质劳动争议请求（欠薪月份/区间、加班费、未签书面劳动合同二倍工资差额、经济补偿金／违法解除赔偿金或未休年休假工资）。",
+            )
+
+    has_a3_extension = (
+        claims_termination
+        or has_unpaid_annual_leave is True
+        or (is_no_contract is True and has_double_wage_amount)
+    )
+    if not has_a3_extension:
+        return base
+
+    extra_warning = (
+        "关于经济补偿（N）／违法解除赔偿金（2N）基数、当地社平工资三倍封顶线、二倍工资差额及未休年休假工资的"
+        "一年普通仲裁时效与认定结果，均以仲裁机构或人民法院核定为准。"
+    )
+    merged_warning = f"{base.warning}\n{extra_warning}" if base.warning else extra_warning
+    return LaborEligibility(True, warning=merged_warning)
 
 
 #: States that can otherwise reach the employee wage-recovery complaint and

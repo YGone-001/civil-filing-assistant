@@ -209,7 +209,7 @@ def test_step_indicators_update_through_full_navigation(qapp, case_type):
         assert ind.current() == 3
     if case_type == "labor":
         set_labor_arbitrated(wizard.labor_claim_page)
-        wizard.labor_claim_page.court_name.setText("示例人民法院")
+        fill_case_facts(wizard, "labor")
     if case_type == "loan":
         wizard.loan_claim_page.repayment_no.setChecked(True)
     if case_type == "child_support":

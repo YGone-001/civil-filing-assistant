@@ -215,6 +215,18 @@ class EvidencePage(_TitledPage):
             page = getattr(wizard, "rental_claim_page", None) if wizard is not None else None
             role = (page.get_rental_role() if page is not None else None) or "lessor"
             return EvidenceLibrary.get_default_evidence(case_type, rental_role=role)
+        if case_type == "labor":
+            wizard = self.wizard()
+            page = getattr(wizard, "labor_claim_page", None) if wizard is not None else None
+            term_claim = page.get_termination_claim() if page is not None else None
+            no_contract = (page.get_has_no_contract() is True) if page is not None else False
+            annual_leave = (page.get_has_unpaid_annual_leave() is True) if page is not None else False
+            return EvidenceLibrary.get_default_evidence(
+                case_type,
+                labor_termination_claim=term_claim,
+                labor_no_contract=no_contract,
+                labor_annual_leave=annual_leave,
+            )
         if case_type == "child_support":
             wizard = self.wizard()
             page = getattr(wizard, "child_support_claim_page", None) if wizard is not None else None

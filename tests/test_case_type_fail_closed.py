@@ -57,6 +57,9 @@ def _fake_view(case_type):
             get_refusal_ground=lambda: None,
             get_labor_role=lambda: None,
             get_delay_exception=lambda: None,
+            get_termination_claim=lambda: None,
+            get_termination_basis=lambda: None,
+            get_has_unpaid_annual_leave=lambda: None,
         ),
         rental_claim_page=SimpleNamespace(
             get_rental_role=lambda: "lessor",

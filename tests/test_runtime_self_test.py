@@ -21,9 +21,10 @@ def test_packaged_self_test_covers_draft_and_labour_states(qapp, tmp_path):
     assert result["labour"]["ok"] is True
     assert result["labour"]["state_count"] == 9
     assert len(result["labour"]["states"]) == 9
+    from drafts import SCHEMA_VERSION
     assert result["child_support"] == {
         "ok": True,
-        "schema_version": 13,
+        "schema_version": SCHEMA_VERSION,
         "payment_rows": 2,
         "statutory_rep_confirmed": True,
         "route_to_evidence_ok": True,

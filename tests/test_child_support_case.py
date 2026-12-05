@@ -271,7 +271,7 @@ def test_v13_encrypted_draft_roundtrip_preserves_statutory_rep_and_payments(
 
     payload = capture_draft(wizard, "evidence")
     document = schema.validate_document(payload)
-    assert document.schema_version == 13
+    assert document.schema_version == schema.SCHEMA_VERSION
 
     draft_path = tmp_path / "child_support_v13.cfdraft"
     save_draft(str(draft_path), document)

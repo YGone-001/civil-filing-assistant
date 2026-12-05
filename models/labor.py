@@ -8,12 +8,16 @@ from decimal import Decimal
 from models.base import CaseTemplate
 from models.calculations import (
     CalculationError,
+    format_money as _format_money,
     parse_decimal as _to_decimal,
     parse_month_range,
     quantize_money,
     validate_month_range_text,
 )
 from models.constants import (
+    LABOR_SEVERANCE_BASIS_DOC_TEXT,
+    LABOR_TERM_ILLEGAL_2N,
+    LABOR_TERM_SEVERANCE_N,
     PROCEDURE_ACCEPTANCE_OVERDUE,
     PROCEDURE_AWARD_OVERDUE,
     PROCEDURE_FINAL_AWARD,
@@ -40,6 +44,19 @@ class LaborCaseModel(CaseTemplate):
         self.social_sec_info = ""
         self.total_unpaid_amount = ""
         self.overtime_hours = ""
+        # A3 structured employee-side extensions (manual amount confirmation;
+        # zero auto-computed N/2N/double-wage/annual-leave legal conclusions).
+        self.double_wage_period = ""
+        self.double_wage_amount = ""
+        self.labor_termination_claim = None
+        self.labor_termination_basis = None
+        self.termination_reason = ""
+        self.avg_monthly_salary = ""
+        self.service_years = ""
+        self.severance_amount = ""
+        self.has_unpaid_annual_leave = None
+        self.annual_leave_days = ""
+        self.annual_leave_amount = ""
         # Procedural classification (vocabulary and eligibility rules live in
         # models.constants / models.labor_eligibility; the export gate runs
         # the same evaluator). All classification fields start unconfirmed and
@@ -93,28 +110,49 @@ class LaborCaseModel(CaseTemplate):
         self.total_unpaid_amount = f"{total}"
         return months, is_partial
 
+    def _formatted_money(self, raw_text, label):
+        text = (raw_text or "").strip()
+        if not text:
+            return ""
+        try:
+            value = _to_decimal(text, label)
+        except CalculationError:
+            return text
+        if value is None:
+            return text
+        return _format_money(value)
+
+    def _has_non_wage_claim(self):
+        return (
+            bool((self.overtime_pay or "").strip())
+            or self.is_no_contract is True
+            or self.labor_termination_claim in (LABOR_TERM_SEVERANCE_N, LABOR_TERM_ILLEGAL_2N)
+            or self.has_unpaid_annual_leave is True
+        )
+
     def _render_claims_with(self, applicant, respondent, verb, include_cost):
-        """Build the wage claims with the given party labels and verb.
+        """Build the substantive claims with the given party labels and verb.
 
         Arbitration applications use ``申请人`` / ``被申请人`` and ``裁决`` and
         omit the litigation-cost claim (labour arbitration is fee-free under
         Article 53 of the Labour Dispute Mediation and Arbitration Law).
         """
         claims = []
-        summary = self._ensure_unpaid_total()
-        if summary is not None:
-            months, is_partial = summary
-            suffix = "（该区间含不完整或推断月份，具体金额请人工核对）" if is_partial else ""
-            claims.append(
-                f"{verb}{respondent}向{applicant}支付欠付工资共计人民币 "
-                f"{self.total_unpaid_amount} 元{suffix}；"
-            )
-        else:
-            # Do not guess an entitlement amount; keep an explicit placeholder.
-            claims.append(
-                f"{verb}{respondent}向{applicant}支付欠付工资"
-                "（具体欠薪月份及金额请依据工资条、银行流水等证据人工确认后填写）；"
-            )
+        if (self.unpaid_months or "").strip() or not self._has_non_wage_claim():
+            summary = self._ensure_unpaid_total()
+            if summary is not None:
+                months, is_partial = summary
+                suffix = "（该区间含不完整或推断月份，具体金额请人工核对）" if is_partial else ""
+                claims.append(
+                    f"{verb}{respondent}向{applicant}支付欠付工资共计人民币 "
+                    f"{self.total_unpaid_amount} 元{suffix}；"
+                )
+            else:
+                # Do not guess an entitlement amount; keep an explicit placeholder.
+                claims.append(
+                    f"{verb}{respondent}向{applicant}支付欠付工资"
+                    "（具体欠薪月份及金额请依据工资条、银行流水等证据人工确认后填写）；"
+                )
 
         if self.overtime_pay:
             claims.append(
@@ -122,8 +160,37 @@ class LaborCaseModel(CaseTemplate):
             )
 
         if self.is_no_contract is True:
+            dw_amt = self._formatted_money(self.double_wage_amount, "二倍工资差额")
+            if dw_amt:
+                dw_period = (self.double_wage_period or "").strip()
+                period_part = f"（对应期间：{dw_period}）" if dw_period else ""
+                claims.append(
+                    f"{verb}{respondent}向{applicant}支付未签订书面劳动合同的二倍工资差额人民币 "
+                    f"{dw_amt} 元{period_part}；"
+                )
+            else:
+                claims.append(
+                    f"{verb}{respondent}向{applicant}支付未签订书面劳动合同的二倍工资差额；"
+                )
+
+        if self.labor_termination_claim == LABOR_TERM_SEVERANCE_N:
+            sev_amt = self._formatted_money(self.severance_amount, "经济补偿金")
             claims.append(
-                f"{verb}{respondent}向{applicant}支付未签订书面劳动合同的二倍工资差额；"
+                f"{verb}{respondent}向{applicant}支付解除（终止）劳动合同经济补偿金人民币 {sev_amt} 元；"
+            )
+        elif self.labor_termination_claim == LABOR_TERM_ILLEGAL_2N:
+            sev_amt = self._formatted_money(self.severance_amount, "违法解除劳动合同赔偿金")
+            claims.append(
+                f"{verb}{respondent}向{applicant}支付违法解除（终止）劳动合同赔偿金人民币 {sev_amt} 元；"
+            )
+
+        if self.has_unpaid_annual_leave is True:
+            al_amt = self._formatted_money(self.annual_leave_amount, "未休年休假工资")
+            al_days = (self.annual_leave_days or "").strip()
+            days_part = f"（主张未休 {al_days} 天）" if al_days else ""
+            claims.append(
+                f"{verb}{respondent}向{applicant}支付未休带薪年休假工资报酬人民币 "
+                f"{al_amt} 元{days_part}；"
             )
 
         if include_cost:
@@ -222,22 +289,27 @@ class LaborCaseModel(CaseTemplate):
 
     def _render_facts_core(self, applicant, respondent):
         """Substantive employment facts shared by both document types."""
-        summary = self._ensure_unpaid_total()
-        if summary is not None:
-            amount_text = f"共计欠付{applicant}工资{self.total_unpaid_amount}元"
-        else:
-            amount_text = "存在欠付工资情形，具体金额以工资条、银行流水等证据为准"
-
         fact_str = (
             f"{applicant}于{self.emp_join_date}入职{respondent}处，岗位为{self.job_title}，"
             f"双方约定月工资标准为{self.monthly_salary}元。"
-            f"{respondent}未按时足额支付{applicant}{self.unpaid_months}期间的工资。"
         )
         term = (self.emp_term_date or "").strip()
-        if term:
-            fact_str += f"截至{term}，{respondent}{amount_text}。"
-        else:
-            fact_str += f"{respondent}{amount_text}。"
+        if (self.unpaid_months or "").strip() or not self._has_non_wage_claim():
+            summary = self._ensure_unpaid_total()
+            if summary is not None:
+                amount_text = f"共计欠付{applicant}工资{self.total_unpaid_amount}元"
+            else:
+                amount_text = "存在欠付工资情形，具体金额以工资条、银行流水等证据为准"
+            fact_str += f"{respondent}未按时足额支付{applicant}{self.unpaid_months}期间的工资。"
+            if term:
+                fact_str += f"截至{term}，{respondent}{amount_text}。"
+            else:
+                fact_str += f"{respondent}{amount_text}。"
+        elif term and self.labor_termination_claim not in (
+            LABOR_TERM_SEVERANCE_N,
+            LABOR_TERM_ILLEGAL_2N,
+        ):
+            fact_str += f"双方劳动关系于{term}解除或终止。"
 
         if self.overtime_pay and self.overtime_hours:
             fact_str += (
@@ -246,11 +318,69 @@ class LaborCaseModel(CaseTemplate):
             )
 
         if self.is_no_contract is True:
-            fact_str += (
+            dw_period = (self.double_wage_period or "").strip()
+            dw_amt = self._formatted_money(self.double_wage_amount, "二倍工资差额")
+            base_nc = (
                 f"{applicant}入职后，{respondent}未与{applicant}订立书面劳动合同。"
                 f"{applicant}依据《中华人民共和国劳动合同法》第八十二条的规定，"
-                f"主张{respondent}支付未订立书面劳动合同的二倍工资差额。"
+                f"主张{respondent}支付未订立书面劳动合同的二倍工资差额"
             )
+            if dw_period or dw_amt:
+                details = []
+                if dw_period:
+                    details.append(f"涉及期间为{dw_period}")
+                if dw_amt:
+                    details.append(f"主张人民币{dw_amt}元")
+                fact_str += f"{base_nc}（{'，'.join(details)}，具体以实发工资基数及仲裁时效核定为准）。"
+            else:
+                fact_str += f"{base_nc}。"
+
+        if self.labor_termination_claim in (LABOR_TERM_SEVERANCE_N, LABOR_TERM_ILLEGAL_2N):
+            reason = (self.termination_reason or "").strip().rstrip("。；;")
+            reason_part = f"具体经过为：{reason}。" if reason else ""
+            years = (self.service_years or "").strip()
+            avg_sal = self._formatted_money(self.avg_monthly_salary, "前12个月平均工资")
+            sev_amt = self._formatted_money(self.severance_amount, "补偿或赔偿金额")
+            term_date_part = f"于{term}" if term else ""
+            calc_part = ""
+            if avg_sal or years:
+                bits = []
+                if avg_sal:
+                    bits.append(f"离职前12个月平均工资{avg_sal}元")
+                if years:
+                    bits.append(f"折算工作年限（N）{years}个月基数")
+                calc_part = "（" + "，".join(bits) + "）"
+            if self.labor_termination_claim == LABOR_TERM_SEVERANCE_N:
+                basis_phrase = LABOR_SEVERANCE_BASIS_DOC_TEXT.get(
+                    self.labor_termination_basis,
+                    "《中华人民共和国劳动合同法》第四十六条规定的应当支付经济补偿的情形",
+                )
+                fact_str += (
+                    f"双方劳动关系{term_date_part}解除或终止，{applicant}主张属于{basis_phrase}。"
+                    f"{reason_part}{applicant}依据《中华人民共和国劳动合同法》第四十六条、第四十七条规定"
+                    f"{calc_part}，主张解除（终止）劳动合同经济补偿金人民币{sev_amt}元"
+                    "（具体基数、当地社平工资封顶及适用金额以仲裁机构或人民法院核定为准）。"
+                )
+            else:
+                fact_str += (
+                    f"{term_date_part}，{respondent}解除或终止与{applicant}的劳动关系。"
+                    f"{reason_part}{applicant}认为{respondent}的上述解除或终止行为缺乏合法依据，"
+                    f"依据《中华人民共和国劳动合同法》第四十七条、第八十七条规定{calc_part}，"
+                    f"主张违法解除（终止）劳动合同赔偿金人民币{sev_amt}元"
+                    "（是否构成违法解除及具体赔付基数、封顶标准以仲裁机构或人民法院核定为准）。"
+                )
+
+        if self.has_unpaid_annual_leave is True:
+            al_days = (self.annual_leave_days or "").strip()
+            al_amt = self._formatted_money(self.annual_leave_amount, "未休年休假工资")
+            days_text = f"尚有{al_days}天" if al_days else "存在"
+            fact_str += (
+                f"在职期间，{applicant}{days_text}应休未休带薪年休假，{respondent}未安排休假亦未按规定支付报酬。"
+                f"依据《职工带薪年休假条例》第五条及《企业职工带薪年休假实施办法》第十条、第十一条规定，"
+                f"{applicant}主张未休带薪年休假工资报酬人民币{al_amt}元"
+                "（具体应休天数、日工资计算基数及仲裁时效以仲裁机构或人民法院核定为准）。"
+            )
+
         return fact_str
 
     def render_facts(self):

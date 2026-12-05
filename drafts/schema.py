@@ -69,7 +69,7 @@ from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
 from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -622,6 +622,8 @@ def _migrate(mapping):
         upgraded = _migrate_v11_to_v12(upgraded)
     if upgraded.get("schema_version") == 12:
         upgraded = _migrate_v12_to_v13(upgraded)
+    if upgraded.get("schema_version") == 13:
+        upgraded = _migrate_v13_to_v14(upgraded)
     return upgraded
 
 
@@ -944,6 +946,48 @@ def _migrate_v12_to_v13(mapping):
                 migrated_reps.append(record)
         upgraded["statutory_representatives"] = migrated_reps
     upgraded["schema_version"] = 13
+    return upgraded
+
+
+_LABOR_FIELDS_ADDED_IN_V14 = (
+    "l_double_wage_period",
+    "l_double_wage_amount",
+    "l_termination_reason",
+    "l_avg_monthly_salary",
+    "l_service_years",
+    "l_severance_amount",
+    "l_annual_leave_days",
+    "l_annual_leave_amount",
+)
+
+_LABOR_FLAGS_ADDED_IN_V14 = (
+    "labor_termination_claim",
+    "labor_termination_basis",
+    "has_unpaid_annual_leave",
+)
+
+
+def _migrate_v13_to_v14(mapping):
+    """Version 13 -> 14 shape: labour double-wage, N/2N severance and annual leave."""
+    upgraded = dict(mapping)
+    if upgraded.get("case_type") == "labor":
+        fields = upgraded.get("fields")
+        if isinstance(fields, dict):
+            fields = dict(fields)
+            for key in _LABOR_FIELDS_ADDED_IN_V14:
+                if key in fields:
+                    raise DraftValidationError("fields 的字段集合不符合草稿格式。")
+                fields[key] = ""
+            upgraded["fields"] = fields
+        flags = upgraded.get("factual_flags")
+        if isinstance(flags, dict):
+            flags = dict(flags)
+            for key in _LABOR_FLAGS_ADDED_IN_V14:
+                if key in flags:
+                    raise DraftValidationError("factual_flags 的字段集合不符合草稿格式。")
+                flags[key] = None
+            upgraded["factual_flags"] = flags
+    upgraded["schema_version"] = 14
     return upgraded
 
 

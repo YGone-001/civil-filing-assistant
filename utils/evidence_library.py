@@ -24,6 +24,9 @@ class EvidenceLibrary:
         rental_role="lessor",
         child_support_mode="arrears",
         child_support_adult_hs=False,
+        labor_termination_claim=None,
+        labor_no_contract=False,
+        labor_annual_leave=False,
     ):
         if case_type == "loan":
             return [
@@ -60,12 +63,31 @@ class EvidenceLibrary:
                 ("解除通知/交接单/腾退证据", "证明合同解除、房屋返还及占用状态。"),
             ]
         if case_type == "labor":
-            return [
+            from models.constants import LABOR_TERM_ILLEGAL_2N, LABOR_TERM_SEVERANCE_N
+
+            items = [
                 ("劳动合同/入职通知书", "证明劳动关系的存在。"),
                 ("工资条/银行流水/个税记录", "证明工资标准及欠薪数额。"),
                 ("考勤记录/加班审批单", "证明工作时长及加班事实。"),
                 ("解除劳动关系通知书/离职证明", "明确劳动关系终止时间。"),
             ]
+            if labor_no_contract:
+                items.append(
+                    ("未签订书面劳动合同沟通记录／用工入职台账", "证明入职时间及用人单位未依法订立书面劳动合同的事实。")
+                )
+            if labor_termination_claim == LABOR_TERM_SEVERANCE_N:
+                items.append(
+                    ("被迫解除／协商解除协议或终止通知、近12个月工资明细", "证明符合经济补偿法定情形、工作年限及月平均工资计算基数。")
+                )
+            elif labor_termination_claim == LABOR_TERM_ILLEGAL_2N:
+                items.append(
+                    ("辞退通知／撤群停岗沟通记录、近12个月工资明细", "证明用人单位单方解除或终止劳动关系经过及赔偿金计算基数。")
+                )
+            if labor_annual_leave:
+                items.append(
+                    ("年休假休假记录／请假审批及工龄社保记录", "证明累计工作年限、应休及未休带薪年休假天数。")
+                )
+            return items
         if case_type == "divorce":
             items = [
                 ("结婚证/户口本", "证明双方存在法律上的夫妻关系。"),

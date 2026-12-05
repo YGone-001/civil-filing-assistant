@@ -349,3 +349,69 @@ ACCEPTANCE_DECISION_DAYS = 5
 AWARD_DECISION_DAYS = 45 + 15
 #: 第48/50条: 收到裁决书之日起十五日内起诉。
 AWARD_FILING_WINDOW_DAYS = 15
+
+# --------------------------------------------------------------------------- #
+# Labour-dispute A3 extensions (double wages, mutually exclusive N / 2N, leave)
+# --------------------------------------------------------------------------- #
+
+#: Mutually exclusive termination monetary relief selector. Paying 2N precludes N,
+#: and statutory 2N does not add an extra "+1" month's notice pay ("no 2N+1").
+LABOR_TERM_NONE = "none"
+LABOR_TERM_SEVERANCE_N = "severance_n"
+LABOR_TERM_ILLEGAL_2N = "illegal_2n"
+
+LABOR_TERMINATION_CLAIMS = (
+    LABOR_TERM_NONE,
+    LABOR_TERM_SEVERANCE_N,
+    LABOR_TERM_ILLEGAL_2N,
+)
+
+LABOR_TERMINATION_CLAIM_LABELS = {
+    LABOR_TERM_NONE: "不主张经济补偿金或违法解除赔偿金",
+    LABOR_TERM_SEVERANCE_N: "主张解除／终止劳动合同经济补偿金（N，第46、47条）",
+    LABOR_TERM_ILLEGAL_2N: "主张违法解除／终止劳动合同赔偿金（2N，第87条；与N互斥）",
+}
+
+#: Statutory Article 46 severance grounds (selected when claiming N).
+SEVERANCE_BASIS_FORCED_RESIGN = "art38_forced_resignation"
+SEVERANCE_BASIS_MUTUAL_EMPLOYER = "art36_employer_mutual"
+SEVERANCE_BASIS_NO_FAULT = "art40_no_fault_dismissal"
+SEVERANCE_BASIS_LAYOFF = "art41_economic_layoff"
+SEVERANCE_BASIS_EXPIRY = "art44_contract_expiry"
+SEVERANCE_BASIS_OTHER = "art46_other_statutory"
+
+LABOR_SEVERANCE_BASES = (
+    SEVERANCE_BASIS_FORCED_RESIGN,
+    SEVERANCE_BASIS_MUTUAL_EMPLOYER,
+    SEVERANCE_BASIS_NO_FAULT,
+    SEVERANCE_BASIS_LAYOFF,
+    SEVERANCE_BASIS_EXPIRY,
+    SEVERANCE_BASIS_OTHER,
+)
+
+LABOR_SEVERANCE_BASIS_LABELS = {
+    SEVERANCE_BASIS_FORCED_RESIGN: "用人单位存在未足额支付劳动报酬、未缴社保等过错，劳动者依法解除（第38条、第46条第1项）",
+    SEVERANCE_BASIS_MUTUAL_EMPLOYER: "用人单位提出解除，双方协商一致解除劳动合同（第36条、第46条第2项）",
+    SEVERANCE_BASIS_NO_FAULT: "用人单位依第40条（患病医疗期满、不胜任工作或客观情况重大变化）解除（第40条、第46条第3项）",
+    SEVERANCE_BASIS_LAYOFF: "用人单位依第41条裁减人员（第41条、第46条第4项）",
+    SEVERANCE_BASIS_EXPIRY: "固定期限劳动合同期满终止（单位未维持/提高条件续订）或单位破产注销等（第44条、第46条第5/6项）",
+    SEVERANCE_BASIS_OTHER: "其他法律、行政法规规定应当支付经济补偿的情形（第46条第7项）",
+}
+
+#: Neutral formal phrasing emitted into the generated complaint / arbitration facts.
+LABOR_SEVERANCE_BASIS_DOC_TEXT = {
+    SEVERANCE_BASIS_FORCED_RESIGN: "《中华人民共和国劳动合同法》第三十八条、第四十六条第一项规定的劳动者依法解除劳动合同情形",
+    SEVERANCE_BASIS_MUTUAL_EMPLOYER: "《中华人民共和国劳动合同法》第三十六条、第四十六条第二项规定的用人单位提出并与劳动者协商一致解除劳动合同情形",
+    SEVERANCE_BASIS_NO_FAULT: "《中华人民共和国劳动合同法》第四十条、第四十六条第三项规定的解除劳动合同情形",
+    SEVERANCE_BASIS_LAYOFF: "《中华人民共和国劳动合同法》第四十一条、第四十六条第四项规定的经济性裁员情形",
+    SEVERANCE_BASIS_EXPIRY: "《中华人民共和国劳动合同法》第四十四条、第四十六条第五项或第六项规定的终止劳动合同情形",
+    SEVERANCE_BASIS_OTHER: "《中华人民共和国劳动合同法》第四十六条第七项规定的其他应当支付经济补偿情形",
+}
+
+DOUBLE_WAGE_FORMULA_HINT = (
+    "【参考说明（不代算结论）】《劳动合同法》第82条、第14条第3款规定，用人单位自用工之日起"
+    "超过1个月不满1年未订立书面劳动合同的，应当向劳动者每月支付二倍工资（差额为1倍月工资，"
+    "最多支付11个月，通常自用工满1个月次日起算至补签前一日或满1年前一日止）。"
+    "请注意核对一年普通仲裁时效及是否符合补签／续签例外，如主张具体金额请自行核算后填写；"
+    "若暂时留空具体期间和金额，文书将保留人工核对占位表述。"
+)

@@ -63,6 +63,8 @@ def _loan_payload(**overrides):
         _strip_v12_fields(payload)
     elif payload["schema_version"] == 12:
         _strip_v13_fields(payload)
+    elif payload["schema_version"] == 13:
+        _strip_v14_fields(payload)
     return payload
 
 
@@ -83,6 +85,8 @@ def _rental_payload(**overrides):
         _strip_v12_fields(payload)
     elif payload["schema_version"] == 12:
         _strip_v13_fields(payload)
+    elif payload["schema_version"] == 13:
+        _strip_v14_fields(payload)
     return payload
 
 
@@ -97,6 +101,8 @@ def _child_support_payload(**overrides):
         _strip_v12_fields(payload)
     elif payload["schema_version"] == 12:
         _strip_v13_fields(payload)
+    elif payload["schema_version"] == 13:
+        _strip_v14_fields(payload)
     return payload
 
 
@@ -178,6 +184,15 @@ def _strip_v13_fields(payload):
         if isinstance(rep, dict) and "plaintiff_indices" in rep:
             indices = rep.pop("plaintiff_indices")
             rep["plaintiff_index"] = indices[0] if isinstance(indices, list) and indices else 0
+    return _strip_v14_fields(payload)
+
+
+def _strip_v14_fields(payload):
+    if payload.get("case_type") == "labor":
+        for key in schema._LABOR_FIELDS_ADDED_IN_V14:
+            payload["fields"].pop(key, None)
+        for key in schema._LABOR_FLAGS_ADDED_IN_V14:
+            payload["factual_flags"].pop(key, None)
     return payload
 
 
@@ -621,6 +636,9 @@ def test_labor_flags_accept_the_unconfirmed_state():
         "labor_role": None,
         "labor_delay_exception": None,
         "is_no_contract": None,
+        "labor_termination_claim": None,
+        "labor_termination_basis": None,
+        "has_unpaid_annual_leave": None,
     }
 
 
@@ -649,6 +667,7 @@ def _version_two_labor_payload(has_arbitrated, receipt_date="2024-06-01"):
         spec.key: ""
         for spec in schema.TEXT_FIELDS["labor"]
         if spec.key not in ("l_arb_application_date", "l_arb_acceptance_date")
+        and spec.key not in schema._LABOR_FIELDS_ADDED_IN_V14
         and spec.widget not in ("extra_claims", "extra_facts")
     }
     fields["l_arb_commission"] = "示例劳动人事争议仲裁委员会"
