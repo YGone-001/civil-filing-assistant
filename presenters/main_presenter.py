@@ -163,17 +163,32 @@ class MainPresenter:
                 return self.FINISH_VALIDATION_FAILED
 
         if case_type == "loan":
-            issue = loan_repayment_issue(
-                model.has_repayment,
-                model.repayment_records,
-                model.remaining_principal,
-                model.principal_amount,
+            from utils.loan_security import evaluate_loan_eligibility
+
+            l_page = self.view.loan_claim_page
+            l_eligibility = evaluate_loan_eligibility(
+                disbursement_mode=l_page.get_disbursement_mode(),
+                loan_date=model.loan_date,
+                loan_reason=model.loan_reason,
+                principal_amount=model.principal_amount,
+                payment_method=model.payment_method,
+                disbursement_records=model.disbursement_records,
+                interest_rate=model.interest_rate,
+                interest_start_date=model.interest_start_date,
+                has_repayment=model.has_repayment,
+                repayment_records=model.repayment_records,
+                remaining_principal=model.remaining_principal,
+                demand_date=model.demand_date,
+                demand_method=model.demand_method,
+                court_name=model.court_name,
+                require_required_fields=True,
+                require_court=True,
             )
-            if issue:
+            if not l_eligibility.eligible:
                 dialogs.warning(
                     self.view,
                     "尚不能生成起诉状",
-                    f"{issue}\n本次未导出任何文件。",
+                    f"{l_eligibility.reason}\n本次未导出任何文件。",
                 )
                 return self.FINISH_VALIDATION_FAILED
 

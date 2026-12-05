@@ -279,6 +279,9 @@ def has_meaningful_session(wizard):
             return True
         if _has_edited_flags(page, case_type):
             return True
+        has_disbursement_rows = getattr(page, "has_user_disbursement_rows", None)
+        if callable(has_disbursement_rows) and has_disbursement_rows():
+            return True
         has_repayment_rows = getattr(page, "has_user_repayment_rows", None)
         if callable(has_repayment_rows) and has_repayment_rows():
             return True
@@ -333,6 +336,9 @@ def capture_draft(wizard, resume_page=None):
     repayments = (
         wizard.loan_claim_page.get_repayment_rows() if case_type == "loan" else []
     )
+    loan_disbursements = (
+        wizard.loan_claim_page.get_disbursement_rows() if case_type == "loan" else []
+    )
     rental_rows = page.get_obligation_rows(for_draft=True) if case_type == "rental" else []
     statutory_reps = (
         page.get_statutory_rep_data(for_draft=True) if case_type == "child_support" else []
@@ -349,6 +355,7 @@ def capture_draft(wizard, resume_page=None):
         "factual_flags": _capture_flags(page, case_type),
         "evidence": evidence,
         "repayments": repayments,
+        "loan_disbursements": loan_disbursements,
         "rental_obligations": rental_rows if any(any(row.values()) for row in rental_rows) else [],
         "statutory_representatives": statutory_reps,
         "support_payments": support_payments,
@@ -575,6 +582,7 @@ def apply_draft(wizard, document):
     if document.case_type == "rental":
         page.restore_obligation_rows(document.rental_obligations)
     if document.case_type == "loan":
+        page.set_disbursement_rows(document.loan_disbursements)
         page.set_repayment_rows(document.repayment_rows)
     if document.case_type == "child_support":
         page.set_statutory_rep_data(document.statutory_representatives)

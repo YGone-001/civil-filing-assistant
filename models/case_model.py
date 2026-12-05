@@ -47,7 +47,12 @@ from models.constants import (  # noqa: F401
 from models.contract import ContractCaseModel  # noqa: F401
 from models.divorce import DivorceCaseModel  # noqa: F401
 from models.labor import LaborCaseModel  # noqa: F401
-from models.loan import LoanCaseModel, loan_repayment_issue  # noqa: F401
+from models.loan import (  # noqa: F401
+    LoanCaseModel,
+    loan_disbursement_issue,
+    loan_repayment_issue,
+    summarize_loan_disbursements,
+)
 from models.property import PropertyCaseModel  # noqa: F401
 from models.rental import (  # noqa: F401
     RentalCaseModel,

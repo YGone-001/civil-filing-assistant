@@ -21,6 +21,7 @@ class EvidenceLibrary:
         case_type,
         *,
         include_child_support=False,
+        loan_multi_disbursement=False,
         rental_role="lessor",
         contract_role="seller",
         child_support_mode="arrears",
@@ -30,11 +31,19 @@ class EvidenceLibrary:
         labor_annual_leave=False,
     ):
         if case_type == "loan":
-            return [
+            items = [
                 ("借条/借款协议", "证明双方存在借贷合意、借款金额及还款约定。"),
                 ("银行转账凭证/现金收据", "证明原告已实际出借款项。"),
                 ("催款聊天记录/通话录音/催告函", "证明原告已催告，被告仍未履行。"),
             ]
+            if loan_multi_disbursement:
+                items.append(
+                    (
+                        "多笔出借汇总明细及对应银行/微信/支付宝逐笔转账凭证",
+                        "证明各笔款项实际交付时间、金额、交付方式及累计本金数额。",
+                    )
+                )
+            return items
         if case_type == "contract":
             if contract_role == "buyer":
                 return [

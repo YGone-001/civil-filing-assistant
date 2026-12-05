@@ -20,7 +20,13 @@ from models import (
     property as property_model,
     rental,
 )
-from utils import child_support_security, contract_security, labor_security, rental_security
+from utils import (
+    child_support_security,
+    contract_security,
+    labor_security,
+    loan_security,
+    rental_security,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = REPO_ROOT / "models"
@@ -63,7 +69,9 @@ def test_case_model_facade_reexports_identical_objects():
         "PartyManager": base.PartyManager,
         "EvidenceItem": base.EvidenceItem,
         "CaseTemplate": base.CaseTemplate,
+        "loan_disbursement_issue": loan.loan_disbursement_issue,
         "loan_repayment_issue": loan.loan_repayment_issue,
+        "summarize_loan_disbursements": loan.summarize_loan_disbursements,
         "LoanCaseModel": loan.LoanCaseModel,
         "ContractCaseModel": contract.ContractCaseModel,
         "rental_obligation_issue": rental.rental_obligation_issue,
@@ -129,6 +137,12 @@ def test_utils_security_modules_reexport_canonical_model_constants_and_labor_eva
     assert contract_security.BUYER_CLAIMS is constants.BUYER_CLAIMS
     assert contract_security.BUYER_TERMINATION_BASES is constants.BUYER_TERMINATION_BASES
     assert contract_security.parse_buyer_claims is constants.parse_buyer_claims
+
+    assert loan_security.LOAN_DISBURSEMENT_MODES is constants.LOAN_DISBURSEMENT_MODES
+    assert loan_security.DISBURSEMENT_KEYS is constants.DISBURSEMENT_KEYS
+    assert loan_security.loan_disbursement_issue is loan.loan_disbursement_issue
+    assert loan_security.loan_repayment_issue is loan.loan_repayment_issue
+    assert loan_security.summarize_loan_disbursements is loan.summarize_loan_disbursements
 
 
 def test_case_model_facade_remains_compact():

@@ -27,6 +27,8 @@ from models.constants import (
     LABOR_SEVERANCE_BASES,
     LABOR_TERMINATION_CLAIMS,
     LESSEE_TERMINATION_BASES,
+    LOAN_DISBURSEMENT_MODES,
+    LOAN_DISBURSEMENT_SINGLE,
     PLAINTIFF_CAPACITIES,
     PRIOR_INSTRUMENT_TYPES,
     RENTAL_LEASE_STATUSES,
@@ -262,6 +264,18 @@ TEXT_FIELDS = {
 #: Persisted confirmations and classifications per case type, in fixed wire order.
 FLAG_SPECS = {
     "loan": (
+        FlagSpec(
+            name="loan_disbursement_mode",
+            kind="string",
+            control="combo",
+            getter="get_disbursement_mode",
+            control_attrs=("disbursement_mode_combo",),
+            model_attr="disbursement_mode",
+            initial=LOAN_DISBURSEMENT_SINGLE,
+            model_default=LOAN_DISBURSEMENT_SINGLE,
+            allowed_values=LOAN_DISBURSEMENT_MODES,
+            error_label="出借方式",
+        ),
         FlagSpec(
             name="has_iou",
             kind="tri_state",
@@ -634,6 +648,7 @@ EXTRA_WIPE_MODEL_ATTRS = (
     "penalty_calc_standard",
     "liquidated_damages_formula",
     "total_unpaid_amount",
+    "disbursement_records",
     "repayment_records",
     "defendant_obligation_rows",
     "lessee_claims",

@@ -65,12 +65,17 @@ from models.field_registry import (
     TEXT_LIMIT,
     TRI_STATE_FLAGS,
 )
-from models.constants import BUYER_CLAIMS
+from models.constants import (
+    BUYER_CLAIMS,
+    DISBURSEMENT_KEYS,
+    DISBURSEMENT_TEXT_LIMITS,
+    MAX_DISBURSEMENT_ROWS,
+)
 from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
 from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -163,7 +168,8 @@ _DOCUMENT_KEYS_V3 = (
 _DOCUMENT_KEYS_V8 = _DOCUMENT_KEYS_V3 + ("agent",)
 _DOCUMENT_KEYS_V9 = _DOCUMENT_KEYS_V8 + ("repayments",)
 _DOCUMENT_KEYS_V10 = _DOCUMENT_KEYS_V9 + ("rental_obligations",)
-_DOCUMENT_KEYS = _DOCUMENT_KEYS_V10 + ("statutory_representatives", "support_payments")
+_DOCUMENT_KEYS_V15 = _DOCUMENT_KEYS_V10 + ("statutory_representatives", "support_payments")
+_DOCUMENT_KEYS = _DOCUMENT_KEYS_V15 + ("loan_disbursements",)
 
 #: Agent record contract: ``None`` (section never opened) or a complete
 #: record. An empty string for ``type`` means "no role stated".
@@ -219,6 +225,7 @@ class DraftDocument:
     rental_obligations: tuple = ()
     statutory_representatives: tuple = ()
     support_payments: tuple = ()
+    loan_disbursements: tuple = ()
 
     def to_payload(self):
         """Return the wire representation (insertion ordered, no extra keys)."""
@@ -237,6 +244,7 @@ class DraftDocument:
                 "rows": [dict(row) for row in self.evidence_rows],
             },
             "repayments": [dict(row) for row in self.repayment_rows],
+            "loan_disbursements": [dict(row) for row in self.loan_disbursements],
             "rental_obligations": [dict(row) for row in self.rental_obligations],
             "statutory_representatives": [
                 dict(row) for row in self.statutory_representatives
@@ -456,11 +464,21 @@ def _validate_evidence(value):
     return state, tuple(validated_rows)
 
 
-def _validate_ledger_rows(case_type, value, *, expected_case, field_name, row_noun):
-    """Validate an optional payment/repayment ledger."""
+def _validate_ledger_rows(
+    case_type,
+    value,
+    *,
+    expected_case,
+    field_name,
+    row_noun,
+    row_limits=REPAYMENT_TEXT_LIMITS,
+    row_keys=REPAYMENT_KEYS,
+    max_rows=MAX_REPAYMENT_ROWS,
+):
+    """Validate an optional payment/repayment/disbursement ledger."""
     if not isinstance(value, list):
         raise DraftValidationError(f"{field_name} 必须是数组。")
-    if len(value) > MAX_REPAYMENT_ROWS:
+    if len(value) > max_rows:
         raise DraftValidationError(f"{field_name} 的{row_noun}数量超出上限。")
     if case_type != expected_case and value:
         raise DraftValidationError(f"{case_type} 草稿不应包含{row_noun}。")
@@ -469,9 +487,9 @@ def _validate_ledger_rows(case_type, value, *, expected_case, field_name, row_no
     for index, record in enumerate(value):
         label = f"{field_name}[{index}]"
         mapping = _require_mapping(record, label)
-        _require_exact_keys(mapping, REPAYMENT_KEYS, label)
+        _require_exact_keys(mapping, row_keys, label)
         row = {}
-        for key, limit in REPAYMENT_TEXT_LIMITS.items():
+        for key, limit in row_limits.items():
             row[key] = _require_text(mapping[key], f"{label}.{key}", limit)
         if row["amount"]:
             _require_numeric(row["amount"], f"{label}.amount")
@@ -488,6 +506,20 @@ def _validate_repayments(case_type, value):
     """
     return _validate_ledger_rows(
         case_type, value, expected_case="loan", field_name="repayments", row_noun="还款记录"
+    )
+
+
+def _validate_loan_disbursements(case_type, value):
+    """Validate the optional private-loan multi-advance disbursement ledger."""
+    return _validate_ledger_rows(
+        case_type,
+        value,
+        expected_case="loan",
+        field_name="loan_disbursements",
+        row_noun="出借记录",
+        row_limits=DISBURSEMENT_TEXT_LIMITS,
+        row_keys=DISBURSEMENT_KEYS,
+        max_rows=MAX_DISBURSEMENT_ROWS,
     )
 
 
@@ -633,6 +665,8 @@ def _migrate(mapping):
         upgraded = _migrate_v13_to_v14(upgraded)
     if upgraded.get("schema_version") == 14:
         upgraded = _migrate_v14_to_v15(upgraded)
+    if upgraded.get("schema_version") == 15:
+        upgraded = _migrate_v15_to_v16(upgraded)
     return upgraded
 
 
@@ -1047,6 +1081,28 @@ def _migrate_v14_to_v15(mapping):
     return upgraded
 
 
+_LOAN_FLAGS_ADDED_IN_V16 = ("loan_disbursement_mode",)
+
+
+def _migrate_v15_to_v16(mapping):
+    """Version 15 -> 16 shape: private-loan multi-advance mode and disbursement ledger."""
+    upgraded = dict(mapping)
+    if "loan_disbursements" in upgraded:
+        raise DraftValidationError("草稿文档的字段集合不符合草稿格式。")
+    upgraded["loan_disbursements"] = []
+    if upgraded.get("case_type") == "loan":
+        flags = upgraded.get("factual_flags")
+        if isinstance(flags, dict):
+            flags = dict(flags)
+            for key in _LOAN_FLAGS_ADDED_IN_V16:
+                if key in flags:
+                    raise DraftValidationError("factual_flags 的字段集合不符合草稿格式。")
+                flags[key] = None
+            upgraded["factual_flags"] = flags
+    upgraded["schema_version"] = 16
+    return upgraded
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -1073,6 +1129,8 @@ def validate_document(payload):
             expected_keys = _DOCUMENT_KEYS_V9
         elif version == 10:
             expected_keys = _DOCUMENT_KEYS_V10
+        elif version <= 15:
+            expected_keys = _DOCUMENT_KEYS_V15
         else:
             expected_keys = _DOCUMENT_KEYS
         _require_exact_keys(mapping, expected_keys, "草稿文档")
@@ -1097,6 +1155,9 @@ def validate_document(payload):
     flags = _validate_flags(case_type, mapping["factual_flags"])
     state, rows = _validate_evidence(mapping["evidence"])
     repayments = _validate_repayments(case_type, mapping["repayments"])
+    loan_disbursements = _validate_loan_disbursements(
+        case_type, mapping["loan_disbursements"]
+    )
     agent = _validate_agent(mapping["agent"])
     rental_obligations = _validate_rental_obligations(
         case_type, mapping["rental_obligations"], len(parties["defendants"])
@@ -1118,6 +1179,7 @@ def validate_document(payload):
         evidence_state=state,
         evidence_rows=rows,
         repayment_rows=repayments,
+        loan_disbursements=loan_disbursements,
         rental_obligations=rental_obligations,
         statutory_representatives=statutory_representatives,
         support_payments=support_payments,

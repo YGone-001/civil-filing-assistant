@@ -1,11 +1,14 @@
 # File: views/pages/loan.py
-# Purpose: Private-lending claim page (rate validation, IOU and repayment tri-state).
+# Purpose: Private-lending claim page (single/multi disbursement, rate validation,
+#          IOU and repayment tri-state).
 # Encoding: UTF-8
-"""Private-lending claim page: interest-rate validation through the shared
-Decimal contract, IOU and repayment confirmations, and optional demand pairing."""
+"""Private-lending claim page: disbursement mode & ledger, interest-rate
+validation through the shared Decimal contract, IOU and repayment
+confirmations, and optional demand pairing."""
 
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
@@ -18,9 +21,19 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from models.calculations import validate_rate_text
-from models.case_model import loan_repayment_issue
+from models.calculations import format_money as _format_money, validate_rate_text
 from models.validation import ValidationStatus
+from utils.loan_security import (
+    DISBURSEMENT_KEYS,
+    LOAN_DISBURSEMENT_LABELS,
+    LOAN_DISBURSEMENT_MODES,
+    LOAN_DISBURSEMENT_MULTIPLE,
+    LOAN_DISBURSEMENT_SINGLE,
+    evaluate_loan_eligibility,
+    loan_disbursement_issue,
+    loan_repayment_issue,
+    summarize_loan_disbursements,
+)
 from views.theme import DANGER_BUTTON, REMINDER_LABEL, SECONDARY_BUTTON, WARNING_LABEL
 from views.pages.base import _TitledPage
 from views.pages.common import (
@@ -34,24 +47,111 @@ from views.pages.common import (
 )
 from views.widgets import DateLineEdit
 
+
+def _compact_combo():
+    """Return a combo box whose preferred width comes from a short hint."""
+    combo = QComboBox()
+    combo.setSizeAdjustPolicy(
+        QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+    )
+    combo.setMinimumContentsLength(12)
+    return combo
+
+
 class LoanClaimPage(_TitledPage):
     def __init__(self):
         super().__init__()
         self.set_page_title("填写案情与请求（民间借贷）")
+        self._cached_disbursement_total = ""
 
         root = QVBoxLayout()
 
         # --- 一、借款基本事实 -------------------------------------------------
         basics = _section(root, "一、借款基本事实")
 
+        self.disbursement_mode_combo = _compact_combo()
+        for mode in LOAN_DISBURSEMENT_MODES:
+            self.disbursement_mode_combo.addItem(LOAN_DISBURSEMENT_LABELS[mode], mode)
+        self.disbursement_mode_combo.setAccessibleName("出借方式")
+
+        self._loan_date_label = QLabel("借款发生日期:")
         self.loan_date = DateLineEdit(restrict_future=True)
         self.loan_date.setPlaceholderText("格式 YYYY-MM-DD，如 2023-01-01")
 
         self.loan_reason = QLineEdit()
         self.loan_reason.setPlaceholderText("如: 资金周转 / 装修房屋")
 
+        self._payment_method_label = QLabel("交付方式:")
         self.payment_method = QLineEdit()
         self.payment_method.setPlaceholderText("如: 银行转账、微信、支付宝、现金")
+
+        # Multi-advance disbursement ledger: keeps single-advance defaults untouched
+        # and reveals structured rows when user explicitly selects multi-advance.
+        self._disbursement_label = QLabel("出借明细:")
+        self.disbursement_panel = QWidget()
+        disb_layout = QVBoxLayout(self.disbursement_panel)
+        disb_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.disbursement_table = QTableWidget(0, 4)
+        self.disbursement_table.setHorizontalHeaderLabels(
+            ["出借日期", "出借金额(元)", "交付方式", "对应凭证"]
+        )
+        self.disbursement_table.verticalHeader().setDefaultSectionSize(32)
+        self.disbursement_table.setMinimumHeight(130)
+        self.disbursement_table.setAlternatingRowColors(True)
+        self.disbursement_table.setSelectionBehavior(
+            QTableWidget.SelectionBehavior.SelectRows
+        )
+        self.disbursement_table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.disbursement_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+        self.disbursement_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Stretch
+        )
+        self.disbursement_table.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.Stretch
+        )
+        self.disbursement_table.setAccessibleName("出借明细表格")
+        self.disbursement_table.setAccessibleDescription(
+            "逐笔填写出借日期、金额、交付方式和对应凭证（至少 2 笔）；汇总后由原告确认本金总额"
+        )
+        disb_layout.addWidget(self.disbursement_table)
+
+        disb_buttons = QHBoxLayout()
+        self.add_disbursement_btn = QPushButton("添加出借记录")
+        self.add_disbursement_btn.setObjectName(SECONDARY_BUTTON)
+        self.add_disbursement_btn.clicked.connect(lambda: self.add_disbursement_row())
+        self.remove_disbursement_btn = QPushButton("删除选中出借记录")
+        self.remove_disbursement_btn.setObjectName(DANGER_BUTTON)
+        self.remove_disbursement_btn.clicked.connect(
+            lambda: self.remove_selected_disbursement_rows()
+        )
+        self.apply_disbursement_total_btn = QPushButton("按明细合计填入本金")
+        self.apply_disbursement_total_btn.setObjectName(SECONDARY_BUTTON)
+        self.apply_disbursement_total_btn.setEnabled(False)
+        self.apply_disbursement_total_btn.clicked.connect(
+            lambda: self.apply_disbursement_total_to_principal()
+        )
+        disb_buttons.addWidget(self.add_disbursement_btn)
+        disb_buttons.addWidget(self.remove_disbursement_btn)
+        disb_buttons.addWidget(self.apply_disbursement_total_btn)
+        disb_buttons.addStretch(1)
+        disb_layout.addLayout(disb_buttons)
+
+        self.disbursement_summary_label = QLabel("")
+        self.disbursement_summary_label.setObjectName(REMINDER_LABEL)
+        self.disbursement_summary_label.setWordWrap(True)
+        self.disbursement_summary_label.setVisible(False)
+        disb_layout.addWidget(self.disbursement_summary_label)
+
+        self.disbursement_hint = QLabel("")
+        self.disbursement_hint.setObjectName(WARNING_LABEL)
+        self.disbursement_hint.setWordWrap(True)
+        self.disbursement_hint.setVisible(False)
+        disb_layout.addWidget(self.disbursement_hint)
 
         # IOU status is tri-state: the default "未确认" means no IOU fact may be
         # asserted until the user explicitly selects 有借条 or 无借条.
@@ -68,10 +168,15 @@ class LoanClaimPage(_TitledPage):
         iou_layout.addWidget(self.iou_no)
         iou_layout.addWidget(self.iou_unknown)
 
-        basics.addRow("借款发生日期:", self.loan_date)
+        basics.addRow("出借方式:", self.disbursement_mode_combo)
+        basics.addRow(self._loan_date_label, self.loan_date)
         basics.addRow("借款理由:", self.loan_reason)
-        basics.addRow("交付方式:", self.payment_method)
+        basics.addRow(self._payment_method_label, self.payment_method)
+        basics.addRow(self._disbursement_label, self.disbursement_panel)
         basics.addRow("是否有借条:", iou_layout)
+
+        self._disbursement_label.setVisible(False)
+        self.disbursement_panel.setVisible(False)
 
         # --- 二、借款金额与利息 ---------------------------------------------
         amounts = _section(root, "二、借款金额与利息")
@@ -210,28 +315,148 @@ class LoanClaimPage(_TitledPage):
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)
 
-        # Register fields
-        self.registerField("loan_date*", self.loan_date)
+        # Register fields: loan_date and payment_method become conditional when
+        # multi-advance mode is active so evaluate_loan_eligibility owns them.
+        self.registerField("loan_date", self.loan_date)
         self.registerField("loan_reason*", self.loan_reason)
         self.registerField("principal*", self.principal)
         self.registerField("remaining_principal", self.remaining_principal)
-        self.registerField("payment_method*", self.payment_method)
+        self.registerField("payment_method", self.payment_method)
         self.registerField("rate", self.rate)
         self.registerField("start_date", self.start_date)
-        # Demand information is optional (a plaintiff may never have demanded
-        # repayment), so these are registered without the mandatory "*" marker.
-        # A partial record is handled by isComplete() below.
         self.registerField("demand_date", self.demand_date)
         self.registerField("demand_method", self.demand_method)
         self.registerField("court_name*", self.court_name)
 
-        # Keep the Next-button state in sync with the conditional requirement.
+        # Keep completeness and inline guidance synced across all loan controls.
+        self.disbursement_mode_combo.currentIndexChanged.connect(
+            self._refresh_disbursement
+        )
+        self.disbursement_table.itemChanged.connect(self._refresh_disbursement)
+        self.loan_date.textChanged.connect(lambda *_: self._refresh_conditional())
+        self.payment_method.textChanged.connect(lambda *_: self._refresh_conditional())
         self.demand_date.textChanged.connect(lambda *_: self._refresh_conditional())
         self.demand_method.textChanged.connect(lambda *_: self._refresh_conditional())
+        self.rate.textChanged.connect(lambda *_: self._refresh_disbursement())
         self.repayment_group.idToggled.connect(self._refresh_repayment)
         self.repayment_table.itemChanged.connect(self._refresh_repayment)
         self.remaining_principal.textChanged.connect(self._refresh_repayment)
-        self.principal.textChanged.connect(self._refresh_repayment)
+        self.principal.textChanged.connect(self._refresh_disbursement)
+
+    # ------------------------------------------------------------------ #
+    # Disbursement mode & multi-advance ledger helpers
+    # ------------------------------------------------------------------ #
+
+    def get_disbursement_mode(self):
+        """Return ``'single'`` or ``'multiple'``."""
+        return self.disbursement_mode_combo.currentData() or LOAN_DISBURSEMENT_SINGLE
+
+    def set_disbursement_mode(self, mode):
+        index = self.disbursement_mode_combo.findData(mode)
+        self.disbursement_mode_combo.setCurrentIndex(index if index >= 0 else 0)
+
+    def add_disbursement_row(self, date="", amount="", method="", voucher=""):
+        """Append one disbursement record; used by the page and tests."""
+        row = self.disbursement_table.rowCount()
+        self.disbursement_table.insertRow(row)
+        for column, value in enumerate((date, amount, method, voucher)):
+            self.disbursement_table.setItem(row, column, QTableWidgetItem(str(value)))
+        self._refresh_disbursement()
+
+    def remove_selected_disbursement_rows(self):
+        """Remove the selected disbursement rows, from bottom to top."""
+        rows = sorted(
+            {index.row() for index in self.disbursement_table.selectedIndexes()},
+            reverse=True,
+        )
+        for row in rows:
+            self.disbursement_table.removeRow(row)
+        self._refresh_disbursement()
+
+    def _disbursement_row_values(self, row):
+        values = []
+        for column in range(4):
+            item = self.disbursement_table.item(row, column)
+            values.append(item.text().strip() if item is not None else "")
+        return dict(zip(DISBURSEMENT_KEYS, values))
+
+    def get_disbursement_rows(self):
+        """Return non-empty disbursement records in display order."""
+        rows = []
+        for row in range(self.disbursement_table.rowCount()):
+            record = self._disbursement_row_values(row)
+            if any(record.values()):
+                rows.append(record)
+        return rows
+
+    def set_disbursement_rows(self, records):
+        """Replace the disbursement table with restored draft records."""
+        self.disbursement_table.blockSignals(True)
+        try:
+            self.disbursement_table.setRowCount(0)
+            for record in records or []:
+                row = self.disbursement_table.rowCount()
+                self.disbursement_table.insertRow(row)
+                for column, key in enumerate(DISBURSEMENT_KEYS):
+                    self.disbursement_table.setItem(
+                        row,
+                        column,
+                        QTableWidgetItem(str(record.get(key, "") or "")),
+                    )
+        finally:
+            self.disbursement_table.blockSignals(False)
+        self._refresh_disbursement()
+
+    def has_user_disbursement_rows(self):
+        return bool(self.get_disbursement_rows())
+
+    def apply_disbursement_total_to_principal(self):
+        """Copy the validated disbursement sum into ``principal`` when requested."""
+        if self._cached_disbursement_total:
+            self.principal.setText(self._cached_disbursement_total)
+            self._refresh_disbursement()
+
+    def _update_disbursement_panel_ui(self):
+        is_multi = self.get_disbursement_mode() == LOAN_DISBURSEMENT_MULTIPLE
+        self._loan_date_label.setVisible(not is_multi)
+        self.loan_date.setVisible(not is_multi)
+        self._payment_method_label.setVisible(not is_multi)
+        self.payment_method.setVisible(not is_multi)
+        self._disbursement_label.setVisible(is_multi)
+        self.disbursement_panel.setVisible(is_multi)
+        if not is_multi:
+            self._cached_disbursement_total = ""
+            self.apply_disbursement_total_btn.setEnabled(False)
+            _set_status(self.disbursement_summary_label, "")
+            _set_status(self.disbursement_hint, "")
+            return
+
+        records, total, error_msg, earliest, latest = summarize_loan_disbursements(
+            self.get_disbursement_rows()
+        )
+        if total is not None and not error_msg and len(records) >= 2:
+            formatted = _format_money(total)
+            self._cached_disbursement_total = formatted
+            self.apply_disbursement_total_btn.setEnabled(True)
+            _set_status(
+                self.disbursement_summary_label,
+                f"当前已填写 {len(records)} 笔出借记录（{earliest} 至 {latest}），"
+                f"明细合计 {formatted} 元；请核对后点击“按明细合计填入本金”或在下方手动确认本金。",
+            )
+        else:
+            self._cached_disbursement_total = ""
+            self.apply_disbursement_total_btn.setEnabled(False)
+            if records and not error_msg:
+                _set_status(
+                    self.disbursement_summary_label,
+                    f"当前已填写 {len(records)} 笔有效记录，请至少填写 2 笔后再汇总本金。",
+                )
+            else:
+                _set_status(self.disbursement_summary_label, "")
+
+    # ------------------------------------------------------------------ #
+    # Repayment helpers
+    # ------------------------------------------------------------------ #
 
     def get_has_repayment(self):
         """Return whether any repayment occurred, or None if unconfirmed."""
@@ -296,6 +521,37 @@ class LoanClaimPage(_TitledPage):
     def has_user_repayment_rows(self):
         return bool(self.get_repayment_rows())
 
+    # ------------------------------------------------------------------ #
+    # Shared eligibility evaluation & hints
+    # ------------------------------------------------------------------ #
+
+    def evaluate_current(self, *, require_required_fields=False, require_court=False):
+        return evaluate_loan_eligibility(
+            disbursement_mode=self.get_disbursement_mode(),
+            loan_date=self.loan_date.text(),
+            loan_reason=self.loan_reason.text(),
+            principal_amount=self.principal.text(),
+            payment_method=self.payment_method.text(),
+            disbursement_records=self.get_disbursement_rows(),
+            interest_rate=self.rate.text(),
+            interest_start_date=self.start_date.text(),
+            has_repayment=self.get_has_repayment(),
+            repayment_records=self.get_repayment_rows(),
+            remaining_principal=self.remaining_principal.text(),
+            demand_date=self.demand_date.text(),
+            demand_method=self.demand_method.text(),
+            court_name=self.court_name.text(),
+            require_required_fields=require_required_fields,
+            require_court=require_court,
+        )
+
+    def _disbursement_issue(self):
+        return loan_disbursement_issue(
+            self.get_disbursement_mode(),
+            self.get_disbursement_rows(),
+            self.principal.text(),
+        )
+
     def _repayment_issue(self):
         return loan_repayment_issue(
             self.get_has_repayment(),
@@ -304,10 +560,28 @@ class LoanClaimPage(_TitledPage):
             self.principal.text(),
         )
 
-    def _refresh_repayment(self, *_args):
+    def _sync_all_hints(self):
+        self._update_disbursement_panel_ui()
         self.repayment_panel.setVisible(self.get_has_repayment() is True)
-        _set_status(self.repayment_hint, self._repayment_issue())
+
+        disb_issue = self._disbursement_issue()
+        rep_issue = self._repayment_issue()
+        cond_issue = self._conditional_issue()
+        elig = self.evaluate_current(require_required_fields=False, require_court=False)
+
+        if self.get_disbursement_mode() == LOAN_DISBURSEMENT_MULTIPLE:
+            _set_status(self.disbursement_hint, disb_issue or elig.warning)
+        else:
+            _set_status(self.disbursement_hint, "")
+        _set_status(self.repayment_hint, rep_issue)
+        _set_status(self.cond_hint, cond_issue)
         self.completeChanged.emit()
+
+    def _refresh_disbursement(self, *_args):
+        self._sync_all_hints()
+
+    def _refresh_repayment(self, *_args):
+        self._sync_all_hints()
 
     def _conditional_issue(self):
         """Demand information must be either fully supplied or fully omitted."""
@@ -318,29 +592,41 @@ class LoanClaimPage(_TitledPage):
         return ""
 
     def _refresh_conditional(self):
-        _set_status(self.cond_hint, self._conditional_issue())
-        self.completeChanged.emit()
+        self._sync_all_hints()
 
     def isComplete(self):
         if not super().isComplete():
             return False
-        return not self._conditional_issue() and not self._repayment_issue()
+        return self.evaluate_current(
+            require_required_fields=True,
+            require_court=True,
+        ).eligible
 
     def validatePage(self):
-        issue = self._repayment_issue()
-        if issue:
-            _set_status(self.repayment_hint, issue)
-            if self.get_has_repayment() is True and not self.remaining_principal.text().strip():
-                self.remaining_principal.setFocus()
-            elif self.get_has_repayment() is True:
-                self.repayment_table.setFocus()
+        self._sync_all_hints()
+        cond_elig = self.evaluate_current(
+            require_required_fields=False,
+            require_court=False,
+        )
+        if not cond_elig.eligible:
+            focus_map = {
+                "disbursement_mode": self.disbursement_mode_combo,
+                "disbursement_table": self.disbursement_table,
+                "principal": self.principal,
+                "remaining_principal": self.remaining_principal,
+                "repayment_table": self.repayment_table,
+                "has_repayment": self.repayment_group.checkedButton() or self.repayment_unknown,
+                "demand_date": self.demand_date,
+            }
+            if cond_elig.focus_key in ("disbursement_table", "disbursement_mode", "principal"):
+                _set_status(self.disbursement_hint, cond_elig.reason)
+            elif cond_elig.focus_key in ("remaining_principal", "repayment_table", "has_repayment"):
+                _set_status(self.repayment_hint, cond_elig.reason)
             else:
-                (self.repayment_group.checkedButton() or self.repayment_unknown).setFocus()
-            return False
-        issue = self._conditional_issue()
-        if issue:
-            _set_status(self.cond_hint, issue)
-            self.demand_date.setFocus()
+                _set_status(self.cond_hint, cond_elig.reason)
+            target = focus_map.get(cond_elig.focus_key)
+            if target is not None:
+                target.setFocus()
             return False
         return True
 

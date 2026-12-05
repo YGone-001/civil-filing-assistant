@@ -38,6 +38,7 @@ def _blank_payload(case_type):
         "factual_flags": flags,
         "evidence": {"state": "NOT_INITIALIZED", "rows": []},
         "repayments": [],
+        "loan_disbursements": [],
         "rental_obligations": [],
         "statutory_representatives": [],
         "support_payments": [],
@@ -67,6 +68,8 @@ def _loan_payload(**overrides):
         _strip_v14_fields(payload)
     elif payload["schema_version"] == 14:
         _strip_v15_fields(payload)
+    elif payload["schema_version"] == 15:
+        _strip_v16_fields(payload)
     return payload
 
 
@@ -91,6 +94,8 @@ def _rental_payload(**overrides):
         _strip_v14_fields(payload)
     elif payload["schema_version"] == 14:
         _strip_v15_fields(payload)
+    elif payload["schema_version"] == 15:
+        _strip_v16_fields(payload)
     return payload
 
 
@@ -109,6 +114,8 @@ def _child_support_payload(**overrides):
         _strip_v14_fields(payload)
     elif payload["schema_version"] == 14:
         _strip_v15_fields(payload)
+    elif payload["schema_version"] == 15:
+        _strip_v16_fields(payload)
     return payload
 
 
@@ -207,6 +214,14 @@ def _strip_v15_fields(payload):
         for key in schema._CONTRACT_FIELDS_ADDED_IN_V15:
             payload["fields"].pop(key, None)
         for key in schema._CONTRACT_FLAGS_ADDED_IN_V15:
+            payload["factual_flags"].pop(key, None)
+    return _strip_v16_fields(payload)
+
+
+def _strip_v16_fields(payload):
+    payload.pop("loan_disbursements", None)
+    if payload.get("case_type") == "loan":
+        for key in schema._LOAN_FLAGS_ADDED_IN_V16:
             payload["factual_flags"].pop(key, None)
     return payload
 
@@ -804,7 +819,11 @@ def test_version_one_non_labor_draft_is_migrated_unchanged():
     document = schema.validate_document(payload)
     assert document.schema_version == schema.SCHEMA_VERSION
     assert document.fields["loan_date"] == "2023年1月1日"
-    assert document.factual_flags == {"has_iou": True, "has_repayment": None}
+    assert document.factual_flags == {
+        "has_iou": True,
+        "has_repayment": None,
+        "loan_disbursement_mode": None,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -897,7 +916,11 @@ def test_version_five_loan_draft_leaves_repayment_unconfirmed():
     payload = _loan_payload(schema_version=5)
     document = schema.validate_document(payload)
     assert document.schema_version == schema.SCHEMA_VERSION
-    assert document.factual_flags == {"has_iou": True, "has_repayment": None}
+    assert document.factual_flags == {
+        "has_iou": True,
+        "has_repayment": None,
+        "loan_disbursement_mode": None,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -920,7 +943,11 @@ def test_version_seven_loan_draft_leaves_repayment_unconfirmed():
     payload["fields"]["principal"] = "50000"
     document = schema.validate_document(payload)
     assert document.schema_version == schema.SCHEMA_VERSION
-    assert document.factual_flags == {"has_iou": True, "has_repayment": None}
+    assert document.factual_flags == {
+        "has_iou": True,
+        "has_repayment": None,
+        "loan_disbursement_mode": None,
+    }
     assert document.fields["principal"] == "50000"
     assert document.fields["remaining_principal"] == ""
     assert document.repayment_rows == ()

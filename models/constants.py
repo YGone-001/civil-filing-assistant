@@ -526,3 +526,28 @@ def parse_buyer_claims(raw):
             seen.add(item)
             normalized.append(item)
     return tuple(normalized)
+
+
+# --------------------------------------------------------------------------- #
+# Private-loan A5 extensions (multi-advance disbursement ledger)
+# --------------------------------------------------------------------------- #
+
+LOAN_DISBURSEMENT_SINGLE = "single"
+LOAN_DISBURSEMENT_MULTIPLE = "multiple"
+LOAN_DISBURSEMENT_MODES = (
+    LOAN_DISBURSEMENT_SINGLE,
+    LOAN_DISBURSEMENT_MULTIPLE,
+)
+LOAN_DISBURSEMENT_LABELS = {
+    LOAN_DISBURSEMENT_SINGLE: "单笔出借（默认）",
+    LOAN_DISBURSEMENT_MULTIPLE: "多笔分次出借（按笔汇总本金）",
+}
+
+MAX_DISBURSEMENT_ROWS = 50
+DISBURSEMENT_TEXT_LIMITS = {
+    "date": 20,
+    "amount": 40,
+    "method": 100,
+    "voucher": 200,
+}
+DISBURSEMENT_KEYS = tuple(DISBURSEMENT_TEXT_LIMITS)

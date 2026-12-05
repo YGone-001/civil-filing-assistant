@@ -356,7 +356,7 @@ def test_a4_evidence_library_and_export_gate_blocks_real_estate(qapp, tmp_path):
 
 
 def test_v15_dpapi_roundtrip_and_v14_migration_and_wipe(qapp, tmp_path):
-    assert SCHEMA_VERSION == 15
+    assert SCHEMA_VERSION >= 15
 
     wizard, _ = make_wizard()
     restored = None
@@ -364,7 +364,7 @@ def test_v15_dpapi_roundtrip_and_v14_migration_and_wipe(qapp, tmp_path):
         _populate_buyer_wizard(wizard)
         payload = capture_draft(wizard, "evidence")
         document = schema.validate_document(payload)
-        assert document.schema_version == 15
+        assert document.schema_version == SCHEMA_VERSION
         assert document.factual_flags["contract_role"] == CONTRACT_ROLE_BUYER
         assert document.factual_flags["buyer_subject_type"] == CONTRACT_GOODS_MOVABLE
         assert document.factual_flags["buyer_delivery_status"] == BUYER_DELIVERY_NONE
@@ -425,7 +425,7 @@ def test_v15_dpapi_roundtrip_and_v14_migration_and_wipe(qapp, tmp_path):
     }
     v14_payload["fields"]["c_delivery_date"] = "2024-01-05"
     upgraded = schema.validate_document(v14_payload)
-    assert upgraded.schema_version == 15
+    assert upgraded.schema_version == SCHEMA_VERSION
     for key in schema._CONTRACT_FIELDS_ADDED_IN_V15:
         assert upgraded.fields[key] == ""
     for flag in schema._CONTRACT_FLAGS_ADDED_IN_V15:
@@ -437,7 +437,7 @@ def test_v15_dpapi_roundtrip_and_v14_migration_and_wipe(qapp, tmp_path):
     with pytest.raises(DraftValidationError):
         schema.validate_document(bad_claims)
 
-    # Unknown v16 must fail closed
-    bad_v16 = {**upgraded.to_payload(), "schema_version": 16}
+    # Unknown future version must fail closed
+    bad_future = {**upgraded.to_payload(), "schema_version": SCHEMA_VERSION + 1}
     with pytest.raises(DraftValidationError):
-        schema.validate_document(bad_v16)
+        schema.validate_document(bad_future)

@@ -166,6 +166,7 @@ def _fill_registered_fields(view, model, case_type, page=None):
 
 
 def _fill_loan_custom(view, page, model):
+    model.disbursement_records = page.get_disbursement_rows()
     model.repayment_records = page.get_repayment_rows()
 
 
