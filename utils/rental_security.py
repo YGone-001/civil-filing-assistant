@@ -12,88 +12,34 @@ and export gates never diverge.
 from dataclasses import dataclass
 
 from models.calculations import CalculationError, MAX_MONETARY_OPERAND, parse_decimal, quantize_money
-from models.case_model import (
-    RENTAL_LEASE_STATUSES,
-    RENTAL_PAYMENT_STATUSES,
-    rental_obligation_issue,
-)
-from models.validation import DateStatus, parse_full_date
-
-RENTAL_ROLE_LESSOR = "lessor"
-RENTAL_ROLE_LESSEE = "lessee"
-RENTAL_ROLES = (
-    RENTAL_ROLE_LESSOR,
-    RENTAL_ROLE_LESSEE,
-)
-RENTAL_ROLE_LABELS = {
-    RENTAL_ROLE_LESSOR: "出租人（房东起诉租客欠租／解除／腾退）",
-    RENTAL_ROLE_LESSEE: "承租人（租客起诉房东退押金／退预付租金／解除／交房）",
-}
-
-LESSEE_CLAIM_DEPOSIT = "deposit_refund"
-LESSEE_CLAIM_PREPAID = "prepaid_refund"
-LESSEE_CLAIM_TERMINATION = "termination"
-LESSEE_CLAIM_DELIVERY = "delivery"
-LESSEE_CLAIMS = (
+from models.constants import (  # noqa: F401  (re-exported for callers/tests)
+    DEPOSIT_REFUND_LABELS,
+    DEPOSIT_REFUND_PARTIAL,
+    DEPOSIT_REFUND_STATUSES,
+    DEPOSIT_REFUND_UNKNOWN,
+    DEPOSIT_REFUND_UNPAID,
+    LESSEE_CLAIMS,
+    LESSEE_CLAIM_DELIVERY,
     LESSEE_CLAIM_DEPOSIT,
+    LESSEE_CLAIM_LABELS,
     LESSEE_CLAIM_PREPAID,
     LESSEE_CLAIM_TERMINATION,
-    LESSEE_CLAIM_DELIVERY,
-)
-LESSEE_CLAIM_LABELS = {
-    LESSEE_CLAIM_DEPOSIT: "退还租赁押金（保证金）",
-    LESSEE_CLAIM_PREPAID: "退还预付未到期剩余租金",
-    LESSEE_CLAIM_TERMINATION: "请求解除／确认解除房屋租赁合同",
-    LESSEE_CLAIM_DELIVERY: "请求出租人交付约定房屋（仅限房屋尚未交付且继续履行）",
-}
-
-DEPOSIT_REFUND_UNPAID = "unpaid"
-DEPOSIT_REFUND_PARTIAL = "partial"
-DEPOSIT_REFUND_UNKNOWN = "unknown"
-DEPOSIT_REFUND_STATUSES = (
-    DEPOSIT_REFUND_UNPAID,
-    DEPOSIT_REFUND_PARTIAL,
-    DEPOSIT_REFUND_UNKNOWN,
-)
-DEPOSIT_REFUND_LABELS = {
-    DEPOSIT_REFUND_UNPAID: "全额尚未退还",
-    DEPOSIT_REFUND_PARTIAL: "已部分退还／存在扣减，尚欠确认余额",
-    DEPOSIT_REFUND_UNKNOWN: "退还／扣减明细待对账核实",
-}
-
-LESSEE_TERM_EXPIRED = "expired_and_returned"
-LESSEE_TERM_MUTUAL = "mutual_or_notified"
-LESSEE_TERM_BREACH_REQUEST = "request_termination_breach"
-LESSEE_TERM_ACTIVE = "active_continuing"
-LESSEE_TERMINATION_BASES = (
+    LESSEE_TERMINATION_BASES,
+    LESSEE_TERMINATION_LABELS,
+    LESSEE_TERM_ACTIVE,
+    LESSEE_TERM_BREACH_REQUEST,
     LESSEE_TERM_EXPIRED,
     LESSEE_TERM_MUTUAL,
-    LESSEE_TERM_BREACH_REQUEST,
-    LESSEE_TERM_ACTIVE,
+    RENTAL_LEASE_STATUSES,
+    RENTAL_PAYMENT_STATUSES,
+    RENTAL_ROLES,
+    RENTAL_ROLE_LABELS,
+    RENTAL_ROLE_LESSEE,
+    RENTAL_ROLE_LESSOR,
+    parse_lessee_claims,
 )
-LESSEE_TERMINATION_LABELS = {
-    LESSEE_TERM_EXPIRED: "租期届满／双方不再续租",
-    LESSEE_TERM_MUTUAL: "双方已协商一致解除或已发出有效书面解除通知",
-    LESSEE_TERM_BREACH_REQUEST: "因出租人违约（未交房／严重质量瑕疵／擅自收回等）请求本案解除",
-    LESSEE_TERM_ACTIVE: "合同仍在存续期间（仅限催交未交付房屋或核对阶段）",
-}
-
-
-def parse_lessee_claims(raw):
-    """Normalize a collection or comma-separated string into ordered claim codes."""
-    if not raw:
-        return ()
-    if isinstance(raw, str):
-        items = [part.strip() for part in raw.split(",")]
-    else:
-        items = [str(part).strip() for part in raw]
-    seen = set()
-    normalized = []
-    for item in items:
-        if item in LESSEE_CLAIMS and item not in seen:
-            seen.add(item)
-            normalized.append(item)
-    return tuple(normalized)
+from models.rental import rental_obligation_issue
+from models.validation import DateStatus, parse_full_date
 
 
 @dataclass(frozen=True)

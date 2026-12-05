@@ -6,7 +6,7 @@
 
 from dataclasses import dataclass
 
-from models.case_model import RentalCaseModel
+from models.rental import RentalCaseModel
 from models.validation import DateStatus, parse_full_date
 
 

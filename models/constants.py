@@ -1,0 +1,351 @@
+# File: models/constants.py
+# Purpose: Pure domain vocabularies, labels, limits, and token normalizers shared
+#          across models, drafts, views, presenters, and security evaluators.
+# Encoding: UTF-8
+"""Shared domain constants and pure token normalizers (stdlib only)."""
+
+#: Per-party source of the service address shown in the address confirmation
+#: form. ``unconfirmed`` is the safe default and never implies the other party
+#: confirmed it.
+SERVICE_ADDRESS_SOURCES = ("party_confirmed", "third_party_lead", "unconfirmed")
+SERVICE_ADDRESS_SOURCE_LABELS = {
+    "party_confirmed": "当事人确认",
+    "third_party_lead": "他人提供线索",
+    "unconfirmed": "未确认",
+}
+
+OPTIONAL_PARTY_FIELDS = {
+    "id_type": ("证件类型", 50, False),
+    "workplace": ("工作单位", 200, False),
+    "position": ("职务", 100, False),
+    "habitual_residence": ("经常居住地", 500, False),
+    "registered_address": ("登记注册地", 500, True),
+    "organization_type": ("单位类型", 100, True),
+}
+AGENT_AUTHORITY_LIMIT = 200
+
+#: Agent role vocabulary shared by the party page combo and the draft schema
+#: validation, so the two can never drift apart.
+AGENT_TYPES = ("律师", "法律工作者", "近亲属", "工作人员", "公民代理")
+
+STATUTORY_REP_TEXT_LIMITS = {
+    "name": 100,
+    "gender": 10,
+    "birth_date": 20,
+    "ethnicity": 30,
+    "relation": 50,
+    "qualification_basis": 200,
+    "id_type": 50,
+    "id_number": 100,
+    "phone": 50,
+    "address": 500,
+    "service_address_source": 40,
+}
+STATUTORY_REP_KEYS = tuple(STATUTORY_REP_TEXT_LIMITS) + ("plaintiff_indices", "confirmed")
+
+# --------------------------------------------------------------------------- #
+# Rental contract vocabularies
+# --------------------------------------------------------------------------- #
+
+#: Rental-contract status vocabulary shared by the claim page, the model and
+#: the draft schema; ``None`` means the user has not classified it yet.
+RENTAL_LEASE_STATUSES = ("active", "terminated", "request_termination")
+RENTAL_LEASE_LABELS = {
+    "active": "继续履行",
+    "terminated": "已解除",
+    "request_termination": "请求解除",
+}
+
+#: Rental payment-status vocabulary shared by the claim page, model and draft
+#: schema. ``None`` means the user has not classified the payment state.
+RENTAL_PAYMENT_STATUSES = ("unpaid", "partial", "unknown")
+RENTAL_PAYMENT_LABELS = {
+    "unpaid": "未支付任何租金",
+    "partial": "已部分支付，尚欠上述金额",
+    "unknown": "支付情况未确认",
+}
+
+RENTAL_OBLIGATION_TEXT_LIMITS = {
+    "capacity": 100,
+    "duty": 200,
+    "scope": 500,
+    "rent_share": 40,
+}
+
+RENTAL_ROLE_LESSOR = "lessor"
+RENTAL_ROLE_LESSEE = "lessee"
+RENTAL_ROLES = (
+    RENTAL_ROLE_LESSOR,
+    RENTAL_ROLE_LESSEE,
+)
+RENTAL_ROLE_LABELS = {
+    RENTAL_ROLE_LESSOR: "出租人（房东起诉租客欠租／解除／腾退）",
+    RENTAL_ROLE_LESSEE: "承租人（租客起诉房东退押金／退预付租金／解除／交房）",
+}
+
+LESSEE_CLAIM_DEPOSIT = "deposit_refund"
+LESSEE_CLAIM_PREPAID = "prepaid_refund"
+LESSEE_CLAIM_TERMINATION = "termination"
+LESSEE_CLAIM_DELIVERY = "delivery"
+LESSEE_CLAIMS = (
+    LESSEE_CLAIM_DEPOSIT,
+    LESSEE_CLAIM_PREPAID,
+    LESSEE_CLAIM_TERMINATION,
+    LESSEE_CLAIM_DELIVERY,
+)
+LESSEE_CLAIM_LABELS = {
+    LESSEE_CLAIM_DEPOSIT: "退还租赁押金（保证金）",
+    LESSEE_CLAIM_PREPAID: "退还预付未到期剩余租金",
+    LESSEE_CLAIM_TERMINATION: "请求解除／确认解除房屋租赁合同",
+    LESSEE_CLAIM_DELIVERY: "请求出租人交付约定房屋（仅限房屋尚未交付且继续履行）",
+}
+
+DEPOSIT_REFUND_UNPAID = "unpaid"
+DEPOSIT_REFUND_PARTIAL = "partial"
+DEPOSIT_REFUND_UNKNOWN = "unknown"
+DEPOSIT_REFUND_STATUSES = (
+    DEPOSIT_REFUND_UNPAID,
+    DEPOSIT_REFUND_PARTIAL,
+    DEPOSIT_REFUND_UNKNOWN,
+)
+DEPOSIT_REFUND_LABELS = {
+    DEPOSIT_REFUND_UNPAID: "全额尚未退还",
+    DEPOSIT_REFUND_PARTIAL: "已部分退还／存在扣减，尚欠确认余额",
+    DEPOSIT_REFUND_UNKNOWN: "退还／扣减明细待对账核实",
+}
+
+LESSEE_TERM_EXPIRED = "expired_and_returned"
+LESSEE_TERM_MUTUAL = "mutual_or_notified"
+LESSEE_TERM_BREACH_REQUEST = "request_termination_breach"
+LESSEE_TERM_ACTIVE = "active_continuing"
+LESSEE_TERMINATION_BASES = (
+    LESSEE_TERM_EXPIRED,
+    LESSEE_TERM_MUTUAL,
+    LESSEE_TERM_BREACH_REQUEST,
+    LESSEE_TERM_ACTIVE,
+)
+LESSEE_TERMINATION_LABELS = {
+    LESSEE_TERM_EXPIRED: "租期届满／双方不再续租",
+    LESSEE_TERM_MUTUAL: "双方已协商一致解除或已发出有效书面解除通知",
+    LESSEE_TERM_BREACH_REQUEST: "因出租人违约（未交房／严重质量瑕疵／擅自收回等）请求本案解除",
+    LESSEE_TERM_ACTIVE: "合同仍在存续期间（仅限催交未交付房屋或核对阶段）",
+}
+
+
+def parse_lessee_claims(raw):
+    """Normalize a collection or comma-separated string into ordered claim codes."""
+    if not raw:
+        return ()
+    if isinstance(raw, str):
+        items = [part.strip() for part in raw.split(",")]
+    else:
+        items = [str(part).strip() for part in raw]
+    seen = set()
+    normalized = []
+    for item in items:
+        if item in LESSEE_CLAIMS and item not in seen:
+            seen.add(item)
+            normalized.append(item)
+    return tuple(normalized)
+
+
+# --------------------------------------------------------------------------- #
+# Child-support vocabularies
+# --------------------------------------------------------------------------- #
+
+CLAIM_MODE_ARREARS = "arrears"
+MAX_MINOR_PLAINTIFFS = 5
+CLAIM_MODE_INCREASE = "increase_standard"
+CLAIM_MODES = (
+    CLAIM_MODE_ARREARS,
+    CLAIM_MODE_INCREASE,
+)
+CLAIM_MODE_LABELS = {
+    CLAIM_MODE_ARREARS: "追索离婚后已到期未付抚养费（维持原约定标准）",
+    CLAIM_MODE_INCREASE: "请求增加（或原约定不负担后首次确定）离婚后抚养费标准",
+}
+
+CAPACITY_MINOR = "minor"
+CAPACITY_ADULT_HIGH_SCHOOL = "adult_high_school"
+CAPACITY_ADULT_OTHER = "adult_other"
+PLAINTIFF_CAPACITIES = (
+    CAPACITY_MINOR,
+    CAPACITY_ADULT_HIGH_SCHOOL,
+    CAPACITY_ADULT_OTHER,
+)
+PLAINTIFF_CAPACITY_LABELS = {
+    CAPACITY_MINOR: "未满 18 周岁未成年子女（由法定代理人代为起诉）",
+    CAPACITY_ADULT_HIGH_SCHOOL: "已满 18 周岁、具备完全行为能力且尚在校接受高中及其以下学历教育（本人起诉）",
+    CAPACITY_ADULT_OTHER: "已满 18 周岁且不在高中以下阶段或已独立生活（大学／已工作等）",
+}
+
+ENFORCEMENT_DIVORCE_AGREEMENT = "divorce_registry_agreement"
+ENFORCEMENT_COURT_DOCUMENT = "court_judgment_or_mediation"
+ENFORCEMENT_NOTARIZED_DOCUMENT = "notarized_enforceable"
+ENFORCEMENT_UNCERTAIN = "uncertain"
+
+ENFORCEMENT_BASIS_TYPES = (
+    ENFORCEMENT_DIVORCE_AGREEMENT,
+    ENFORCEMENT_COURT_DOCUMENT,
+    ENFORCEMENT_NOTARIZED_DOCUMENT,
+    ENFORCEMENT_UNCERTAIN,
+)
+
+ENFORCEMENT_BASIS_LABELS = {
+    ENFORCEMENT_DIVORCE_AGREEMENT: "仅持有民政局离婚证及备案离婚协议（无法院裁判/调解或公证执行文书）",
+    ENFORCEMENT_COURT_DOCUMENT: "已有法院民事判决书或民事调解书",
+    ENFORCEMENT_NOTARIZED_DOCUMENT: "已有赋予强制执行效力的公证债权文书",
+    ENFORCEMENT_UNCERTAIN: "不确定是否已有上述生效执行文书",
+}
+
+PRIOR_INSTRUMENT_AGREEMENT = "divorce_registry_agreement"
+PRIOR_INSTRUMENT_COURT = "court_judgment_or_mediation"
+PRIOR_INSTRUMENT_NO_STANDARD = "no_prior_standard_after_divorce"
+PRIOR_INSTRUMENT_UNCERTAIN = "uncertain"
+
+PRIOR_INSTRUMENT_TYPES = (
+    PRIOR_INSTRUMENT_AGREEMENT,
+    PRIOR_INSTRUMENT_COURT,
+    PRIOR_INSTRUMENT_NO_STANDARD,
+    PRIOR_INSTRUMENT_UNCERTAIN,
+)
+
+PRIOR_INSTRUMENT_LABELS = {
+    PRIOR_INSTRUMENT_AGREEMENT: "民政局备案离婚协议书（含约定月标准或曾约定互不负担／暂不支付）",
+    PRIOR_INSTRUMENT_COURT: "人民法院生效离婚判决书或民事调解书",
+    PRIOR_INSTRUMENT_NO_STANDARD: "离婚后原协议／裁判未明确约定抚养费标准",
+    PRIOR_INSTRUMENT_UNCERTAIN: "不确定原抚养费依据文书类型",
+}
+
+INCREASE_GROUND_LIVING = "insufficient_living"
+INCREASE_GROUND_ILLNESS_SCHOOL = "illness_or_school"
+INCREASE_GROUND_CUSTODIAN_COST = "custodian_or_cost_change"
+INCREASE_GROUND_OTHER = "other_just_cause"
+
+INCREASE_GROUNDS = (
+    INCREASE_GROUND_LIVING,
+    INCREASE_GROUND_ILLNESS_SCHOOL,
+    INCREASE_GROUND_CUSTODIAN_COST,
+    INCREASE_GROUND_OTHER,
+)
+
+INCREASE_GROUND_LABELS = {
+    INCREASE_GROUND_LIVING: "原定抚养费数额不足以维持当地实际生活水平（《解释（一）》第58条第1项）",
+    INCREASE_GROUND_ILLNESS_SCHOOL: "因子女患病、上学，实际需要已超过原定数额（《解释（一）》第58条第2项）",
+    INCREASE_GROUND_CUSTODIAN_COST: "直接抚养方经济状况显著降低，或子女生活、教育、医疗等必要合理费用显著增加（《解释（二）》第16条）",
+    INCREASE_GROUND_OTHER: "有其他应当增加或支付抚养费的正当理由（《解释（一）》第58条第3项）",
+}
+
+
+def parse_increase_grounds(value):
+    """Normalize *value* (comma-separated string or iterable) into valid ground codes."""
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        raw_items = [item.strip() for item in value.split(",") if item.strip()]
+    else:
+        raw_items = [str(item or "").strip() for item in value if str(item or "").strip()]
+    seen = set()
+    normalized = []
+    for item in raw_items:
+        if item in INCREASE_GROUNDS and item not in seen:
+            seen.add(item)
+            normalized.append(item)
+    return tuple(normalized)
+
+
+# --------------------------------------------------------------------------- #
+# Labour-dispute vocabularies
+# --------------------------------------------------------------------------- #
+
+PROCEDURE_NOT_APPLIED = "not_applied"
+PROCEDURE_APPLICATION_PENDING = "application_pending"
+PROCEDURE_ACCEPTANCE_OVERDUE = "acceptance_overdue"
+PROCEDURE_NOT_ACCEPTED = "not_accepted"
+PROCEDURE_AWARD_OVERDUE = "award_overdue"
+PROCEDURE_NON_FINAL_AWARD = "non_final_award"
+PROCEDURE_FINAL_AWARD = "final_award"
+PROCEDURE_MEDIATION_EFFECTIVE = "mediation_effective"
+PROCEDURE_OTHER_OR_UNCERTAIN = "other_or_uncertain"
+
+#: Finite procedural states, in the order the UI offers them. ``None`` (no
+#: selection yet) is the page's initial state and means "未确认".
+LABOR_PROCEDURES = (
+    PROCEDURE_NOT_APPLIED,
+    PROCEDURE_APPLICATION_PENDING,
+    PROCEDURE_ACCEPTANCE_OVERDUE,
+    PROCEDURE_NOT_ACCEPTED,
+    PROCEDURE_AWARD_OVERDUE,
+    PROCEDURE_NON_FINAL_AWARD,
+    PROCEDURE_FINAL_AWARD,
+    PROCEDURE_MEDIATION_EFFECTIVE,
+    PROCEDURE_OTHER_OR_UNCERTAIN,
+)
+
+#: Short labels for the procedure selector.
+PROCEDURE_LABELS = {
+    PROCEDURE_NOT_APPLIED: "尚未申请劳动仲裁",
+    PROCEDURE_APPLICATION_PENDING: "已申请仲裁，程序进行中",
+    PROCEDURE_ACCEPTANCE_OVERDUE: "申请后逾期未作出是否受理的决定",
+    PROCEDURE_NOT_ACCEPTED: "已收到不予受理的书面决定",
+    PROCEDURE_AWARD_OVERDUE: "受理后逾期未作出仲裁裁决",
+    PROCEDURE_NON_FINAL_AWARD: "已收到非终局仲裁裁决书",
+    PROCEDURE_FINAL_AWARD: "已收到终局仲裁裁决书",
+    PROCEDURE_MEDIATION_EFFECTIVE: "仲裁调解书已生效",
+    PROCEDURE_OTHER_OR_UNCERTAIN: "其他情况／无法确认",
+}
+
+#: One-line description shown under the procedure selector.
+PROCEDURE_DESCRIPTIONS = {
+    PROCEDURE_NOT_APPLIED: "仲裁前置程序尚未启动；本工具可生成劳动者一方的劳动仲裁申请书初稿。",
+    PROCEDURE_APPLICATION_PENDING: "仲裁机构已受理但尚未结案；一般应等待仲裁程序。",
+    PROCEDURE_ACCEPTANCE_OVERDUE: "申请后超过法定期限仍未作出受理或不予受理决定。",
+    PROCEDURE_NOT_ACCEPTED: "已收到书面不予受理决定；按载明的理由分流处理。",
+    PROCEDURE_AWARD_OVERDUE: "受理后超过法定期限（含准许延长）仍未收到裁决。",
+    PROCEDURE_NON_FINAL_AWARD: "劳动者或用人单位均可在法定期限内起诉。",
+    PROCEDURE_FINAL_AWARD: "劳动者可起诉；用人单位只能申请撤销裁决。",
+    PROCEDURE_MEDIATION_EFFECTIVE: "生效调解书不能就同一争议再行起诉。",
+    PROCEDURE_OTHER_OR_UNCERTAIN: "情况不明确；生成前需人工法律审查。",
+}
+
+#: Grounds a written non-acceptance decision may state (解释一 第5/6/7条).
+GROUND_NOT_LABOR_DISPUTE = "not_labor_dispute"
+GROUND_NO_JURISDICTION = "no_jurisdiction"
+GROUND_PARTY_UNQUALIFIED = "party_unqualified"
+GROUND_OTHER_OR_UNSTATED = "other_or_unstated"
+
+LABOR_REFUSAL_GROUNDS = (
+    GROUND_NOT_LABOR_DISPUTE,
+    GROUND_NO_JURISDICTION,
+    GROUND_PARTY_UNQUALIFIED,
+    GROUND_OTHER_OR_UNSTATED,
+)
+
+REFUSAL_GROUND_LABELS = {
+    GROUND_NOT_LABOR_DISPUTE: "以事项不属于劳动争议为由",
+    GROUND_NO_JURISDICTION: "以无管辖权为由",
+    GROUND_PARTY_UNQUALIFIED: "以主体不适格为由",
+    GROUND_OTHER_OR_UNSTATED: "其他理由／决定未载明理由",
+}
+
+#: Party role inside a final-award scenario (第48/49条 diverge by role).
+ROLE_EMPLOYEE = "employee"
+ROLE_EMPLOYER = "employer"
+
+LABOR_ROLES = (ROLE_EMPLOYEE, ROLE_EMPLOYER)
+
+ROLE_LABELS = {ROLE_EMPLOYEE: "劳动者（员工一方）", ROLE_EMPLOYER: "用人单位（雇主一方）"}
+
+#: Last review time of the procedural wording against the cited provisions.
+ARBITRATION_NOTICE_BASIS = (
+    "依据：《劳动争议调解仲裁法》关于“先裁后审”的规定；"
+    "整理时间：2026-11，请以最新法律及当地仲裁/法院实践为准。"
+)
+
+#: Statutory day thresholds, counted from user-supplied dates (calendar days).
+#: 第29条: 仲裁委收到仲裁申请之日起五日内决定是否受理。
+ACCEPTANCE_DECISION_DAYS = 5
+#: 第43条: 受理之日起四十五日结案，经批准延长的不得超过十五日。
+AWARD_DECISION_DAYS = 45 + 15
+#: 第48/50条: 收到裁决书之日起十五日内起诉。
+AWARD_FILING_WINDOW_DAYS = 15

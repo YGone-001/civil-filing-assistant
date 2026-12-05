@@ -19,92 +19,38 @@ from models.calculations import (
     parse_decimal,
     quantize_money,
 )
-from models.validation import DateStatus, parse_full_date
-
-CLAIM_MODE_ARREARS = "arrears"
-MAX_MINOR_PLAINTIFFS = 5
-CLAIM_MODE_INCREASE = "increase_standard"
-CLAIM_MODES = (
-    CLAIM_MODE_ARREARS,
-    CLAIM_MODE_INCREASE,
-)
-CLAIM_MODE_LABELS = {
-    CLAIM_MODE_ARREARS: "追索离婚后已到期未付抚养费（维持原约定标准）",
-    CLAIM_MODE_INCREASE: "请求增加（或原约定不负担后首次确定）离婚后抚养费标准",
-}
-
-CAPACITY_MINOR = "minor"
-CAPACITY_ADULT_HIGH_SCHOOL = "adult_high_school"
-CAPACITY_ADULT_OTHER = "adult_other"
-PLAINTIFF_CAPACITIES = (
-    CAPACITY_MINOR,
+from models.constants import (  # noqa: F401  (re-exported for callers/tests)
     CAPACITY_ADULT_HIGH_SCHOOL,
     CAPACITY_ADULT_OTHER,
-)
-#: Stored in draft schema (excludes blocked-only choice CAPACITY_ADULT_OTHER? No:
-#: storing it allows draft restore to retain user's selection and warning).
-PLAINTIFF_CAPACITY_LABELS = {
-    CAPACITY_MINOR: "未满 18 周岁未成年子女（由法定代理人代为起诉）",
-    CAPACITY_ADULT_HIGH_SCHOOL: "已满 18 周岁、具备完全行为能力且尚在校接受高中及其以下学历教育（本人起诉）",
-    CAPACITY_ADULT_OTHER: "已满 18 周岁且不在高中以下阶段或已独立生活（大学／已工作等）",
-}
-
-ENFORCEMENT_DIVORCE_AGREEMENT = "divorce_registry_agreement"
-ENFORCEMENT_COURT_DOCUMENT = "court_judgment_or_mediation"
-ENFORCEMENT_NOTARIZED_DOCUMENT = "notarized_enforceable"
-ENFORCEMENT_UNCERTAIN = "uncertain"
-
-ENFORCEMENT_BASIS_TYPES = (
-    ENFORCEMENT_DIVORCE_AGREEMENT,
+    CAPACITY_MINOR,
+    CLAIM_MODES,
+    CLAIM_MODE_ARREARS,
+    CLAIM_MODE_INCREASE,
+    CLAIM_MODE_LABELS,
+    ENFORCEMENT_BASIS_LABELS,
+    ENFORCEMENT_BASIS_TYPES,
     ENFORCEMENT_COURT_DOCUMENT,
+    ENFORCEMENT_DIVORCE_AGREEMENT,
     ENFORCEMENT_NOTARIZED_DOCUMENT,
     ENFORCEMENT_UNCERTAIN,
-)
-
-ENFORCEMENT_BASIS_LABELS = {
-    ENFORCEMENT_DIVORCE_AGREEMENT: "仅持有民政局离婚证及备案离婚协议（无法院裁判/调解或公证执行文书）",
-    ENFORCEMENT_COURT_DOCUMENT: "已有法院民事判决书或民事调解书",
-    ENFORCEMENT_NOTARIZED_DOCUMENT: "已有赋予强制执行效力的公证债权文书",
-    ENFORCEMENT_UNCERTAIN: "不确定是否已有上述生效执行文书",
-}
-
-PRIOR_INSTRUMENT_AGREEMENT = "divorce_registry_agreement"
-PRIOR_INSTRUMENT_COURT = "court_judgment_or_mediation"
-PRIOR_INSTRUMENT_NO_STANDARD = "no_prior_standard_after_divorce"
-PRIOR_INSTRUMENT_UNCERTAIN = "uncertain"
-
-PRIOR_INSTRUMENT_TYPES = (
+    INCREASE_GROUNDS,
+    INCREASE_GROUND_CUSTODIAN_COST,
+    INCREASE_GROUND_ILLNESS_SCHOOL,
+    INCREASE_GROUND_LABELS,
+    INCREASE_GROUND_LIVING,
+    INCREASE_GROUND_OTHER,
+    MAX_MINOR_PLAINTIFFS,
+    PLAINTIFF_CAPACITIES,
+    PLAINTIFF_CAPACITY_LABELS,
     PRIOR_INSTRUMENT_AGREEMENT,
     PRIOR_INSTRUMENT_COURT,
+    PRIOR_INSTRUMENT_LABELS,
     PRIOR_INSTRUMENT_NO_STANDARD,
+    PRIOR_INSTRUMENT_TYPES,
     PRIOR_INSTRUMENT_UNCERTAIN,
+    parse_increase_grounds,
 )
-
-PRIOR_INSTRUMENT_LABELS = {
-    PRIOR_INSTRUMENT_AGREEMENT: "民政局备案离婚协议书（含约定月标准或曾约定互不负担／暂不支付）",
-    PRIOR_INSTRUMENT_COURT: "人民法院生效离婚判决书或民事调解书",
-    PRIOR_INSTRUMENT_NO_STANDARD: "离婚后原协议／裁判未明确约定抚养费标准",
-    PRIOR_INSTRUMENT_UNCERTAIN: "不确定原抚养费依据文书类型",
-}
-
-INCREASE_GROUND_LIVING = "insufficient_living"
-INCREASE_GROUND_ILLNESS_SCHOOL = "illness_or_school"
-INCREASE_GROUND_CUSTODIAN_COST = "custodian_or_cost_change"
-INCREASE_GROUND_OTHER = "other_just_cause"
-
-INCREASE_GROUNDS = (
-    INCREASE_GROUND_LIVING,
-    INCREASE_GROUND_ILLNESS_SCHOOL,
-    INCREASE_GROUND_CUSTODIAN_COST,
-    INCREASE_GROUND_OTHER,
-)
-
-INCREASE_GROUND_LABELS = {
-    INCREASE_GROUND_LIVING: "原定抚养费数额不足以维持当地实际生活水平（《解释（一）》第58条第1项）",
-    INCREASE_GROUND_ILLNESS_SCHOOL: "因子女患病、上学，实际需要已超过原定数额（《解释（一）》第58条第2项）",
-    INCREASE_GROUND_CUSTODIAN_COST: "直接抚养方经济状况显著降低，或子女生活、教育、医疗等必要合理费用显著增加（《解释（二）》第16条）",
-    INCREASE_GROUND_OTHER: "有其他应当增加或支付抚养费的正当理由（《解释（一）》第58条第3项）",
-}
+from models.validation import DateStatus, parse_full_date
 
 
 @dataclass(frozen=True)
@@ -175,23 +121,6 @@ def _validate_payment_rows(payment_rows, today):
         if amount_error:
             return amount_error
     return ""
-
-
-def parse_increase_grounds(value):
-    """Normalize *value* (comma-separated string or iterable) into valid ground codes."""
-    if value is None:
-        return ()
-    if isinstance(value, str):
-        raw_items = [item.strip() for item in value.split(",") if item.strip()]
-    else:
-        raw_items = [str(item or "").strip() for item in value if str(item or "").strip()]
-    seen = set()
-    normalized = []
-    for item in raw_items:
-        if item in INCREASE_GROUNDS and item not in seen:
-            seen.add(item)
-            normalized.append(item)
-    return tuple(normalized)
 
 
 def evaluate_child_support_eligibility(

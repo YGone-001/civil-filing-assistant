@@ -11,18 +11,19 @@ and flag declarations.
 from dataclasses import dataclass
 from typing import Optional
 
-from models.case_model import RENTAL_LEASE_STATUSES, RENTAL_PAYMENT_STATUSES
-from utils.child_support_security import (
+from models.constants import (
     CAPACITY_MINOR,
     CLAIM_MODES,
+    DEPOSIT_REFUND_STATUSES,
     ENFORCEMENT_BASIS_TYPES,
+    LABOR_PROCEDURES,
+    LABOR_REFUSAL_GROUNDS,
+    LABOR_ROLES,
+    LESSEE_TERMINATION_BASES,
     PLAINTIFF_CAPACITIES,
     PRIOR_INSTRUMENT_TYPES,
-)
-from utils.labor_security import LABOR_PROCEDURES, LABOR_REFUSAL_GROUNDS, LABOR_ROLES
-from utils.rental_security import (
-    DEPOSIT_REFUND_STATUSES,
-    LESSEE_TERMINATION_BASES,
+    RENTAL_LEASE_STATUSES,
+    RENTAL_PAYMENT_STATUSES,
     RENTAL_ROLES,
 )
 
