@@ -1,7 +1,8 @@
-"""Assemble a Windows ZIP with the notices and source for its LGPL libraries."""
+"""Assemble a Windows ZIP or staged directory with notices and LGPL sources."""
 
 import argparse
 import json
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -11,8 +12,12 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from PyInstaller.archive.readers import CArchiveReader
 
-from build_windows import APP_NAME, BUILD_RECORD, QT_PYTHON_FILES, ROOT
-from build_windows import build_record, keep_distribution_file, sha256
+try:
+    from tools.build_windows import APP_NAME, BUILD_RECORD, QT_PYTHON_FILES, ROOT
+    from tools.build_windows import build_record, keep_distribution_file, sha256
+except ImportError:
+    from build_windows import APP_NAME, BUILD_RECORD, QT_PYTHON_FILES, ROOT
+    from build_windows import build_record, keep_distribution_file, sha256
 
 
 QT_VERSION = "6.12.0"
@@ -29,6 +34,7 @@ PYTHON_VERSION = "3.12.10"
 PYTHON_NOTICES = (
     "expat.txt", "mpdecimal.txt", "unicode-15.0.0-readme.txt", "unicode-license.txt", "xz.txt", "zlib.txt",
 )
+THIRD_PARTY_DISTRIBUTIONS = ("lxml", "python-docx", "typing_extensions", "pyinstaller")
 
 
 def inspect_bundle(application):
@@ -54,9 +60,10 @@ def inspect_bundle(application):
     return executable, record
 
 
-def add_qt_licenses(bundle, archive, name):
-    """Copy upstream license and attribution files alongside each source archive."""
+def _iter_qt_license_files(archive):
+    """Yield ``(relative_posix, content_bytes)`` and verify LGPLv3/GPLv3 presence."""
     found = set()
+    extracted = []
     with tarfile.open(archive, mode="r|xz") as upstream:
         for member in upstream:
             path = PurePosixPath(member.name)
@@ -72,18 +79,88 @@ def add_qt_licenses(bundle, archive, name):
                 continue
             found.add(path.name)
             with upstream.extractfile(member) as content:
-                bundle.writestr(f"{APP_NAME}/licenses/{name}/{PurePosixPath(*path.parts[1:])}", content.read())
+                extracted.append((PurePosixPath(*path.parts[1:]), content.read()))
     required = {"LGPL-3.0-only.txt", "GPL-3.0-only.txt"}
     if not required <= found:
         raise ValueError(f"Missing LGPLv3 or GPLv3 text in {archive.name}")
+    return extracted
 
 
-def package(application, sources, output):
-    executable, record = inspect_bundle(application)
+def add_qt_licenses(bundle, archive, name):
+    """Copy upstream license and attribution files into a release ZIP archive."""
+    for rel_path, data in _iter_qt_license_files(archive):
+        bundle.writestr(f"{APP_NAME}/licenses/{name}/{rel_path.as_posix()}", data)
+
+
+def extract_qt_licenses_to_dir(archive, dest_root):
+    """Extract upstream Qt license and attribution files into *dest_root*."""
+    for rel_path, data in _iter_qt_license_files(archive):
+        target = dest_root.joinpath(*rel_path.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+
+def _verify_sources(sources):
     for name, expected in SOURCES.items():
         path = sources / name
         if sha256(path) != expected:
             raise ValueError(f"Source SHA-256 mismatch: {path}")
+
+
+def _copy_file(src, dst):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+
+
+def stage_distribution(application, sources, target_dir):
+    """Populate *target_dir* with the verified app, notices, licenses, and LGPL sources."""
+    executable, record = inspect_bundle(application)
+    _verify_sources(sources)
+
+    target_dir = Path(target_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    _copy_file(executable, target_dir / executable.name)
+    for name in record["files"]:
+        _copy_file(application / "_internal" / name, target_dir / "_internal" / name)
+    _copy_file(application / BUILD_RECORD, target_dir / BUILD_RECORD)
+    _copy_file(ROOT / "LICENSE", target_dir / "LICENSE")
+    _copy_file(ROOT / "docs" / "windows-distribution.md", target_dir / "THIRD_PARTY_NOTICES.md")
+
+    python_license = Path(sys.base_prefix) / "LICENSE.txt"
+    _copy_file(python_license, target_dir / "licenses" / "Python" / "LICENSE.txt")
+    python_notices = ROOT / "docs" / "third-party" / f"python-{PYTHON_VERSION}"
+    for name in PYTHON_NOTICES:
+        _copy_file(python_notices / name, target_dir / "licenses" / "Python" / name)
+
+    for name in THIRD_PARTY_DISTRIBUTIONS:
+        installed = distribution(name)
+        texts = [path for path in installed.files or () if "licenses" in path.parts]
+        if not texts:
+            raise ValueError(f"Missing upstream license files for {name}")
+        for path in texts:
+            _copy_file(installed.locate_file(path), target_dir / "licenses" / name / path.name)
+
+    for name in SOURCES:
+        component = "QtBase" if name.startswith("qtbase-") else "Qt-for-Python"
+        extract_qt_licenses_to_dir(sources / name, target_dir / "licenses" / component)
+        _copy_file(sources / name, target_dir / "sources" / name)
+
+    return executable, record
+
+
+def write_sha256_file(artifact_path):
+    """Write `<lowercase_sha256>  <basename>\\n` (UTF-8 without BOM) beside *artifact_path*."""
+    artifact_path = Path(artifact_path)
+    digest = sha256(artifact_path).lower()
+    sha_path = Path(f"{artifact_path}.sha256")
+    sha_path.write_bytes(f"{digest}  {artifact_path.name}\n".encode("utf-8"))
+    return sha_path, digest
+
+
+def package(application, sources, output):
+    executable, record = inspect_bundle(application)
+    _verify_sources(sources)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
@@ -103,7 +180,7 @@ def package(application, sources, output):
             python_notices = ROOT / "docs" / "third-party" / f"python-{PYTHON_VERSION}"
             for name in PYTHON_NOTICES:
                 bundle.write(python_notices / name, f"{APP_NAME}/licenses/Python/{name}")
-            for name in ("lxml", "python-docx", "typing_extensions", "pyinstaller"):
+            for name in THIRD_PARTY_DISTRIBUTIONS:
                 installed = distribution(name)
                 texts = [path for path in installed.files or () if "licenses" in path.parts]
                 if not texts:

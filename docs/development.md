@@ -83,6 +83,20 @@ python tools/package_windows_release.py --sources build/windows-distribution-sou
 
 公开预览版以 GitHub 预发布方式提供。对最终 ZIP 运行 `Get-FileHash -Algorithm SHA256`，将结果与 ZIP 一并发布，并在发布说明中注明当前 EXE 未签名。正式推广或向单位交付时启用受信任签名。 [发布路线](desktop-product-positioning-plan.md#公开发布准备)
 
+### 构建 Windows 安装程序（Inno Setup）
+
+如需面向非技术用户提供标准安装引导、开始菜单／桌面快捷方式及「应用和功能」卸载入口，可使用项目提供的 [installer/civil_filing_assistant.iss](../installer/civil_filing_assistant.iss) 与 [tools/build_windows_installer.py](../tools/build_windows_installer.py) 构建安装包：
+
+1. 安装 **Inno Setup 6**（例如在 PowerShell 中执行 `winget install --id JRSoftware.InnoSetup --exact`）。
+2. 先确保已完成 `build.bat`（或 `tools/build_windows.py`），并将两份 Qt `6.12.0` 上游源码归档置于 `build/windows-distribution-sources/`。
+3. 执行构建命令（默认输出到 `dist/installer/`，并同步生成 `.sha256` 校验文件）：
+
+```powershell
+python tools/build_windows_installer.py --sources build/windows-distribution-sources --version 0.4.0-preview.1 --output-dir dist/installer
+```
+
+安装程序复用 `stage_distribution` 校验机制，随包写入 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/` 与 Qt `6.12.0` LGPL 源码归档；默认以当前用户权限安装且支持覆写 Qt 库，**卸载程序绝不会删除用户保存的 `.cfdraft` 草稿、已导出的 Word 文书或 `%USERPROFILE%\.civil_filing_assistant\preferences.json`**。如需签名，先使用 `tools/sign_windows_release.ps1` 对构建目录中的 `民事立案文书助手.exe` 签名后再编译安装程序，最后再对最终生成的 `Setup.exe` 签名。
+
 ### 为 Windows 发布产物签名
 
 在发布机准备 Windows SDK SignTool、当前用户个人证书存储中的代码签名证书及其可用私钥，以及 HTTPS RFC 3161 时间戳服务。在项目根目录运行下面的命令，替换证书指纹和服务地址。
@@ -136,7 +150,8 @@ civil-filing-assistant/
 │   ├── rental_security.py      # 租赁合同角色与承租人/出租人准入
 │   └── security_check.py       # 进程内敏感字段尽力清理
 ├── tests/                      # pytest 测试套件
-├── tools/                      # 校验、签名与 EXE 冒烟脚本
+├── installer/                  # Inno Setup Windows 安装脚本
+├── tools/                      # 校验、签名、打包与 EXE 冒烟脚本
 ├── docs/                       # 开发指南与法律模板治理
 ├── .github/workflows/ci.yml    # Windows CI
 ├── test_generator.py           # 文书冒烟测试

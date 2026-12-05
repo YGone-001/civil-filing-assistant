@@ -2,7 +2,7 @@
 
 Windows 桌面向导，帮助个人和基层法律服务人员填写案情、整理证据并生成可编辑的 Word 文书初稿。
 
-Windows x64 预览包和 SHA-256 校验文件见 [GitHub Releases](https://github.com/YGone-001/civil-filing-assistant/releases)。预览版 EXE 未签名，Windows 可能显示「未知发布者」。
+Windows x64 预览包（便携 ZIP／安装程序）和 SHA-256 校验文件见 [GitHub Releases](https://github.com/YGone-001/civil-filing-assistant/releases)。预览版 EXE 未签名，Windows 可能显示「未知发布者」。
 
 ## 从源码运行
 
