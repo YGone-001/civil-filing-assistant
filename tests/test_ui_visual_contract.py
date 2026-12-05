@@ -112,20 +112,36 @@ def test_supported_case_type_count_consistent_across_welcome_help_wizard_and_rea
 
     assert wizard.case_selection_page.case_combo.count() == len(SUPPORTED_CASE_TYPES)
 
-    readme_text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
-    matrix_match = re.search(
-        r"## 支持的案由与文书\s+(.*?)\n\n",
-        readme_text,
+    root = Path(__file__).resolve().parents[1]
+    zh_readme_text = (root / "README.zh.md").read_text(encoding="utf-8")
+    zh_matrix_match = re.search(
+        r"### 支持的案由与文书\s+(.*?)(?:\n\n|\Z)",
+        zh_readme_text,
         re.DOTALL,
     )
-    assert matrix_match is not None
-    matrix_lines = [
-        line for line in matrix_match.group(1).splitlines()
+    assert zh_matrix_match is not None
+    zh_matrix_lines = [
+        line for line in zh_matrix_match.group(1).splitlines()
         if line.startswith("| ") and not line.startswith("| 案由") and not line.startswith("| ---")
     ]
-    assert len(matrix_lines) == len(SUPPORTED_CASE_TYPES)
+    assert len(zh_matrix_lines) == len(SUPPORTED_CASE_TYPES)
     for name in expected_names:
-        assert name in matrix_match.group(1), name
+        assert name in zh_matrix_match.group(1), name
+
+    en_readme_text = (root / "README.md").read_text(encoding="utf-8")
+    en_matrix_match = re.search(
+        r"### Supported Case Types & Documents\s+(.*?)(?:\n\n|\Z)",
+        en_readme_text,
+        re.DOTALL,
+    )
+    assert en_matrix_match is not None
+    en_matrix_lines = [
+        line for line in en_matrix_match.group(1).splitlines()
+        if line.startswith("| ") and not line.startswith("| Case Type") and not line.startswith("| ---")
+    ]
+    assert len(en_matrix_lines) == len(SUPPORTED_CASE_TYPES)
+    for key in ("loan", "contract", "rental", "property", "labor", "divorce", "child_support"):
+        assert f"`{key}`" in en_matrix_match.group(1), key
 
 
 def test_evidence_table_presentation_settings(qapp):

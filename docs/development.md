@@ -1,6 +1,6 @@
 # 民事立案文书助手开发指南
 
-从源码启动应用的命令见 [README](../README.md#快速开始)。
+从源码启动应用的命令见 [中文 README](../README.zh.md#快速开始)（英文版见 [README.md](../README.md#quick-start)）。
 
 ## 架构
 
