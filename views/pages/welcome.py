@@ -74,8 +74,8 @@ class WelcomePage(_TitledPage):
         layout.addWidget(self.capability_label)
 
         privacy_note = QLabel(
-            "案件信息在本机处理。草稿以加密文件保存到您选择的位置，"
-            "应用不会主动上传案件信息。"
+            "案件信息在本机处理。草稿（.cfdraft）与可选的常用信息档案（常用当事人、委托代理人、常用法院）"
+            "均仅使用当前 Windows 用户密钥加密保存于本机，不联网、不同步云端，也支持一键删除全部常用档案。"
         )
         privacy_note.setObjectName(INFO_LABEL)
         privacy_note.setWordWrap(True)

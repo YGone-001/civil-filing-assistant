@@ -207,7 +207,7 @@ class DateLineEdit(QLineEdit):
 
 
 class DraftActionBar(QWidget):
-    """The 使用说明 / 保存草稿 / 打开草稿 actions shown under every wizard page.
+    """The 常用档案 / 使用说明 / 保存草稿 / 打开草稿 actions shown under every wizard page.
 
     The buttons live in the page's own content column rather than in
     ``QWizard``'s button box: a custom wizard button is owned by an internal
@@ -217,11 +217,13 @@ class DraftActionBar(QWidget):
     other control in this application.
 
     The bar carries no behaviour of its own; the wizard re-emits the draft
-    clicks as ``save_draft_requested`` / ``open_draft_requested`` and opens the
-    usage guide from ``help_requested``, so the presenter only has to listen to
-    one pair of signals no matter how many pages exist.
+    clicks as ``save_draft_requested`` / ``open_draft_requested``, opens local
+    encrypted profiles from ``profiles_requested``, and opens the usage guide
+    from ``help_requested``, so the presenter only has to listen to one set of
+    signals no matter how many pages exist.
     """
 
+    profiles_requested = Signal()
     help_requested = Signal()
 
     def __init__(self, parent=None):
@@ -242,6 +244,13 @@ class DraftActionBar(QWidget):
         self.open_button.setObjectName(SECONDARY_BUTTON)
         self.open_button.setAccessibleName("打开草稿")
         self.open_button.setAccessibleDescription("打开此前保存的本地草稿并继续填写")
+        self.profiles_button = QPushButton("常用档案")
+        self.profiles_button.setObjectName(SECONDARY_BUTTON)
+        self.profiles_button.setAccessibleName("常用档案")
+        self.profiles_button.setAccessibleDescription(
+            "管理本机加密保存的常用当事人、委托代理人与常用法院档案"
+        )
+        self.profiles_button.clicked.connect(self.profiles_requested.emit)
         self.help_button = QPushButton("使用说明")
         self.help_button.setObjectName(SECONDARY_BUTTON)
         self.help_button.setAccessibleName("使用说明")
@@ -250,6 +259,7 @@ class DraftActionBar(QWidget):
 
         layout.addWidget(self.save_button)
         layout.addWidget(self.open_button)
+        layout.addWidget(self.profiles_button)
         layout.addWidget(self.help_button)
         layout.addStretch(1)
 

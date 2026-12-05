@@ -121,6 +121,7 @@ __all__ = [
     "apply_draft",
     "capture_draft",
     "claim_page",
+    "fill_party_card",
     "has_meaningful_session",
     "page_id",
     "page_name",
@@ -386,7 +387,7 @@ def _apply_case_type(wizard, case_type):
     combo.setCurrentIndex(index)
 
 
-def _fill_party_card(widget, record):
+def fill_party_card(widget, record):
     widget["name"].setText(record["name"])
     widget["id"].setText(record["id_number"])
     widget["addr"].setText(record["address"])
@@ -411,6 +412,9 @@ def _fill_party_card(widget, record):
     # Checked last: toggling swaps the visible identity fields, and the values
     # above must already be in place when that happens.
     widget["is_company"].setChecked(bool(record["is_company"]))
+
+
+_fill_party_card = fill_party_card
 
 
 def _restore_side(page, kind, records):

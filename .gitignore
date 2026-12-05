@@ -44,6 +44,8 @@ Desktop.ini
 # key, so they are never portable between machines and never belong in Git.
 *.cfdraft
 .cfadraft-*
+*.cfprofiles
+.cfaprof-*
 
 # Local audit/quality reports (kept out of the repository per project policy)
 /reports/

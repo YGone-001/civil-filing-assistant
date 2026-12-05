@@ -33,10 +33,11 @@ def test_iss_script_has_utf8_bom_lgpl_parity_and_safe_uninstall():
     assert "desktopicon" in text
     assert "{uninstallexe}" in text
 
-    # Uninstall safety boundary: never delete user drafts, Word docs, or preferences
+    # Uninstall safety boundary: never delete user drafts, profiles, Word docs, or preferences
     lowered = text.lower()
     assert "[uninstalldelete]" not in lowered
     assert ".cfdraft" not in lowered
+    assert ".cfprofiles" not in lowered
     assert ".civil_filing_assistant" not in lowered
 
 

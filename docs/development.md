@@ -95,7 +95,7 @@ python tools/package_windows_release.py --sources build/windows-distribution-sou
 python tools/build_windows_installer.py --sources build/windows-distribution-sources --version 0.4.0-preview.1 --output-dir dist/installer
 ```
 
-安装程序复用 `stage_distribution` 校验机制，随包写入 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/` 与 Qt `6.12.0` LGPL 源码归档；默认以当前用户权限安装且支持覆写 Qt 库，**卸载程序绝不会删除用户保存的 `.cfdraft` 草稿、已导出的 Word 文书或 `%USERPROFILE%\.civil_filing_assistant\preferences.json`**。如需签名，先使用 `tools/sign_windows_release.ps1` 对构建目录中的 `民事立案文书助手.exe` 签名后再编译安装程序，最后再对最终生成的 `Setup.exe` 签名。
+安装程序复用 `stage_distribution` 校验机制，随包写入 `LICENSE`、`THIRD_PARTY_NOTICES.md`、`licenses/` 与 Qt `6.12.0` LGPL 源码归档；默认以当前用户权限安装且支持覆写 Qt 库，**卸载程序绝不会删除用户保存的 `.cfdraft` 草稿、已导出的 Word 文书、`%USERPROFILE%\.civil_filing_assistant\preferences.json` 或常用档案 `profiles.cfprofiles`**。如需签名，先使用 `tools/sign_windows_release.ps1` 对构建目录中的 `民事立案文书助手.exe` 签名后再编译安装程序，最后再对最终生成的 `Setup.exe` 签名。
 
 ### 为 Windows 发布产物签名
 
@@ -126,12 +126,14 @@ civil-filing-assistant/
 ├── drafts/
 │   ├── schema.py               # 草稿格式校验与迁移
 │   ├── storage.py              # 加密信封与原子写入
+│   ├── profiles.py             # 常用当事人/代理人/法院加密档案
 │   ├── windows_protection.py   # Windows DPAPI
-│   └── errors.py               # 草稿校验与保护异常
+│   └── errors.py               # 草稿与档案校验保护异常
 ├── views/
 │   ├── main_window.py          # 主向导、页面路由和演示填充
 │   ├── draft_io.py             # 草稿与控件的适配
 │   ├── dialogs.py              # 中文按钮和标准消息对话框
+│   ├── profile_dialog.py       # 常用信息档案管理弹窗
 │   ├── theme.py                # 界面样式
 │   ├── widgets.py              # 日期输入和步骤指示器等控件
 │   ├── facts_examples_dialog.py # 事实理由范例

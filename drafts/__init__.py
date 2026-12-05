@@ -42,6 +42,14 @@ from drafts.schema import (
     to_json_bytes,
     validate_document,
 )
+from drafts.profiles import (
+    PROFILE_EXTENSION,
+    ProfileStore,
+    default_profiles_path,
+    delete_all_profiles,
+    load_profiles,
+    save_profiles,
+)
 from drafts.storage import load_draft_file, save_draft_file
 
 #: Extension used by the save/open dialogs and the ignore rules.
@@ -71,15 +79,21 @@ __all__ = [
     "DraftFormatError",
     "DraftStorageError",
     "DraftValidationError",
+    "PROFILE_EXTENSION",
+    "ProfileStore",
     "ProtectionError",
     "ProtectionFailed",
     "ProtectionUnavailable",
     "SCHEMA_VERSION",
+    "default_profiles_path",
+    "delete_all_profiles",
     "from_json_bytes",
     "load_draft",
     "load_draft_file",
+    "load_profiles",
     "save_draft",
     "save_draft_file",
+    "save_profiles",
     "to_json_bytes",
     "validate_document",
 ]

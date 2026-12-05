@@ -265,6 +265,7 @@ class LawsuitWizard(QWizard):
         bar = DraftActionBar()
         bar.save_button.clicked.connect(self.save_draft_requested.emit)
         bar.open_button.clicked.connect(self.open_draft_requested.emit)
+        bar.profiles_requested.connect(self._show_profiles)
         bar.help_requested.connect(self._show_help)
         if isinstance(layout, QFormLayout):
             layout.addRow(bar)
@@ -272,6 +273,17 @@ class LawsuitWizard(QWizard):
             layout.addWidget(bar)
         self._draft_bars.append((page, bar))
         return bar
+
+    def _show_profiles(self):
+        """Open the local DPAPI-encrypted reusable profile manager dialog."""
+        from views.profile_dialog import ProfileManagerDialog
+
+        dialog = ProfileManagerDialog(
+            self,
+            self,
+            profiles_path=getattr(self, "_profiles_path", None),
+        )
+        dialog.exec()
 
     def _show_help(self):
         """Open the shared usage guide from any wizard page."""
