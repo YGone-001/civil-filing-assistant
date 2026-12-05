@@ -69,7 +69,7 @@ git diff --check
 powershell -ExecutionPolicy Bypass -File .\tools\exe_ui_smoke.ps1
 ```
 
-脚本在演示模式下检查默认借贷、部分还款、仲裁前与非终局裁决四条路径，还会运行打包自检，覆盖草稿保存与恢复、劳动程序九状态切换以及抚养费 v13 草稿与路由回放。生成的测试文件写入临时目录。Windows CI 的检查项见 [工作流](../.github/workflows/ci.yml)。
+脚本在演示模式下检查默认借贷、部分还款、仲裁前与非终局裁决四条路径，还会运行打包自检，覆盖草稿保存与恢复、劳动程序九状态切换以及抚养费草稿与路由回放。生成的测试文件写入临时目录。Windows CI 的检查项见 [工作流](../.github/workflows/ci.yml)。
 
 ### 组装 Windows 发布 ZIP
 

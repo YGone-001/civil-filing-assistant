@@ -80,7 +80,7 @@ def _labour_states():
 
 
 def _child_support_v13_roundtrip(path):
-    """Save a fictional child-support v13 draft, reload it and verify route replay."""
+    """Save a fictional child-support draft, reload it and verify route replay."""
     from utils.child_support_security import CAPACITY_MINOR, CLAIM_MODE_ARREARS
 
     wizard = LawsuitWizard()

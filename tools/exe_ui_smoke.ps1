@@ -333,13 +333,13 @@ function Invoke-PackagedSelfTest {
             throw "劳动九状态切换自检失败。"
         }
         if (-not $result.child_support.ok -or -not $result.child_support.route_to_evidence_ok) {
-            throw "抚养费 v13 草稿与路由自检失败。"
+            throw "抚养费草稿与路由自检失败。"
         }
 
         Write-Host "  草稿保存／恢复：PASS（剩余本金 $($result.draft.remaining_principal)，还款记录 $($result.draft.repayment_rows) 条）"
         Write-Host "  劳动九状态切换：PASS（$($result.labour.state_count)/9）"
-        Write-Host "  抚养费 v13 自检：PASS（schema v$($result.child_support.schema_version)，实付记录 $($result.child_support.payment_rows) 条，路由回放通过）"
-        Write-Host "PASS[packaged-self-test]：草稿、劳动九状态与抚养费 v13 自检通过。"
+        Write-Host "  抚养费草稿自检：PASS（schema v$($result.child_support.schema_version)，实付记录 $($result.child_support.payment_rows) 条，路由回放通过）"
+        Write-Host "PASS[packaged-self-test]：草稿、劳动九状态与抚养费草稿自检通过。"
         return 0
     } catch {
         Write-Host "FAIL[packaged-self-test]：$($_.Exception.Message)" -ForegroundColor Red
