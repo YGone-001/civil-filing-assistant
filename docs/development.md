@@ -118,6 +118,7 @@ civil-filing-assistant/
 ├── models/
 │   ├── case_model.py           # 当事人、法定代理人、证据与七类案件模型
 │   ├── calculations.py         # 金额、月份与日期计算
+│   ├── court_fee.py            # 《诉讼费用交纳办法》只读参考计算与分流提示
 │   └── validation.py           # 共享字段校验
 ├── presenters/
 │   ├── main_presenter.py       # 校验、导出门槛与批量导出
