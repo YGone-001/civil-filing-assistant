@@ -344,9 +344,13 @@ def _format_preservation_amount(raw_amount) -> str:
     return format_money(parsed)
 
 
+def _strip_trailing_punct(raw, chars="。；;，,") -> str:
+    return str(raw or "").strip().rstrip(chars).strip()
+
+
 def _guarantee_paragraph(config: PreservationApplication) -> str:
-    provider = str(config.guarantee_provider or "").strip()
-    detail = str(config.guarantee_detail or "").strip()
+    provider = _strip_trailing_punct(config.guarantee_provider)
+    detail = _strip_trailing_punct(config.guarantee_detail)
     mode = config.guarantee_mode
     if mode == PRESERVATION_GUARANTEE_INSURANCE:
         base = f"为保障本次财产保全依法实施，申请人拟通过{provider or '具备资质的保险机构'}投保诉讼财产保全责任保险并提交保单保函作为担保"
@@ -373,15 +377,15 @@ def _clues_paragraph(config: PreservationApplication) -> str:
         for idx, row in enumerate(config.clues or (), 1):
             c_type = str(row.get("clue_type", "") or "").strip()
             label = PRESERVATION_CLUE_TYPE_LABELS.get(c_type, c_type or "具体财产")
-            ident = str(row.get("identifier", "") or "").strip()
-            detail = str(row.get("detail", "") or "").strip()
+            ident = _strip_trailing_punct(row.get("identifier", ""))
+            detail = _strip_trailing_punct(row.get("detail", ""))
             entry = f"（{idx}）{label}：{ident}"
             if detail:
                 entry += f"（备注：{detail}）"
             lines.append(entry)
         return "\n\n".join(lines)
     if config.clues_mode == PRESERVATION_CLUES_NETWORK:
-        reason = str(config.network_inquiry_reason or "").strip()
+        reason = _strip_trailing_punct(config.network_inquiry_reason)
         return (
             "依据《最高人民法院关于人民法院办理财产保全案件若干问题的规定》第十一条规定，"
             f"因{reason}，申请人客观上暂无法掌握被申请人名下明确具体的财产线索，"
@@ -430,14 +434,14 @@ def build_preservation_document(model):
         + (f"价值人民币 {amount_str} 元范围内的" if amount_str else "相应范围内的")
         + "财产采取保全措施。"
     )
-    exceed = str(config.exceed_explanation or "").strip()
+    exceed = _strip_trailing_punct(config.exceed_explanation)
     if exceed:
         intro += f"关于申请保全金额构成说明：{exceed}。"
 
     fact_parts = [intro]
-    urgency = str(config.urgency_facts or "").strip()
+    urgency = _strip_trailing_punct(config.urgency_facts)
     if urgency:
-        fact_parts.append(f"保全必要性与事实理由：{urgency}")
+        fact_parts.append(f"保全必要性与事实理由：{urgency}。")
     guarantee_para = _guarantee_paragraph(config)
     if guarantee_para:
         fact_parts.append(guarantee_para)

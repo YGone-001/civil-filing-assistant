@@ -275,3 +275,17 @@ def test_labor_service_presenter_gate_docx_and_minimum_width_layout(qapp, tmp_pa
     assert "个人提供劳务者" in doc_text
     assert "室内木工清工" in doc_text
     assert "10500.00" in doc_text
+
+    # Trailing Chinese punctuation on user fields must not double up
+    punct_model = LaborServiceCaseModel()
+    punct_model.work_content = "室内木工清工"
+    punct_model.work_period = "2025年3月至4月"
+    punct_model.pay_standard = "每日350元。"
+    punct_model.unpaid_amount = "10500"
+    punct_model.has_settlement_doc = True
+    punct_model.has_partial_payment = False
+    punct_model.demand_record = "2025年5月多次微信催要未果。"
+    facts = punct_model.render_facts()
+    assert "。。" not in facts
+    assert "每日350元。" in facts
+    assert "2025年5月多次微信催要未果。" in facts

@@ -205,11 +205,11 @@ class LaborServiceCaseModel(CaseTemplate):
         content = str(self.work_content or "").strip()
         location = str(self.work_location or "").strip()
         period = str(self.work_period or "").strip()
-        standard = str(self.pay_standard or "").strip()
+        standard = str(self.pay_standard or "").strip().rstrip("。；;，,").strip()
         agreed_str = self._money_or_raw(self.agreed_total, "约定总报酬")
         unpaid_str = self._money_or_raw(self.unpaid_amount, "尚欠劳务报酬")
         settlement_date = str(self.settlement_date or "").strip()
-        demand = str(self.demand_record or "").strip()
+        demand = str(self.demand_record or "").strip().rstrip("。；;，,").strip()
 
         intro_parts = ["原告系个人提供劳务者，与被告之间形成个人劳务合同关系（非用人单位劳动关系）。"]
         if period and content:
@@ -246,7 +246,7 @@ class LaborServiceCaseModel(CaseTemplate):
                 for row in records:
                     item = f"{str(row.get('date', '')).strip()} 支付 {str(row.get('amount', '')).strip()} 元"
                     method = str(row.get("method", "") or "").strip()
-                    note = str(row.get("note", "") or "").strip()
+                    note = str(row.get("note", "") or "").strip().rstrip("。；;，,").strip()
                     if method:
                         item += f"（{method}）"
                     if note:

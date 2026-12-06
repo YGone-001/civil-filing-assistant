@@ -581,3 +581,28 @@ def test_v19_export_page_and_preservation_dialog_responsive_layout(qapp):
     finally:
         wizard.hide()
         wizard.deleteLater()
+
+
+def test_v19_trailing_punctuation_normalized_without_double_periods(qapp):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        wizard.export_page.set_preservation_data(
+            _valid_loan_preservation(
+                exceed_explanation="含截至起诉日暂计利息。",
+                guarantee_detail="提交保单保函。",
+                clues_mode=PRESERVATION_CLUES_NETWORK,
+                clues=[],
+                network_inquiry_reason="无法掌握对方银行开户行信息。",
+                urgency_facts="存在转移财产风险",
+            )
+        )
+        model = build_case_model(wizard)
+        text = build_preservation_text(model)
+        assert "。。" not in text
+        assert "。，" not in text
+        assert "。）。" not in text
+        assert "保全必要性与事实理由：存在转移财产风险。" in text
+    finally:
+        wizard.hide()
+        wizard.deleteLater()
