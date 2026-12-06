@@ -29,6 +29,7 @@ from views.wizard_pages import (
     LaborClaimPage,
     DivorceClaimPage,
     ChildSupportClaimPage,
+    LaborServiceClaimPage,
     EvidencePage,
     ExportPage,
 )
@@ -109,6 +110,7 @@ class LawsuitWizard(QWizard):
         self.PAGE_EVIDENCE = 9
         self.PAGE_EXPORT = 10
         self.PAGE_CHILD_SUPPORT_CLAIM = 11
+        self.PAGE_LABOR_SERVICE_CLAIM = 12
 
         # Add pages
         self.welcome_page = WelcomePage()
@@ -121,6 +123,7 @@ class LawsuitWizard(QWizard):
         self.labor_claim_page = LaborClaimPage()
         self.divorce_claim_page = DivorceClaimPage()
         self.child_support_claim_page = ChildSupportClaimPage()
+        self.labor_service_claim_page = LaborServiceClaimPage()
         self.evidence_page = EvidencePage()
         self.export_page = ExportPage()
 
@@ -135,6 +138,7 @@ class LawsuitWizard(QWizard):
         self.setPage(self.PAGE_LABOR_CLAIM, self.labor_claim_page)
         self.setPage(self.PAGE_DIVORCE_CLAIM, self.divorce_claim_page)
         self.setPage(self.PAGE_CHILD_SUPPORT_CLAIM, self.child_support_claim_page)
+        self.setPage(self.PAGE_LABOR_SERVICE_CLAIM, self.labor_service_claim_page)
         self.setPage(self.PAGE_EVIDENCE, self.evidence_page)
         self.setPage(self.PAGE_EXPORT, self.export_page)
 
@@ -150,6 +154,7 @@ class LawsuitWizard(QWizard):
             self.PAGE_LABOR_CLAIM: 3,
             self.PAGE_DIVORCE_CLAIM: 3,
             self.PAGE_CHILD_SUPPORT_CLAIM: 3,
+            self.PAGE_LABOR_SERVICE_CLAIM: 3,
             self.PAGE_EVIDENCE: 4,
             self.PAGE_EXPORT: 5,
         }
@@ -164,6 +169,7 @@ class LawsuitWizard(QWizard):
             (self.PAGE_LABOR_CLAIM, self.labor_claim_page),
             (self.PAGE_DIVORCE_CLAIM, self.divorce_claim_page),
             (self.PAGE_CHILD_SUPPORT_CLAIM, self.child_support_claim_page),
+            (self.PAGE_LABOR_SERVICE_CLAIM, self.labor_service_claim_page),
             (self.PAGE_EVIDENCE, self.evidence_page),
             (self.PAGE_EXPORT, self.export_page),
         ):
@@ -186,6 +192,7 @@ class LawsuitWizard(QWizard):
             self.labor_claim_page,
             self.divorce_claim_page,
             self.child_support_claim_page,
+            self.labor_service_claim_page,
             self.evidence_page,
             self.export_page,
         ):
@@ -362,6 +369,8 @@ class LawsuitWizard(QWizard):
                 return self.PAGE_DIVORCE_CLAIM
             elif case_type == "child_support":
                 return self.PAGE_CHILD_SUPPORT_CLAIM
+            elif case_type == "labor_service":
+                return self.PAGE_LABOR_SERVICE_CLAIM
             else:
                 return self.PAGE_LOAN_CLAIM
 
@@ -373,6 +382,7 @@ class LawsuitWizard(QWizard):
             self.PAGE_LABOR_CLAIM,
             self.PAGE_DIVORCE_CLAIM,
             self.PAGE_CHILD_SUPPORT_CLAIM,
+            self.PAGE_LABOR_SERVICE_CLAIM,
         ):
             return self.PAGE_EVIDENCE
 

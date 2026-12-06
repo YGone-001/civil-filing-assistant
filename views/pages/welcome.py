@@ -67,7 +67,7 @@ class WelcomePage(_TitledPage):
         # The seven supported case types, so first-time users know what the
         # wizard can produce before they commit to any entry work.
         self.capability_label = QLabel(
-            "支持七类常见案由：民间借贷 · 买卖合同 · 物业服务 · 劳动报酬 · 离婚析产 · 租赁合同 · 抚养费纠纷"
+            "支持八类常见案由：民间借贷 · 买卖合同 · 物业服务 · 劳动报酬 · 离婚析产 · 租赁合同 · 抚养费纠纷 · 劳务合同纠纷"
         )
         self.capability_label.setObjectName(PAGE_LEAD)
         self.capability_label.setWordWrap(True)

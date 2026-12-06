@@ -33,6 +33,14 @@ from models.child_support import ChildSupportCaseModel  # noqa: F401
 from models.constants import (  # noqa: F401
     AGENT_AUTHORITY_LIMIT,
     AGENT_TYPES,
+    LABOR_SERVICE_INTEREST_AGREED,
+    LABOR_SERVICE_INTEREST_LABELS,
+    LABOR_SERVICE_INTEREST_LPR,
+    LABOR_SERVICE_INTEREST_MODES,
+    LABOR_SERVICE_INTEREST_NONE,
+    LABOR_SERVICE_PAYMENT_KEYS,
+    LABOR_SERVICE_PAYMENT_TEXT_LIMITS,
+    MAX_LABOR_SERVICE_PAYMENTS,
     OPTIONAL_PARTY_FIELDS,
     RENTAL_LEASE_LABELS,
     RENTAL_LEASE_STATUSES,
@@ -47,6 +55,11 @@ from models.constants import (  # noqa: F401
 from models.contract import ContractCaseModel  # noqa: F401
 from models.divorce import DivorceCaseModel  # noqa: F401
 from models.labor import LaborCaseModel  # noqa: F401
+from models.labor_service import (  # noqa: F401
+    LaborServiceCaseModel,
+    labor_service_payment_issue,
+    summarize_labor_service_payments,
+)
 from models.loan import (  # noqa: F401
     LoanCaseModel,
     loan_disbursement_issue,

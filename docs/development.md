@@ -24,7 +24,7 @@ flowchart LR
 | [main.py](../main.py) | 初始化 Qt 并组装向导与 Presenter |
 | [views](../views) | 向导页面、字段校验、案由分支和文书预览 |
 | [presenters](../presenters) | 构建案件模型、编排导出以及保存和还原草稿 |
-| [models](../models) | 七类案件的请求与事实、金额计算和共享字段校验 |
+| [models](../models) | 八类案件的请求与事实、金额计算和共享字段校验 |
 | [drafts](../drafts) | 草稿迁移、格式校验、DPAPI 加密和原子写入 |
 | [utils](../utils) | Word 排版、批量导出、证据建议、程序提示和敏感字段清理 |
 
@@ -32,7 +32,7 @@ flowchart LR
 
 ## 草稿格式
 
-草稿使用 v17 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v16。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
+草稿使用 v18 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v17。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
 
 [views/draft_io.py](../views/draft_io.py) 在向导控件与草稿之间转换。[DraftPresenter](../presenters/draft_presenter.py) 编排快照、校验与还原。存储层在写盘前使用当前 Windows 用户的 DPAPI 加密，加密失败时保留当前填写内容。打开草稿时先在独立向导中还原并校验，成功后才替换当前窗口。
 
@@ -116,7 +116,9 @@ SignTool 未加入 PATH 时可用 `-SignToolPath` 指定完整路径。脚本先
 civil-filing-assistant/
 ├── main.py                     # 桌面应用入口
 ├── models/
-│   ├── case_model.py           # 当事人、法定代理人、证据与七类案件模型
+│   ├── case_model.py           # 当事人、法定代理人、证据与八类案件模型
+│   ├── labor_service.py        # 个人劳务合同纠纷模型与已付明细核对
+│   ├── labor_service_eligibility.py # 劳务合同纠纷准入门禁（LS0–LS6）
 │   ├── calculations.py         # 金额、月份与日期计算
 │   ├── court_fee.py            # 《诉讼费用交纳办法》只读参考计算与分流提示
 │   └── validation.py           # 共享字段校验
@@ -149,6 +151,7 @@ civil-filing-assistant/
 │   ├── evidence_library.py     # 证据建议
 │   ├── facts_examples.py       # 事实理由范例
 │   ├── labor_security.py       # 劳动争议程序状态与准入
+│   ├── labor_service_security.py # 个人劳务合同纠纷门禁导出
 │   ├── preferences.py          # 本地导出目录偏好持久化
 │   ├── rental_security.py      # 租赁合同角色与承租人/出租人准入
 │   └── security_check.py       # 进程内敏感字段尽力清理

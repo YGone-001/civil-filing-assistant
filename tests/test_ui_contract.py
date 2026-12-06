@@ -168,8 +168,8 @@ def _all_indicators(wizard):
 
 def test_step_indicators_count_matches_non_welcome_pages(qapp):
     wizard, _ = make_wizard()
-    # 11 non-welcome pages: case-selection, party, 7 claim pages, evidence, export.
-    assert len(_all_indicators(wizard)) == 11
+    # 12 non-welcome pages: case-selection, party, 8 claim pages, evidence, export.
+    assert len(_all_indicators(wizard)) == 12
 
 
 def test_step_indicators_show_not_started_on_welcome(qapp):
@@ -216,6 +216,8 @@ def test_step_indicators_update_through_full_navigation(qapp, case_type):
         wizard.loan_claim_page.repayment_no.setChecked(True)
     if case_type == "child_support":
         fill_case_facts(wizard, "child_support")
+    if case_type == "labor_service":
+        fill_case_facts(wizard, "labor_service")
 
     wizard.next()  # -> evidence (step 4)
     qapp.processEvents()

@@ -31,6 +31,7 @@ PAGE_OWNERS = {
     "LaborClaimPage": "views.pages.labor",
     "DivorceClaimPage": "views.pages.divorce",
     "ChildSupportClaimPage": "views.pages.child_support",
+    "LaborServiceClaimPage": "views.pages.labor_service",
     "EvidencePage": "views.pages.evidence",
     "ExportPage": "views.pages.export",
 }
@@ -48,6 +49,7 @@ PAGE_IDS = {
     "PAGE_EVIDENCE": 9,
     "PAGE_EXPORT": 10,
     "PAGE_CHILD_SUPPORT_CLAIM": 11,
+    "PAGE_LABOR_SERVICE_CLAIM": 12,
 }
 
 CLAIM_PAGE_ATTR = {
@@ -58,6 +60,7 @@ CLAIM_PAGE_ATTR = {
     "divorce": ("PAGE_DIVORCE_CLAIM", "divorce_claim_page"),
     "rental": ("PAGE_RENTAL_CLAIM", "rental_claim_page"),
     "child_support": ("PAGE_CHILD_SUPPORT_CLAIM", "child_support_claim_page"),
+    "labor_service": ("PAGE_LABOR_SERVICE_CLAIM", "labor_service_claim_page"),
 }
 
 
@@ -113,6 +116,7 @@ def test_pages_register_with_expected_ids_and_instances(qapp, case_type):
         "property": "PropertyClaimPage", "labor": "LaborClaimPage",
         "divorce": "DivorceClaimPage", "rental": "RentalClaimPage",
         "child_support": "ChildSupportClaimPage",
+        "labor_service": "LaborServiceClaimPage",
     }[case_type]
     assert type(page) is getattr(facade, owner_name)
 
@@ -164,6 +168,7 @@ def _claim_page_has_values(wizard, case_type):
         "divorce": ("marriage_date", "child_name"),
         "rental": ("property_address", "arrears_amount"),
         "child_support": ("divorce_reg_date", "confirmed_balance"),
+        "labor_service": ("work_content", "unpaid_amount"),
     }[case_type]
     return all(getattr(page, name).text().strip() for name in probe)
 

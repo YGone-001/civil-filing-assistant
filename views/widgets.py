@@ -42,6 +42,7 @@ CASE_TYPE_LABELS = {
     "divorce": "离婚纠纷",
     "rental": "租赁合同纠纷",
     "child_support": "抚养费纠纷",
+    "labor_service": "劳务合同纠纷",
 }
 
 

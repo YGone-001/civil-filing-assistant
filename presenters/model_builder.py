@@ -16,6 +16,7 @@ from models.case_model import (
     DivorceCaseModel,
     EvidenceItem,
     LaborCaseModel,
+    LaborServiceCaseModel,
     LoanCaseModel,
     PartyInfo,
     PropertyCaseModel,
@@ -37,6 +38,7 @@ _MODEL_BY_CASE_TYPE = {
     "divorce": DivorceCaseModel,
     "rental": RentalCaseModel,
     "child_support": ChildSupportCaseModel,
+    "labor_service": LaborServiceCaseModel,
 }
 
 # Single supported-case registry shared by model building, wizard routing and
@@ -144,6 +146,7 @@ _CLAIM_PAGE_ATTR = {
     "divorce": "divorce_claim_page",
     "rental": "rental_claim_page",
     "child_support": "child_support_claim_page",
+    "labor_service": "labor_service_claim_page",
 }
 
 
@@ -246,11 +249,16 @@ def _fill_child_support_custom(_view, page, model):
         model.statutory_representatives = []
 
 
+def _fill_labor_service_custom(_view, page, model):
+    model.payment_records = page.get_payment_rows()
+
+
 _CUSTOM_FILLERS = {
     "loan": _fill_loan_custom,
     "contract": _fill_contract_custom,
     "rental": _fill_rental_custom,
     "child_support": _fill_child_support_custom,
+    "labor_service": _fill_labor_service_custom,
 }
 
 

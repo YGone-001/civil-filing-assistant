@@ -55,6 +55,7 @@ PAGE_ATTR_BY_NAME = {
     "divorce_claim": "PAGE_DIVORCE_CLAIM",
     "rental_claim": "PAGE_RENTAL_CLAIM",
     "child_support_claim": "PAGE_CHILD_SUPPORT_CLAIM",
+    "labor_service_claim": "PAGE_LABOR_SERVICE_CLAIM",
     "evidence": "PAGE_EVIDENCE",
     "export": "PAGE_EXPORT",
 }
@@ -68,6 +69,7 @@ CLAIM_PAGE_ATTR_BY_CASE = {
     "divorce": "divorce_claim_page",
     "rental": "rental_claim_page",
     "child_support": "child_support_claim_page",
+    "labor_service": "labor_service_claim_page",
 }
 
 #: Initial field/flag values are owned by :mod:`models.field_registry`
@@ -355,6 +357,9 @@ def capture_draft(wizard, resume_page=None):
     support_payments = (
         page.get_payment_rows() if case_type == "child_support" else []
     )
+    labor_service_payments = (
+        page.get_payment_rows() if case_type == "labor_service" else []
+    )
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -369,6 +374,7 @@ def capture_draft(wizard, resume_page=None):
         "rental_obligations": rental_rows if any(any(row.values()) for row in rental_rows) else [],
         "statutory_representatives": statutory_reps,
         "support_payments": support_payments,
+        "labor_service_payments": labor_service_payments,
         "resume_page": resume_page or page_name(wizard),
         "agent": wizard.party_page.get_agent_data(),
     }
@@ -601,6 +607,8 @@ def apply_draft(wizard, document):
     if document.case_type == "child_support":
         page.set_statutory_rep_data(document.statutory_representatives)
         page.set_payment_rows(document.support_payments)
+    if document.case_type == "labor_service":
+        page.set_payment_rows(document.labor_service_payments)
 
     wizard.evidence_page.restore_evidence(
         document.case_type, document.evidence_state, document.evidence_rows

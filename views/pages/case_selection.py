@@ -28,6 +28,7 @@ class CaseSelectionPage(_TitledPage):
         "divorce": "适用于离婚、子女抚养与财产分割等婚姻家庭纠纷。",
         "rental": "适用于出租人追租腾退，或承租人退押金、退预付租金及解约交房。",
         "child_support": "适用于离婚后1–5名未成年或高中在校成年子女追索、调增抚养费。",
+        "labor_service": "适用于个人提供劳务追索欠付劳务报酬（不含用人单位劳动关系）。",
     }
 
     # Single-character badges rendered in each selection card.
@@ -39,6 +40,7 @@ class CaseSelectionPage(_TitledPage):
         "divorce": "离",
         "rental": "租",
         "child_support": "抚",
+        "labor_service": "务",
     }
 
     def __init__(self):
@@ -65,6 +67,7 @@ class CaseSelectionPage(_TitledPage):
         self.case_combo.addItem("离婚纠纷", "divorce")
         self.case_combo.addItem("租赁合同纠纷", "rental")
         self.case_combo.addItem("抚养费纠纷", "child_support")
+        self.case_combo.addItem("劳务合同纠纷", "labor_service")
         self.case_combo.setVisible(False)
 
         # --- Card-style selector (two-column grid) ------------------------
@@ -82,6 +85,7 @@ class CaseSelectionPage(_TitledPage):
             ("divorce", "离婚纠纷"),
             ("rental", "租赁合同纠纷"),
             ("child_support", "抚养费纠纷"),
+            ("labor_service", "劳务合同纠纷"),
         ]
         for index, (key, label) in enumerate(cases):
             card = QPushButton()

@@ -31,6 +31,7 @@ from models.constants import (
     BUYER_CLAIM_TERMINATION,
     CLAIM_MODE_INCREASE,
     CONTRACT_ROLE_BUYER,
+    LABOR_SERVICE_INTEREST_NONE,
     LESSEE_CLAIM_DELIVERY,
     LESSEE_CLAIM_DEPOSIT,
     LESSEE_CLAIM_PREPAID,
@@ -43,6 +44,7 @@ from models.constants import (
 from models.contract import ContractCaseModel
 from models.divorce import DivorceCaseModel
 from models.labor import LaborCaseModel
+from models.labor_service import LaborServiceCaseModel
 from models.loan import LoanCaseModel
 from models.property import PropertyCaseModel
 from models.rental import RentalCaseModel
@@ -418,5 +420,14 @@ def build_court_fee_hint(model) -> CourtFeeHint:
     if isinstance(model, PropertyCaseModel):
         base, notes = _property_base_and_notes(model)
         return _build_progressive_hint(base, notes)
+
+    if isinstance(model, LaborServiceCaseModel):
+        base = _positive_or_none(model.unpaid_amount)
+        notes = []
+        if model.ls_interest_mode != LABOR_SERVICE_INTEREST_NONE:
+            notes.append("逾期付款利息（动态截至实际清偿日止部分，立案时可按暂计至起诉日合并试算）")
+        if model.extra_claims:
+            notes.append("“补充诉讼请求”中手工填写金额")
+        return _build_progressive_hint(base, tuple(notes))
 
     return _build_progressive_hint(None, ())

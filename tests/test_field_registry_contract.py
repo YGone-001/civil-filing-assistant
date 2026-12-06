@@ -13,6 +13,7 @@ from models.case_model import (
     ContractCaseModel,
     DivorceCaseModel,
     LaborCaseModel,
+    LaborServiceCaseModel,
     LoanCaseModel,
     PropertyCaseModel,
     RentalCaseModel,
@@ -36,6 +37,7 @@ MODEL_CLASSES = {
     "divorce": DivorceCaseModel,
     "rental": RentalCaseModel,
     "child_support": ChildSupportCaseModel,
+    "labor_service": LaborServiceCaseModel,
 }
 
 

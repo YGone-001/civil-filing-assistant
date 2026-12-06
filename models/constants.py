@@ -599,3 +599,30 @@ LOAN_GUARANTOR_KEYS = (
     "guarantee_date",
     "guarantee_scope",
 )
+
+# --------------------------------------------------------------------------- #
+# Personal labor-service dispute vocabularies (v18 / A7)
+# --------------------------------------------------------------------------- #
+
+LABOR_SERVICE_INTEREST_NONE = "none"
+LABOR_SERVICE_INTEREST_AGREED = "agreed_rate"
+LABOR_SERVICE_INTEREST_LPR = "lpr_from_filing"
+LABOR_SERVICE_INTEREST_MODES = (
+    LABOR_SERVICE_INTEREST_NONE,
+    LABOR_SERVICE_INTEREST_AGREED,
+    LABOR_SERVICE_INTEREST_LPR,
+)
+LABOR_SERVICE_INTEREST_LABELS = {
+    LABOR_SERVICE_INTEREST_NONE: "暂不主张逾期利息（默认，仅追索欠付劳务报酬）",
+    LABOR_SERVICE_INTEREST_LPR: "主张自起诉之日起至实际清偿之日止按同期 LPR 计算",
+    LABOR_SERVICE_INTEREST_AGREED: "主张按双方书面约定的逾期年利率及起算日计算",
+}
+
+MAX_LABOR_SERVICE_PAYMENTS = 50
+LABOR_SERVICE_PAYMENT_TEXT_LIMITS = {
+    "date": 20,
+    "amount": 40,
+    "method": 100,
+    "note": 500,
+}
+LABOR_SERVICE_PAYMENT_KEYS = tuple(LABOR_SERVICE_PAYMENT_TEXT_LIMITS)

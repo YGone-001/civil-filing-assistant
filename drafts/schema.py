@@ -71,15 +71,18 @@ from models.constants import (
     DISBURSEMENT_TEXT_LIMITS,
     GUARANTEE_PERIOD_MODES,
     GUARANTEE_TYPES,
+    LABOR_SERVICE_PAYMENT_KEYS,
+    LABOR_SERVICE_PAYMENT_TEXT_LIMITS,
     LOAN_GUARANTOR_KEYS,
     LOAN_GUARANTOR_TEXT_LIMITS,
     MAX_DISBURSEMENT_ROWS,
+    MAX_LABOR_SERVICE_PAYMENTS,
 )
 from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
 from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -96,6 +99,7 @@ RESUME_PAGES = (
     "divorce_claim",
     "rental_claim",
     "child_support_claim",
+    "labor_service_claim",
     "evidence",
     "export",
 )
@@ -174,7 +178,8 @@ _DOCUMENT_KEYS_V9 = _DOCUMENT_KEYS_V8 + ("repayments",)
 _DOCUMENT_KEYS_V10 = _DOCUMENT_KEYS_V9 + ("rental_obligations",)
 _DOCUMENT_KEYS_V15 = _DOCUMENT_KEYS_V10 + ("statutory_representatives", "support_payments")
 _DOCUMENT_KEYS_V16 = _DOCUMENT_KEYS_V15 + ("loan_disbursements",)
-_DOCUMENT_KEYS = _DOCUMENT_KEYS_V16 + ("loan_guarantors",)
+_DOCUMENT_KEYS_V17 = _DOCUMENT_KEYS_V16 + ("loan_guarantors",)
+_DOCUMENT_KEYS = _DOCUMENT_KEYS_V17 + ("labor_service_payments",)
 
 #: Agent record contract: ``None`` (section never opened) or a complete
 #: record. An empty string for ``type`` means "no role stated".
@@ -232,6 +237,7 @@ class DraftDocument:
     support_payments: tuple = ()
     loan_disbursements: tuple = ()
     loan_guarantors: tuple = ()
+    labor_service_payments: tuple = ()
 
     def to_payload(self):
         """Return the wire representation (insertion ordered, no extra keys)."""
@@ -257,6 +263,7 @@ class DraftDocument:
                 dict(row) for row in self.statutory_representatives
             ],
             "support_payments": [dict(row) for row in self.support_payments],
+            "labor_service_payments": [dict(row) for row in self.labor_service_payments],
             "resume_page": self.resume_page,
             "agent": dict(self.agent) if self.agent is not None else None,
         }
@@ -576,6 +583,20 @@ def _validate_support_payments(case_type, value):
     )
 
 
+def _validate_labor_service_payments(case_type, value):
+    """Validate the optional personal labor-service partial payment ledger."""
+    return _validate_ledger_rows(
+        case_type,
+        value,
+        expected_case="labor_service",
+        field_name="labor_service_payments",
+        row_noun="已付记录",
+        row_limits=LABOR_SERVICE_PAYMENT_TEXT_LIMITS,
+        row_keys=LABOR_SERVICE_PAYMENT_KEYS,
+        max_rows=MAX_LABOR_SERVICE_PAYMENTS,
+    )
+
+
 def _validate_statutory_representatives(case_type, value, plaintiff_count):
     """Validate the optional statutory-representative list (max 1 record covering 1-5 minor plaintiffs)."""
     if not isinstance(value, list):
@@ -711,6 +732,8 @@ def _migrate(mapping):
         upgraded = _migrate_v15_to_v16(upgraded)
     if upgraded.get("schema_version") == 16:
         upgraded = _migrate_v16_to_v17(upgraded)
+    if upgraded.get("schema_version") == 17:
+        upgraded = _migrate_v17_to_v18(upgraded)
     return upgraded
 
 
@@ -1169,6 +1192,16 @@ def _migrate_v16_to_v17(mapping):
     return upgraded
 
 
+def _migrate_v17_to_v18(mapping):
+    """Version 17 -> 18 shape: personal labor-service payment ledger."""
+    upgraded = dict(mapping)
+    if "labor_service_payments" in upgraded:
+        raise DraftValidationError("草稿文档的字段集合不符合草稿格式。")
+    upgraded["labor_service_payments"] = []
+    upgraded["schema_version"] = 18
+    return upgraded
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -1199,6 +1232,8 @@ def validate_document(payload):
             expected_keys = _DOCUMENT_KEYS_V15
         elif version == 16:
             expected_keys = _DOCUMENT_KEYS_V16
+        elif version == 17:
+            expected_keys = _DOCUMENT_KEYS_V17
         else:
             expected_keys = _DOCUMENT_KEYS
         _require_exact_keys(mapping, expected_keys, "草稿文档")
@@ -1239,6 +1274,9 @@ def validate_document(payload):
     support_payments = _validate_support_payments(
         case_type, mapping["support_payments"]
     )
+    labor_service_payments = _validate_labor_service_payments(
+        case_type, mapping["labor_service_payments"]
+    )
 
     return DraftDocument(
         case_type=case_type,
@@ -1255,6 +1293,7 @@ def validate_document(payload):
         rental_obligations=rental_obligations,
         statutory_representatives=statutory_representatives,
         support_payments=support_payments,
+        labor_service_payments=labor_service_payments,
         resume_page=resume_page,
         agent=agent,
         schema_version=version,

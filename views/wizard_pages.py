@@ -32,6 +32,7 @@ from views.pages.divorce import DivorceClaimPage  # noqa: F401
 from views.pages.evidence import EvidencePage  # noqa: F401
 from views.pages.export import ExportPage, _PreviewDialog  # noqa: F401
 from views.pages.labor import LaborClaimPage  # noqa: F401
+from views.pages.labor_service import LaborServiceClaimPage  # noqa: F401
 from views.pages.loan import LoanClaimPage  # noqa: F401
 from views.pages.party import PartyPage  # noqa: F401
 from views.pages.property import PropertyClaimPage  # noqa: F401

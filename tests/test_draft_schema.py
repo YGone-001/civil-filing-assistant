@@ -43,6 +43,7 @@ def _blank_payload(case_type):
         "rental_obligations": [],
         "statutory_representatives": [],
         "support_payments": [],
+        "labor_service_payments": [],
         "resume_page": "welcome",
         "agent": None,
     }
@@ -73,6 +74,8 @@ def _loan_payload(**overrides):
         _strip_v16_fields(payload)
     elif payload["schema_version"] == 16:
         _strip_v17_fields(payload)
+    elif payload["schema_version"] == 17:
+        _strip_v18_fields(payload)
     return payload
 
 
@@ -101,6 +104,8 @@ def _rental_payload(**overrides):
         _strip_v16_fields(payload)
     elif payload["schema_version"] == 16:
         _strip_v17_fields(payload)
+    elif payload["schema_version"] == 17:
+        _strip_v18_fields(payload)
     return payload
 
 
@@ -123,6 +128,8 @@ def _child_support_payload(**overrides):
         _strip_v16_fields(payload)
     elif payload["schema_version"] == 16:
         _strip_v17_fields(payload)
+    elif payload["schema_version"] == 17:
+        _strip_v18_fields(payload)
     return payload
 
 
@@ -238,6 +245,11 @@ def _strip_v17_fields(payload):
     if payload.get("case_type") == "loan":
         for key in schema._LOAN_FLAGS_ADDED_IN_V17:
             payload["factual_flags"].pop(key, None)
+    return _strip_v18_fields(payload)
+
+
+def _strip_v18_fields(payload):
+    payload.pop("labor_service_payments", None)
     return payload
 
 

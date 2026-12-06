@@ -243,6 +243,41 @@ class MainPresenter:
                 )
                 return self.FINISH_VALIDATION_FAILED
 
+        if case_type == "labor_service":
+            from utils.labor_service_security import evaluate_labor_service_eligibility
+
+            plaintiff_is_company = any(
+                card["is_company"].isChecked()
+                for card in self.view.party_page.plaintiff_widgets
+            )
+            ls_eligibility = evaluate_labor_service_eligibility(
+                plaintiff_is_company=plaintiff_is_company,
+                is_not_labor_relation=model.is_not_labor_relation,
+                no_personal_injury=model.no_personal_injury,
+                no_construction_project=model.no_construction_project,
+                has_settlement_doc=model.has_settlement_doc,
+                has_partial_payment=model.has_partial_payment,
+                ls_interest_mode=model.ls_interest_mode,
+                work_content=model.work_content,
+                work_period=model.work_period,
+                pay_standard=model.pay_standard,
+                agreed_total=model.agreed_total,
+                unpaid_amount=model.unpaid_amount,
+                payment_records=model.payment_records,
+                interest_start_date=model.interest_start_date,
+                interest_rate=model.interest_rate,
+                court_name=model.court_name,
+                require_required_fields=True,
+                require_court=True,
+            )
+            if not ls_eligibility.eligible:
+                dialogs.warning(
+                    self.view,
+                    "尚不能生成起诉状",
+                    f"{ls_eligibility.reason}\n本次未导出任何文件。",
+                )
+                return self.FINISH_VALIDATION_FAILED
+
         if case_type == "labor":
             # Fail-closed procedural gate: the same evaluator the wizard page
             # uses decides whether this classification may produce a document

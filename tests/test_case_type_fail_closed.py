@@ -19,6 +19,7 @@ from models.case_model import (
     ContractCaseModel,
     DivorceCaseModel,
     LaborCaseModel,
+    LaborServiceCaseModel,
     LoanCaseModel,
     PropertyCaseModel,
     RentalCaseModel,
@@ -97,12 +98,21 @@ def _fake_view(case_type):
             get_payment_rows=lambda: [],
             get_statutory_rep_data=lambda **kwargs: [],
         ),
+        labor_service_claim_page=SimpleNamespace(
+            get_is_not_labor_relation=lambda: None,
+            get_no_personal_injury=lambda: None,
+            get_no_construction_project=lambda: None,
+            get_has_settlement_doc=lambda: None,
+            get_has_partial_payment=lambda: None,
+            get_ls_interest_mode=lambda: "none",
+            get_payment_rows=lambda: [],
+        ),
     )
 
 
-def test_supported_registry_matches_seven_case_types():
+def test_supported_registry_matches_eight_case_types():
     assert SUPPORTED_CASE_TYPES == frozenset(
-        {"loan", "contract", "property", "labor", "divorce", "rental", "child_support"}
+        {"loan", "contract", "property", "labor", "divorce", "rental", "child_support", "labor_service"}
     )
 
 
@@ -116,6 +126,7 @@ def test_supported_registry_matches_seven_case_types():
         ("divorce", DivorceCaseModel),
         ("rental", RentalCaseModel),
         ("child_support", ChildSupportCaseModel),
+        ("labor_service", LaborServiceCaseModel),
     ],
 )
 def test_valid_case_types_build_their_own_model(case_type, cls):
@@ -136,8 +147,8 @@ def test_unknown_case_type_fails_closed_in_model_builder(bad):
 INVALID_CASE_TYPES = [None, "", "unknown", "LOAN", " loan", 123, ["loan"], {"type": "loan"}]
 
 
-def test_supported_case_type_validator_accepts_exactly_seven_identifiers():
-    for valid in ("loan", "contract", "property", "labor", "divorce", "rental", "child_support"):
+def test_supported_case_type_validator_accepts_exactly_eight_identifiers():
+    for valid in ("loan", "contract", "property", "labor", "divorce", "rental", "child_support", "labor_service"):
         assert is_supported_case_type(valid) is True
 
 

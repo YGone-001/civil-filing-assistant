@@ -39,7 +39,8 @@ def test_default_size_respects_available_geometry(qapp):
 
 
 @pytest.mark.parametrize(
-    "case_type", ["loan", "contract", "property", "labor", "divorce", "rental", "child_support"]
+    "case_type",
+    ["loan", "contract", "property", "labor", "divorce", "rental", "child_support", "labor_service"],
 )
 def test_claim_pages_need_no_horizontal_scroll_at_minimum_width(qapp, case_type):
     """At the minimum window size the claim forms must still fit horizontally.
@@ -54,7 +55,7 @@ def test_claim_pages_need_no_horizontal_scroll_at_minimum_width(qapp, case_type)
         "loan": "PAGE_LOAN_CLAIM", "contract": "PAGE_CONTRACT_CLAIM",
         "property": "PAGE_PROPERTY_CLAIM", "labor": "PAGE_LABOR_CLAIM",
         "divorce": "PAGE_DIVORCE_CLAIM", "rental": "PAGE_RENTAL_CLAIM",
-        "child_support": "PAGE_CHILD_SUPPORT_CLAIM",
+        "child_support": "PAGE_CHILD_SUPPORT_CLAIM", "labor_service": "PAGE_LABOR_SERVICE_CLAIM",
     }[case_type]
     wizard.setCurrentId(getattr(wizard, page_id))
     qapp.processEvents()
@@ -62,7 +63,7 @@ def test_claim_pages_need_no_horizontal_scroll_at_minimum_width(qapp, case_type)
         "loan": "loan_claim_page", "contract": "contract_claim_page",
         "property": "property_claim_page", "labor": "labor_claim_page",
         "divorce": "divorce_claim_page", "rental": "rental_claim_page",
-        "child_support": "child_support_claim_page",
+        "child_support": "child_support_claim_page", "labor_service": "labor_service_claim_page",
     }[case_type])
     areas = page.findChildren(QScrollArea)
     assert areas, "claim pages wrap their content in a scroll area"

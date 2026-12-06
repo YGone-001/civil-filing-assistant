@@ -17,6 +17,7 @@ CASE_INDEX = {
     "divorce": 4,
     "rental": 5,
     "child_support": 6,
+    "labor_service": 7,
 }
 CASE_TYPES = tuple(CASE_INDEX)
 
@@ -28,6 +29,7 @@ CASE_LABELS = {
     "divorce": "离婚纠纷",
     "rental": "租赁合同纠纷",
     "child_support": "抚养费纠纷",
+    "labor_service": "劳务合同纠纷",
 }
 
 
@@ -254,6 +256,21 @@ def fill_case_facts(wizard, case_type, confirm_flags=True):
         p.confirmed_balance.setText("44000")
         p.demand_record.setPlainText("2025年3月多次微信催要未果。")
         p.court_name.setText("北京市朝阳区人民法院")
+    elif case_type == "labor_service":
+        p = wizard.labor_service_claim_page
+        p.not_labor_yes.setChecked(True)
+        p.no_injury_yes.setChecked(True)
+        p.no_construction_yes.setChecked(True)
+        p.work_content.setText("室内木工清工")
+        p.work_location.setText("北京市示例区示例路9号")
+        p.work_period.setText("2025年3月1日至2025年4月30日")
+        p.pay_standard.setText("每日350元，按工期结算")
+        p.agreed_total.setText("10500")
+        p.unpaid_amount.setText("10500")
+        p.settlement_yes.setChecked(True)
+        p.settlement_date.setText("2025-05-02")
+        p.partial_no.setChecked(True)
+        p.court_name.setText("北京市朝阳区人民法院")
     return case_type
 
 
@@ -367,6 +384,18 @@ def fill_minimal_case(wizard, case_type, plaintiffs=None, defendants=None):
         p.agreed_payment_rule.setPlainText("每月支付抚养费2000元。")
         p.arrears_period.setText("2024年1月至2024年6月")
         p.confirmed_balance.setText("12000")
+        p.court_name.setText("示例人民法院")
+    elif case_type == "labor_service":
+        p = wizard.labor_service_claim_page
+        p.not_labor_yes.setChecked(True)
+        p.no_injury_yes.setChecked(True)
+        p.no_construction_yes.setChecked(True)
+        p.work_content.setText("仓库装卸")
+        p.work_period.setText("2025年3月")
+        p.pay_standard.setText("按日计酬300元")
+        p.unpaid_amount.setText("6000")
+        p.settlement_no.setChecked(True)
+        p.partial_no.setChecked(True)
         p.court_name.setText("示例人民法院")
     return wizard
 

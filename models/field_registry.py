@@ -24,6 +24,8 @@ from models.constants import (
     LABOR_PROCEDURES,
     LABOR_REFUSAL_GROUNDS,
     LABOR_ROLES,
+    LABOR_SERVICE_INTEREST_MODES,
+    LABOR_SERVICE_INTEREST_NONE,
     LABOR_SEVERANCE_BASES,
     LABOR_TERMINATION_CLAIMS,
     LESSEE_TERMINATION_BASES,
@@ -42,7 +44,7 @@ TEXT_LIMIT = 2000
 LONG_TEXT_LIMIT = 8000
 NUMERIC_LIMIT = 40
 
-CASE_TYPES = ("loan", "contract", "property", "labor", "divorce", "rental", "child_support")
+CASE_TYPES = ("loan", "contract", "property", "labor", "divorce", "rental", "child_support", "labor_service")
 
 CLAIM_PAGE_NAMES_BY_CASE = {
     "loan": "loan_claim",
@@ -52,6 +54,7 @@ CLAIM_PAGE_NAMES_BY_CASE = {
     "divorce": "divorce_claim",
     "rental": "rental_claim",
     "child_support": "child_support_claim",
+    "labor_service": "labor_service_claim",
 }
 
 #: Registered field prefix used by each claim page's supplement section.
@@ -63,6 +66,7 @@ EXTRA_FIELD_PREFIX = {
     "divorce": "d",
     "rental": "r",
     "child_support": "cs",
+    "labor_service": "ls",
 }
 
 
@@ -260,6 +264,21 @@ TEXT_FIELDS = {
         ("cs_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False, None),
         ("cs_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False, None),
         ("cs_court_name", "court_name", TEXT_LIMIT, False, "court_name"),
+    )),
+    "labor_service": _field_specs((
+        ("ls_work_content", "work_content", TEXT_LIMIT, False, "work_content"),
+        ("ls_work_location", "work_location", TEXT_LIMIT, False, "work_location"),
+        ("ls_work_period", "work_period", TEXT_LIMIT, False, "work_period"),
+        ("ls_pay_standard", "pay_standard", TEXT_LIMIT, False, "pay_standard"),
+        ("ls_agreed_total", "agreed_total", NUMERIC_LIMIT, True, "agreed_total"),
+        ("ls_unpaid_amount", "unpaid_amount", NUMERIC_LIMIT, True, "unpaid_amount"),
+        ("ls_settlement_date", "settlement_date", TEXT_LIMIT, False, "settlement_date"),
+        ("ls_demand_record", "demand_record", LONG_TEXT_LIMIT, False, "demand_record"),
+        ("ls_interest_start_date", "interest_start_date", TEXT_LIMIT, False, "interest_start_date"),
+        ("ls_interest_rate", "interest_rate", NUMERIC_LIMIT, True, "interest_rate"),
+        ("ls_extra_claims", "extra_claims", LONG_TEXT_LIMIT, False, None),
+        ("ls_extra_facts", "extra_facts", LONG_TEXT_LIMIT, False, None),
+        ("ls_court_name", "court_name", TEXT_LIMIT, False, "court_name"),
     )),
 }
 
@@ -617,6 +636,60 @@ FLAG_SPECS = {
             error_label="原抚养费标准依据",
         ),
     ),
+    "labor_service": (
+        FlagSpec(
+            name="is_not_labor_relation",
+            kind="tri_state",
+            control="tri_state_radios",
+            getter="get_is_not_labor_relation",
+            control_attrs=("not_labor_yes", "not_labor_no", "not_labor_unknown"),
+            model_attr="is_not_labor_relation",
+        ),
+        FlagSpec(
+            name="no_personal_injury",
+            kind="tri_state",
+            control="tri_state_radios",
+            getter="get_no_personal_injury",
+            control_attrs=("no_injury_yes", "no_injury_no", "no_injury_unknown"),
+            model_attr="no_personal_injury",
+        ),
+        FlagSpec(
+            name="no_construction_project",
+            kind="tri_state",
+            control="tri_state_radios",
+            getter="get_no_construction_project",
+            control_attrs=("no_construction_yes", "no_construction_no", "no_construction_unknown"),
+            model_attr="no_construction_project",
+        ),
+        FlagSpec(
+            name="has_settlement_doc",
+            kind="tri_state",
+            control="tri_state_radios",
+            getter="get_has_settlement_doc",
+            control_attrs=("settlement_yes", "settlement_no", "settlement_unknown"),
+            model_attr="has_settlement_doc",
+        ),
+        FlagSpec(
+            name="has_partial_payment",
+            kind="tri_state",
+            control="tri_state_radios",
+            getter="get_has_partial_payment",
+            control_attrs=("partial_yes", "partial_no", "partial_unknown"),
+            model_attr="has_partial_payment",
+        ),
+        FlagSpec(
+            name="ls_interest_mode",
+            kind="string",
+            control="combo",
+            getter="get_ls_interest_mode",
+            control_attrs=("ls_interest_mode_combo",),
+            model_attr="ls_interest_mode",
+            initial=LABOR_SERVICE_INTEREST_NONE,
+            model_default=LABOR_SERVICE_INTEREST_NONE,
+            allowed_values=LABOR_SERVICE_INTEREST_MODES,
+            error_label="逾期利息主张方式",
+        ),
+    ),
 }
 
 # Derived tables so schema, draft_io, model_builder and wipe_memory cannot drift.
@@ -670,6 +743,7 @@ EXTRA_WIPE_MODEL_ATTRS = (
     "buyer_claims",
     "increase_grounds",
     "support_payments",
+    "payment_records",
     "statutory_representatives",
     "extra_claims",
     "extra_facts",

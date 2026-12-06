@@ -16,6 +16,8 @@ from models import (
     divorce,
     labor,
     labor_eligibility,
+    labor_service,
+    labor_service_eligibility,
     loan,
     property as property_model,
     rental,
@@ -24,6 +26,7 @@ from utils import (
     child_support_security,
     contract_security,
     labor_security,
+    labor_service_security,
     loan_security,
     rental_security,
 )
@@ -82,6 +85,9 @@ def test_case_model_facade_reexports_identical_objects():
         "PropertyCaseModel": property_model.PropertyCaseModel,
         "DivorceCaseModel": divorce.DivorceCaseModel,
         "LaborCaseModel": labor.LaborCaseModel,
+        "LaborServiceCaseModel": labor_service.LaborServiceCaseModel,
+        "labor_service_payment_issue": labor_service.labor_service_payment_issue,
+        "summarize_labor_service_payments": labor_service.summarize_labor_service_payments,
         "ChildSupportCaseModel": child_support.ChildSupportCaseModel,
         "SERVICE_ADDRESS_SOURCES": constants.SERVICE_ADDRESS_SOURCES,
         "SERVICE_ADDRESS_SOURCE_LABELS": constants.SERVICE_ADDRESS_SOURCE_LABELS,
@@ -151,6 +157,13 @@ def test_utils_security_modules_reexport_canonical_model_constants_and_labor_eva
     assert loan_security.loan_guarantor_warnings is loan.loan_guarantor_warnings
     assert loan_security.loan_repayment_issue is loan.loan_repayment_issue
     assert loan_security.summarize_loan_disbursements is loan.summarize_loan_disbursements
+
+    assert labor_service_security.evaluate_labor_service_eligibility is labor_service_eligibility.evaluate_labor_service_eligibility
+    assert labor_service_security.LaborServiceEligibility is labor_service_eligibility.LaborServiceEligibility
+    assert labor_service_security.LABOR_SERVICE_INTEREST_MODES is constants.LABOR_SERVICE_INTEREST_MODES
+    assert labor_service_security.LABOR_SERVICE_PAYMENT_KEYS is constants.LABOR_SERVICE_PAYMENT_KEYS
+    assert labor_service_security.labor_service_payment_issue is labor_service.labor_service_payment_issue
+    assert labor_service_security.summarize_labor_service_payments is labor_service.summarize_labor_service_payments
 
 
 def test_case_model_facade_remains_compact():

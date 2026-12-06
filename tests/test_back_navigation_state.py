@@ -31,6 +31,7 @@ CLAIM_PAGE_ATTR = {
     "divorce": "divorce_claim_page",
     "rental": "rental_claim_page",
     "child_support": "child_support_claim_page",
+    "labor_service": "labor_service_claim_page",
 }
 
 CLAIM_PAGE_ID = {
@@ -41,6 +42,7 @@ CLAIM_PAGE_ID = {
     "divorce": "PAGE_DIVORCE_CLAIM",
     "rental": "PAGE_RENTAL_CLAIM",
     "child_support": "PAGE_CHILD_SUPPORT_CLAIM",
+    "labor_service": "PAGE_LABOR_SERVICE_CLAIM",
 }
 
 
@@ -89,6 +91,8 @@ ALL_FIELD_NAMES = {
     "child_support": ("divorce_reg_date", "agreement_date", "rep_name", "rep_relation",
                       "rep_qualification", "agreed_payment_rule", "arrears_period",
                       "confirmed_balance", "demand_record", "court_name"),
+    "labor_service": ("work_content", "work_location", "work_period", "pay_standard",
+                      "agreed_total", "unpaid_amount", "settlement_date", "court_name"),
 }
 
 

@@ -296,7 +296,7 @@ def test_profile_dialog_save_apply_parity_and_before_party_visit(qapp, tmp_path)
     wizard, _ = make_wizard()
     assert has_meaningful_session(wizard) is False
     # DraftActionBar exposes 常用档案 across wizard pages without dirtying session
-    assert wizard.welcome_page.parent() is None or len(wizard._draft_bars) == 12
+    assert wizard.welcome_page.parent() is None or len(wizard._draft_bars) == 13
     assert all(bar.profiles_button.text() == "常用档案" for _, bar in wizard._draft_bars)
 
     # Populate source wizard with company plaintiff, natural-person defendant (其他民族), agent, and court

@@ -79,8 +79,9 @@ def test_welcome_page_communicates_capabilities_and_hides_demo(qapp):
     wizard, _ = make_wizard()
     page = wizard.welcome_page
     labels = " ".join(child.text() for child in page.findChildren(type(page.demo_badge)))
-    assert "七类常见案由" in labels
+    assert "八类常见案由" in labels
     assert "抚养费纠纷" in labels
+    assert "劳务合同纠纷" in labels
     assert "六类" not in labels
     # Demo controls stay hidden in production mode.
     assert page.fill_btn.isHidden()
@@ -88,11 +89,11 @@ def test_welcome_page_communicates_capabilities_and_hides_demo(qapp):
 
 
 def test_supported_case_type_count_consistent_across_welcome_help_wizard_and_readme(qapp):
-    assert len(SUPPORTED_CASE_TYPES) == 7
+    assert len(SUPPORTED_CASE_TYPES) == 8
     wizard, _ = make_wizard()
 
     welcome_text = wizard.welcome_page.capability_label.text()
-    assert "七类常见案由" in welcome_text
+    assert "八类常见案由" in welcome_text
     assert "六类" not in welcome_text
 
     expected_names = (
@@ -103,12 +104,14 @@ def test_supported_case_type_count_consistent_across_welcome_help_wizard_and_rea
         "离婚",
         "租赁合同",
         "抚养费纠纷",
+        "劳务合同纠纷",
     )
     for name in expected_names:
         assert name in welcome_text, name
 
-    assert "七类案由" in HELP_HTML
+    assert "八类案由" in HELP_HTML
     assert "抚养费纠纷" in HELP_HTML
+    assert "劳务合同纠纷" in HELP_HTML
 
     assert wizard.case_selection_page.case_combo.count() == len(SUPPORTED_CASE_TYPES)
 
@@ -147,6 +150,7 @@ def test_every_page_renders_offscreen(qapp, case_type):
         "property": "property_claim_page", "labor": "labor_claim_page",
         "divorce": "divorce_claim_page", "rental": "rental_claim_page",
         "child_support": "child_support_claim_page",
+        "labor_service": "labor_service_claim_page",
     }[case_type])
     pixmap = page.grab()
     assert not pixmap.isNull()

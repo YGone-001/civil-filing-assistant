@@ -41,6 +41,7 @@ CLAIM_PAGE_ID = {
     "divorce": "PAGE_DIVORCE_CLAIM",
     "rental": "PAGE_RENTAL_CLAIM",
     "child_support": "PAGE_CHILD_SUPPORT_CLAIM",
+    "labor_service": "PAGE_LABOR_SERVICE_CLAIM",
 }
 
 

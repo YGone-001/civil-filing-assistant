@@ -403,7 +403,7 @@ def test_a5_guarantor_ui_fail_closed_layout_and_export_gate(
 
 
 def test_v17_dpapi_roundtrip_v16_migration_and_wipe(qapp, tmp_path):
-    assert SCHEMA_VERSION == 17
+    assert SCHEMA_VERSION >= 17
 
     wizard, _ = make_wizard()
     restored = None
@@ -411,7 +411,7 @@ def test_v17_dpapi_roundtrip_v16_migration_and_wipe(qapp, tmp_path):
         _populate_guarantor_wizard(wizard, complete_guarantor=True)
         payload = capture_draft(wizard, "evidence")
         document = schema.validate_document(payload)
-        assert document.schema_version == 17
+        assert document.schema_version == SCHEMA_VERSION
         assert document.factual_flags["loan_guarantor_mode"] == LOAN_GUARANTOR_PRESENT
         assert len(document.loan_guarantors) == 2
         assert document.loan_guarantors[0]["is_guarantor"] is False
@@ -467,7 +467,7 @@ def test_v17_dpapi_roundtrip_v16_migration_and_wipe(qapp, tmp_path):
         "agent": None,
     }
     upgraded = schema.validate_document(v16_payload)
-    assert upgraded.schema_version == 17
+    assert upgraded.schema_version == SCHEMA_VERSION
     assert upgraded.loan_guarantors == ()
     assert upgraded.factual_flags["loan_guarantor_mode"] is None
 
@@ -507,7 +507,7 @@ def test_v17_dpapi_roundtrip_v16_migration_and_wipe(qapp, tmp_path):
     with pytest.raises(DraftValidationError):
         schema.validate_document(bad_other)
 
-    # Unknown v18 must fail closed
-    bad_v18 = {**upgraded.to_payload(), "schema_version": 18}
+    # Unknown future version must fail closed
+    bad_future = {**upgraded.to_payload(), "schema_version": SCHEMA_VERSION + 1}
     with pytest.raises(DraftValidationError):
-        schema.validate_document(bad_v18)
+        schema.validate_document(bad_future)
