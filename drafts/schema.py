@@ -38,7 +38,7 @@ strict validation of the current version.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from drafts.errors import DraftFileTooLargeError, DraftValidationError
@@ -77,12 +77,21 @@ from models.constants import (
     LOAN_GUARANTOR_TEXT_LIMITS,
     MAX_DISBURSEMENT_ROWS,
     MAX_LABOR_SERVICE_PAYMENTS,
+    MAX_PRESERVATION_CLUES,
+    PRESERVATION_CLUES_MODES,
+    PRESERVATION_CLUE_KEYS,
+    PRESERVATION_CLUE_TEXT_LIMITS,
+    PRESERVATION_CLUE_TYPES,
+    PRESERVATION_GUARANTEE_MODES,
+    PRESERVATION_KEYS,
+    PRESERVATION_TEXT_LIMITS,
 )
+from models.preservation import default_preservation_dict
 from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
 from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -179,7 +188,8 @@ _DOCUMENT_KEYS_V10 = _DOCUMENT_KEYS_V9 + ("rental_obligations",)
 _DOCUMENT_KEYS_V15 = _DOCUMENT_KEYS_V10 + ("statutory_representatives", "support_payments")
 _DOCUMENT_KEYS_V16 = _DOCUMENT_KEYS_V15 + ("loan_disbursements",)
 _DOCUMENT_KEYS_V17 = _DOCUMENT_KEYS_V16 + ("loan_guarantors",)
-_DOCUMENT_KEYS = _DOCUMENT_KEYS_V17 + ("labor_service_payments",)
+_DOCUMENT_KEYS_V18 = _DOCUMENT_KEYS_V17 + ("labor_service_payments",)
+_DOCUMENT_KEYS = _DOCUMENT_KEYS_V18 + ("preservation",)
 
 #: Agent record contract: ``None`` (section never opened) or a complete
 #: record. An empty string for ``type`` means "no role stated".
@@ -238,9 +248,13 @@ class DraftDocument:
     loan_disbursements: tuple = ()
     loan_guarantors: tuple = ()
     labor_service_payments: tuple = ()
+    preservation: dict = field(default_factory=default_preservation_dict)
 
     def to_payload(self):
         """Return the wire representation (insertion ordered, no extra keys)."""
+        pres = dict(self.preservation or default_preservation_dict())
+        pres["clues"] = [dict(row) for row in pres.get("clues", [])]
+        pres["target_defendant_indices"] = list(pres.get("target_defendant_indices", []))
         return {
             "schema_version": self.schema_version,
             "case_type": self.case_type,
@@ -264,6 +278,7 @@ class DraftDocument:
             ],
             "support_payments": [dict(row) for row in self.support_payments],
             "labor_service_payments": [dict(row) for row in self.labor_service_payments],
+            "preservation": pres,
             "resume_page": self.resume_page,
             "agent": dict(self.agent) if self.agent is not None else None,
         }
@@ -650,6 +665,100 @@ def _validate_statutory_representatives(case_type, value, plaintiff_count):
     return tuple(validated)
 
 
+def _validate_preservation(value, defendant_count):
+    mapping = _require_mapping(value, "preservation")
+    _require_exact_keys(mapping, PRESERVATION_KEYS, "preservation")
+
+    enabled = mapping["enabled"]
+    if not isinstance(enabled, bool):
+        raise DraftValidationError("preservation.enabled 必须是布尔值。")
+
+    amount = _require_text(
+        mapping["amount"], "preservation.amount", PRESERVATION_TEXT_LIMITS["amount"]
+    )
+    _require_numeric(amount, "preservation.amount")
+
+    validated = {
+        "enabled": enabled,
+        "amount": amount,
+    }
+    for key in (
+        "exceed_explanation",
+        "guarantee_provider",
+        "guarantee_detail",
+        "network_inquiry_reason",
+        "urgency_facts",
+    ):
+        validated[key] = _require_text(
+            mapping[key], f"preservation.{key}", PRESERVATION_TEXT_LIMITS[key]
+        )
+
+    guarantee_mode = mapping["guarantee_mode"]
+    if guarantee_mode is not None and (
+        not isinstance(guarantee_mode, str) or guarantee_mode not in PRESERVATION_GUARANTEE_MODES
+    ):
+        raise DraftValidationError("preservation.guarantee_mode 不在受支持范围内。")
+    validated["guarantee_mode"] = guarantee_mode
+
+    clues_mode = mapping["clues_mode"]
+    if clues_mode is not None and (
+        not isinstance(clues_mode, str) or clues_mode not in PRESERVATION_CLUES_MODES
+    ):
+        raise DraftValidationError("preservation.clues_mode 不在受支持范围内。")
+    validated["clues_mode"] = clues_mode
+
+    raw_clues = mapping["clues"]
+    if not isinstance(raw_clues, list):
+        raise DraftValidationError("preservation.clues 必须是数组。")
+    if len(raw_clues) > MAX_PRESERVATION_CLUES:
+        raise DraftValidationError("preservation.clues 超出允许的最大条数。")
+    clues = []
+    for raw_row in raw_clues:
+        row_map = _require_mapping(raw_row, "preservation.clues 行")
+        _require_exact_keys(row_map, PRESERVATION_CLUE_KEYS, "preservation.clues 行")
+        clue_type = _require_text(
+            row_map["clue_type"],
+            "preservation.clues.clue_type",
+            PRESERVATION_CLUE_TEXT_LIMITS["clue_type"],
+        )
+        if clue_type != "" and clue_type not in PRESERVATION_CLUE_TYPES:
+            raise DraftValidationError("preservation.clues.clue_type 不在受支持范围内。")
+        identifier = _require_text(
+            row_map["identifier"],
+            "preservation.clues.identifier",
+            PRESERVATION_CLUE_TEXT_LIMITS["identifier"],
+        )
+        detail = _require_text(
+            row_map["detail"],
+            "preservation.clues.detail",
+            PRESERVATION_CLUE_TEXT_LIMITS["detail"],
+        )
+        clues.append({"clue_type": clue_type, "identifier": identifier, "detail": detail})
+    validated["clues"] = clues
+
+    raw_indices = mapping["target_defendant_indices"]
+    if not isinstance(raw_indices, list):
+        raise DraftValidationError("preservation.target_defendant_indices 必须是数组。")
+    seen = set()
+    indices = []
+    for idx in raw_indices:
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx >= defendant_count:
+            raise DraftValidationError(
+                "preservation.target_defendant_indices 包含越界或无效索引。"
+            )
+        if idx in seen:
+            raise DraftValidationError("preservation.target_defendant_indices 不得包含重复索引。")
+        seen.add(idx)
+        indices.append(idx)
+    validated["target_defendant_indices"] = indices
+
+    ack = mapping["error_liability_acknowledged"]
+    if not isinstance(ack, bool):
+        raise DraftValidationError("preservation.error_liability_acknowledged 必须是布尔值。")
+    validated["error_liability_acknowledged"] = ack
+    return validated
+
+
 def _migrate(mapping):
     """Return a current-version copy of an older document; never mutates input.
 
@@ -734,6 +843,8 @@ def _migrate(mapping):
         upgraded = _migrate_v16_to_v17(upgraded)
     if upgraded.get("schema_version") == 17:
         upgraded = _migrate_v17_to_v18(upgraded)
+    if upgraded.get("schema_version") == 18:
+        upgraded = _migrate_v18_to_v19(upgraded)
     return upgraded
 
 
@@ -1202,6 +1313,16 @@ def _migrate_v17_to_v18(mapping):
     return upgraded
 
 
+def _migrate_v18_to_v19(mapping):
+    """Version 18 -> 19 shape: optional litigation property preservation object (disabled)."""
+    upgraded = dict(mapping)
+    if "preservation" in upgraded:
+        raise DraftValidationError("草稿文档的字段集合不符合草稿格式。")
+    upgraded["preservation"] = default_preservation_dict()
+    upgraded["schema_version"] = 19
+    return upgraded
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -1234,6 +1355,8 @@ def validate_document(payload):
             expected_keys = _DOCUMENT_KEYS_V16
         elif version == 17:
             expected_keys = _DOCUMENT_KEYS_V17
+        elif version == 18:
+            expected_keys = _DOCUMENT_KEYS_V18
         else:
             expected_keys = _DOCUMENT_KEYS
         _require_exact_keys(mapping, expected_keys, "草稿文档")
@@ -1277,6 +1400,9 @@ def validate_document(payload):
     labor_service_payments = _validate_labor_service_payments(
         case_type, mapping["labor_service_payments"]
     )
+    preservation = _validate_preservation(
+        mapping["preservation"], len(parties["defendants"])
+    )
 
     return DraftDocument(
         case_type=case_type,
@@ -1294,6 +1420,7 @@ def validate_document(payload):
         statutory_representatives=statutory_representatives,
         support_payments=support_payments,
         labor_service_payments=labor_service_payments,
+        preservation=preservation,
         resume_page=resume_page,
         agent=agent,
         schema_version=version,

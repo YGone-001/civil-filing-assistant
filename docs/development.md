@@ -32,7 +32,7 @@ flowchart LR
 
 ## 草稿格式
 
-草稿使用 v18 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v17。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细及当前向导步骤。
+草稿使用 v19 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v18。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细、可选诉讼中财产保全配置及当前向导步骤。
 
 [views/draft_io.py](../views/draft_io.py) 在向导控件与草稿之间转换。[DraftPresenter](../presenters/draft_presenter.py) 编排快照、校验与还原。存储层在写盘前使用当前 Windows 用户的 DPAPI 加密，加密失败时保留当前填写内容。打开草稿时先在独立向导中还原并校验，成功后才替换当前窗口。
 
@@ -119,8 +119,9 @@ civil-filing-assistant/
 │   ├── case_model.py           # 当事人、法定代理人、证据与八类案件模型
 │   ├── labor_service.py        # 个人劳务合同纠纷模型与已付明细核对
 │   ├── labor_service_eligibility.py # 劳务合同纠纷准入门禁（LS0–LS6）
+│   ├── preservation.py         # 诉讼中财产保全申请模型与准入门禁（PR0–PR5）
 │   ├── calculations.py         # 金额、月份与日期计算
-│   ├── court_fee.py            # 《诉讼费用交纳办法》只读参考计算与分流提示
+│   ├── court_fee.py            # 《诉讼费用交纳办法》诉讼费与保全费只读参考计算
 │   └── validation.py           # 共享字段校验
 ├── presenters/
 │   ├── main_presenter.py       # 校验、导出门槛与批量导出
@@ -137,6 +138,7 @@ civil-filing-assistant/
 │   ├── draft_io.py             # 草稿与控件的适配
 │   ├── dialogs.py              # 中文按钮和标准消息对话框
 │   ├── profile_dialog.py       # 常用信息档案管理弹窗
+│   ├── preservation_dialog.py  # 诉讼中财产保全申请配置弹窗
 │   ├── theme.py                # 界面样式
 │   ├── widgets.py              # 日期输入和步骤指示器等控件
 │   ├── facts_examples_dialog.py # 事实理由范例
@@ -153,6 +155,7 @@ civil-filing-assistant/
 │   ├── labor_security.py       # 劳动争议程序状态与准入
 │   ├── labor_service_security.py # 个人劳务合同纠纷门禁导出
 │   ├── preferences.py          # 本地导出目录偏好持久化
+│   ├── preservation_security.py # 诉讼中财产保全申请门禁导出
 │   ├── rental_security.py      # 租赁合同角色与承租人/出租人准入
 │   └── security_check.py       # 进程内敏感字段尽力清理
 ├── tests/                      # pytest 测试套件

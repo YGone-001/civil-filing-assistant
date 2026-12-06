@@ -22,6 +22,7 @@ from drafts import schema
 from drafts.errors import DraftFileTooLargeError, DraftValidationError
 from helpers import make_wizard, select_case
 from models.case_model import OPTIONAL_PARTY_FIELDS
+from models.preservation import default_preservation_dict
 from presenters.model_builder import SUPPORTED_CASE_TYPES
 from views.draft_io import CLAIM_PAGE_ATTR_BY_CASE, capture_draft
 
@@ -44,6 +45,7 @@ def _blank_payload(case_type):
         "statutory_representatives": [],
         "support_payments": [],
         "labor_service_payments": [],
+        "preservation": default_preservation_dict(),
         "resume_page": "welcome",
         "agent": None,
     }
@@ -76,6 +78,8 @@ def _loan_payload(**overrides):
         _strip_v17_fields(payload)
     elif payload["schema_version"] == 17:
         _strip_v18_fields(payload)
+    elif payload["schema_version"] == 18:
+        _strip_v19_fields(payload)
     return payload
 
 
@@ -106,6 +110,8 @@ def _rental_payload(**overrides):
         _strip_v17_fields(payload)
     elif payload["schema_version"] == 17:
         _strip_v18_fields(payload)
+    elif payload["schema_version"] == 18:
+        _strip_v19_fields(payload)
     return payload
 
 
@@ -130,6 +136,8 @@ def _child_support_payload(**overrides):
         _strip_v17_fields(payload)
     elif payload["schema_version"] == 17:
         _strip_v18_fields(payload)
+    elif payload["schema_version"] == 18:
+        _strip_v19_fields(payload)
     return payload
 
 
@@ -250,6 +258,11 @@ def _strip_v17_fields(payload):
 
 def _strip_v18_fields(payload):
     payload.pop("labor_service_payments", None)
+    return _strip_v19_fields(payload)
+
+
+def _strip_v19_fields(payload):
+    payload.pop("preservation", None)
     return payload
 
 
@@ -1248,3 +1261,11 @@ def test_oversized_json_document_is_rejected():
 def test_only_validated_documents_can_be_serialized():
     with pytest.raises(DraftValidationError):
         schema.to_json_bytes({"case_type": "loan"})
+
+
+def test_v18_migration_adds_disabled_preservation():
+    payload = _loan_payload(schema_version=18)
+    assert "preservation" not in payload
+    document = schema.validate_document(payload)
+    assert document.schema_version == schema.SCHEMA_VERSION
+    assert document.preservation == default_preservation_dict()

@@ -13,6 +13,7 @@ from models.document_ir import (
     birth_text,
     build_arbitration_document,
     build_complaint_document,
+    build_preservation_document,
     ethnicity_text,
     format_agent_text,
     format_party_line,
@@ -349,6 +350,20 @@ class DocumentGenerator:
     def export_arbitration_application(self, model, file_path):
         """Write the employee-side labour arbitration application (pre-filing)."""
         ir = build_arbitration_document(model)
+        self._render_pleading_body(ir)
+        self.add_footer(
+            ir.recipient,
+            signer_label=ir.signer_label,
+            signature_gap=28,
+            plaintiff_name=ir.signer_name,
+            statutory_rep_name=ir.statutory_rep_name,
+        )
+        self._add_pagination(self.doc)
+        self.save(file_path)
+
+    def export_preservation_application(self, model, file_path):
+        """Write the optional litigation-stage property preservation application."""
+        ir = build_preservation_document(model)
         self._render_pleading_body(ir)
         self.add_footer(
             ir.recipient,

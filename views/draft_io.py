@@ -298,6 +298,11 @@ def has_meaningful_session(wizard):
         if callable(get_payment_rows) and get_payment_rows():
             return True
 
+    export_page = getattr(wizard, "export_page", None)
+    has_preservation = getattr(export_page, "has_preservation_input", None)
+    if callable(has_preservation) and has_preservation():
+        return True
+
     return wizard.evidence_page.has_user_evidence()
 
 
@@ -360,6 +365,13 @@ def capture_draft(wizard, resume_page=None):
     labor_service_payments = (
         page.get_payment_rows() if case_type == "labor_service" else []
     )
+    preservation = wizard.export_page.get_preservation_data()
+    defendant_count = len(parties["defendants"])
+    preservation["target_defendant_indices"] = [
+        idx
+        for idx in preservation.get("target_defendant_indices", [])
+        if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < defendant_count
+    ]
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -375,6 +387,7 @@ def capture_draft(wizard, resume_page=None):
         "statutory_representatives": statutory_reps,
         "support_payments": support_payments,
         "labor_service_payments": labor_service_payments,
+        "preservation": preservation,
         "resume_page": resume_page or page_name(wizard),
         "agent": wizard.party_page.get_agent_data(),
     }
@@ -613,6 +626,7 @@ def apply_draft(wizard, document):
     wizard.evidence_page.restore_evidence(
         document.case_type, document.evidence_state, document.evidence_rows
     )
+    wizard.export_page.set_preservation_data(document.preservation)
 
     resume_page, note = resolve_resume_page(wizard, document)
     target_id = page_id(wizard, resume_page)

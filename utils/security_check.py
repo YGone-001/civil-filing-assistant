@@ -47,6 +47,39 @@ class SecurityGuard:
                     if isinstance(val, str):
                         row[key] = "X" * len(val) if val else ""
 
+        preservation = getattr(model, "preservation", None)
+        if preservation is not None:
+            mask(
+                preservation,
+                (
+                    "amount",
+                    "exceed_explanation",
+                    "guarantee_provider",
+                    "guarantee_detail",
+                    "network_inquiry_reason",
+                    "urgency_facts",
+                ),
+            )
+            clues = getattr(preservation, "clues", None)
+            if isinstance(clues, list):
+                for row in clues:
+                    if isinstance(row, dict):
+                        for key, val in list(row.items()):
+                            if isinstance(val, str):
+                                row[key] = "X" * len(val) if val else ""
+                clues.clear()
+            indices = getattr(preservation, "target_defendant_indices", None)
+            if isinstance(indices, list):
+                indices.clear()
+            if hasattr(preservation, "guarantee_mode"):
+                preservation.guarantee_mode = None
+            if hasattr(preservation, "clues_mode"):
+                preservation.clues_mode = None
+            if hasattr(preservation, "enabled"):
+                preservation.enabled = False
+            if hasattr(preservation, "error_liability_acknowledged"):
+                preservation.error_liability_acknowledged = False
+
         # Wipe case fields driven by the single field/flag registry.
         from models.field_registry import WIPE_MODEL_ATTRS, ZERO_WIPE_ATTRS
 

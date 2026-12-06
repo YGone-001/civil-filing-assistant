@@ -29,6 +29,7 @@ from models.field_registry import (
     TEXT_FIELDS,
     read_flag_from_page,
 )
+from models.preservation import PreservationApplication
 
 _MODEL_BY_CASE_TYPE = {
     "loan": LoanCaseModel,
@@ -295,5 +296,11 @@ def build_case_model(view):
 
     for name, target in view.evidence_page.get_exportable_evidence_items():
         model.evidences.append(EvidenceItem(name, target))
+
+    export_page = getattr(view, "export_page", None)
+    if export_page is not None and hasattr(export_page, "get_preservation_data"):
+        model.preservation = PreservationApplication.from_dict(
+            export_page.get_preservation_data()
+        )
 
     return model

@@ -192,13 +192,13 @@ def test_v17_migration_to_v18_and_labor_service_draft_roundtrip(qapp, tmp_path):
         "agent": None,
     }
     migrated = schema.validate_document(v17_payload)
-    assert migrated.schema_version == 18
+    assert migrated.schema_version == schema.SCHEMA_VERSION
     assert migrated.labor_service_payments == ()
 
-    # Unknown v19 rejected
-    v19_payload = dict(migrated.to_payload(), schema_version=19)
+    # Unknown future version rejected
+    future_payload = dict(migrated.to_payload(), schema_version=schema.SCHEMA_VERSION + 1)
     with pytest.raises(DraftValidationError):
-        schema.validate_document(v19_payload)
+        schema.validate_document(future_payload)
 
     # Full UI capture -> DPAPI encrypted save -> load -> apply_draft roundtrip
     wizard, _ = make_wizard()
@@ -216,7 +216,7 @@ def test_v17_migration_to_v18_and_labor_service_draft_roundtrip(qapp, tmp_path):
 
     draft_path = tmp_path / "labor_service_v18.cfdraft"
     doc = schema.validate_document(capture_draft(wizard, "export"))
-    assert doc.schema_version == 18
+    assert doc.schema_version == schema.SCHEMA_VERSION
     assert len(doc.labor_service_payments) == 1
     save_draft(str(draft_path), doc)
 

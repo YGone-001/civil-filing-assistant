@@ -409,6 +409,26 @@ class MainPresenter:
         if case_type == "property":
             self._warn_property_mismatch(model)
 
+        preservation = getattr(model, "preservation", None)
+        if preservation is not None and bool(getattr(preservation, "enabled", False)):
+            from utils.preservation_security import evaluate_preservation_eligibility
+
+            p_eligibility = evaluate_preservation_eligibility(model, preservation)
+            if not p_eligibility.eligible:
+                dialogs.warning(
+                    self.view,
+                    "尚不能生成财产保全申请书",
+                    f"{p_eligibility.reason}\n本次未导出任何文件。",
+                )
+                return self.FINISH_VALIDATION_FAILED
+            if p_eligibility.warnings:
+                dialogs.warning(
+                    self.view,
+                    "财产保全风险提示",
+                    "\n".join(p_eligibility.warnings)
+                    + "\n请人工核对后再行提交（仍将继续生成文书）。",
+                )
+
         try:
             output_dir = self.view.export_page.get_output_directory()
             manager = BatchExportManager(DocumentGenerator())
@@ -428,6 +448,8 @@ class MainPresenter:
         # Read the document route before cleanup masks the labour status.
         if getattr(model, "is_arbitration_application", None) and model.is_arbitration_application():
             document_summary = "劳动仲裁申请书 / 证据清单"
+        elif getattr(model, "preservation", None) is not None and model.preservation.enabled:
+            document_summary = "起诉状 / 证据清单 / 送达地址确认书 / 财产保全申请书"
         else:
             document_summary = "起诉状 / 证据清单 / 送达地址确认书"
 

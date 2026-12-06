@@ -10,6 +10,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QGroupBox,
@@ -28,6 +29,8 @@ from models.court_fee import (
     build_court_fee_hint,
     estimate_property_case_fee,
 )
+from models.preservation import PreservationApplication, default_preservation_dict
+from utils.preservation_security import evaluate_preservation_eligibility
 from utils.preferences import (
     clear_preferred_output_dir,
     default_output_directory,
@@ -39,10 +42,12 @@ from views.theme import (
     DOC_CARD_DESC,
     DOC_CARD_ICON,
     DOC_CARD_TITLE,
+    ERROR_LABEL,
     INFO_LABEL,
     SECONDARY_BUTTON,
     SPACING_MD,
     SUCCESS_LABEL,
+    WARNING_LABEL,
 )
 from views.pages.base import _TitledPage
 from views.pages.common import _set_status, _wrap_in_scroll
@@ -161,6 +166,14 @@ class ExportPage(_TitledPage):
             self._doc_cards.append((card, icon_label, title_label, desc_label))
 
         doc_outer.addLayout(doc_cards)
+
+        # Optional 4th card on a second row so 880px width never overflows.
+        self._preservation_card = self._build_doc_card(
+            "保", "财产保全申请书", "诉讼中保全申请（可选）"
+        )
+        self._preservation_card.setVisible(False)
+        doc_outer.addWidget(self._preservation_card)
+
         self.evidence_hint = QLabel()
         self.evidence_hint.setObjectName(INFO_LABEL)
         self.evidence_hint.setWordWrap(True)
@@ -171,6 +184,43 @@ class ExportPage(_TitledPage):
         doc_outer.addWidget(doc_note)
         doc_group.setLayout(doc_outer)
         layout.addWidget(doc_group)
+
+        # --- Optional 4th document: litigation property preservation -------
+        self._preservation_data = default_preservation_dict()
+        self.preservation_group = QGroupBox("可选第 4 文书：诉讼中《财产保全申请书》（默认关闭）")
+        pres_layout = QVBoxLayout()
+        pres_layout.setSpacing(6)
+
+        pres_top_row = QHBoxLayout()
+        self.preservation_checkbox = QCheckBox(
+            "同时生成《财产保全申请书（诉讼中）》（可选，仅随民事起诉状同步提交）"
+        )
+        self.preservation_checkbox.toggled.connect(self._on_preservation_toggled)
+        pres_top_row.addWidget(self.preservation_checkbox, 1)
+
+        self.preservation_config_btn = QPushButton("配置保全信息…")
+        self.preservation_config_btn.setObjectName(SECONDARY_BUTTON)
+        self.preservation_config_btn.setAccessibleName("配置财产保全申请书")
+        self.preservation_config_btn.clicked.connect(self.open_preservation_dialog)
+        self.preservation_config_btn.setVisible(False)
+        pres_top_row.addWidget(self.preservation_config_btn)
+
+        self.preservation_preview_btn = QPushButton("预览财产保全申请书")
+        self.preservation_preview_btn.setObjectName(SECONDARY_BUTTON)
+        self.preservation_preview_btn.setAccessibleName("预览财产保全申请书")
+        self.preservation_preview_btn.clicked.connect(self.show_preservation_preview)
+        self.preservation_preview_btn.setVisible(False)
+        pres_top_row.addWidget(self.preservation_preview_btn)
+        pres_layout.addLayout(pres_top_row)
+
+        self.preservation_status_label = QLabel("")
+        self.preservation_status_label.setObjectName(INFO_LABEL)
+        self.preservation_status_label.setWordWrap(True)
+        self.preservation_status_label.setVisible(False)
+        pres_layout.addWidget(self.preservation_status_label)
+
+        self.preservation_group.setLayout(pres_layout)
+        layout.addWidget(self.preservation_group)
 
         # --- Read-only court fee reference (never persisted or exported) --
         self.court_fee_group = QGroupBox("诉讼费参考（只读，不写入文书）")
@@ -286,6 +336,32 @@ class ExportPage(_TitledPage):
 
         self.setLayout(_wrap_in_scroll(layout))
 
+    @staticmethod
+    def _build_doc_card(icon, title, desc):
+        card = QWidget()
+        card.setObjectName(DOC_CARD)
+        card_layout = QHBoxLayout(card)
+        card_layout.setSpacing(8)
+
+        icon_label = QLabel(icon)
+        icon_label.setObjectName(DOC_CARD_ICON)
+        icon_label.setFixedSize(32, 32)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card_layout.addWidget(icon_label)
+
+        text_layout = QVBoxLayout()
+        text_layout.setSpacing(2)
+        title_label = QLabel(title)
+        title_label.setObjectName(DOC_CARD_TITLE)
+        text_layout.addWidget(title_label)
+        desc_label = QLabel(desc)
+        desc_label.setObjectName(DOC_CARD_DESC)
+        desc_label.setWordWrap(True)
+        text_layout.addWidget(desc_label)
+        card_layout.addLayout(text_layout)
+        card_layout.addStretch()
+        return card
+
     # ------------------------------------------------------------------ #
     # Document set follows the labour procedural stage
     # ------------------------------------------------------------------ #
@@ -342,6 +418,140 @@ class ExportPage(_TitledPage):
                 messages.append("已填写的第三人信息会保留在草稿中，仅用于民事文书。")
         _set_status(self.evidence_hint, "\n".join(messages))
         self.refresh_court_fee_hint()
+        self.refresh_preservation_ui()
+
+    def _on_preservation_toggled(self, checked):
+        self._preservation_data["enabled"] = bool(checked)
+        self.refresh_preservation_ui()
+
+    def get_preservation_data(self) -> dict:
+        """Return a clean copy of the preservation config bounded by current defendants."""
+        data = PreservationApplication.from_dict(self._preservation_data).to_dict()
+        data["enabled"] = bool(self.preservation_checkbox.isChecked())
+        wizard = self.wizard()
+        if wizard is not None and hasattr(wizard, "party_page"):
+            def_count = len(wizard.party_page.get_party_data().get("defendants", []))
+            data["target_defendant_indices"] = [
+                idx for idx in data["target_defendant_indices"] if 0 <= idx < def_count
+            ]
+        return data
+
+    def set_preservation_data(self, data):
+        """Restore preservation config from a draft without triggering dialogs."""
+        normalized = PreservationApplication.from_dict(data).to_dict()
+        self._preservation_data = normalized
+        was_blocked = self.preservation_checkbox.blockSignals(True)
+        try:
+            self.preservation_checkbox.setChecked(bool(normalized["enabled"]))
+        finally:
+            self.preservation_checkbox.blockSignals(was_blocked)
+        self.refresh_preservation_ui()
+
+    def has_preservation_input(self) -> bool:
+        """True when the user toggled or entered any preservation configuration."""
+        return not PreservationApplication.from_dict(self.get_preservation_data()).is_default_empty()
+
+    def refresh_preservation_ui(self):
+        """Synchronize preservation card, action buttons and live gate status."""
+        arbitration_mode = self._arbitration_mode()
+        enabled = bool(self.preservation_checkbox.isChecked())
+        self.preservation_checkbox.setEnabled(not arbitration_mode)
+        self.preservation_config_btn.setVisible(enabled)
+        self.preservation_preview_btn.setVisible(enabled)
+        self.preservation_config_btn.setEnabled(enabled and not arbitration_mode)
+        self.preservation_preview_btn.setEnabled(enabled and not arbitration_mode)
+        self._preservation_card.setVisible(enabled and not arbitration_mode)
+
+        if arbitration_mode:
+            if enabled:
+                self.preservation_status_label.setObjectName(WARNING_LABEL)
+                _set_status(
+                    self.preservation_status_label,
+                    "当前处于“尚未申请劳动仲裁”阶段，仅导出劳动仲裁申请书与证据清单，暂不支持随附《诉讼中财产保全申请书》；"
+                    "请取消勾选后导出，或待进法院起诉阶段再使用。",
+                )
+            else:
+                _set_status(self.preservation_status_label, "")
+            return
+
+        if not enabled:
+            _set_status(self.preservation_status_label, "")
+            return
+
+        wizard = self.wizard()
+        if wizard is None:
+            return
+        try:
+            from presenters.model_builder import build_case_model
+
+            model = build_case_model(wizard)
+            elig = evaluate_preservation_eligibility(model, self.get_preservation_data())
+        except Exception:
+            _set_status(self.preservation_status_label, "请点击“配置保全信息…”完善保全申请要素。")
+            return
+
+        if not elig.eligible:
+            self.preservation_status_label.setObjectName(ERROR_LABEL)
+            _set_status(self.preservation_status_label, f"待完善后方可导出保全申请书：{elig.reason}")
+        elif elig.warnings:
+            self.preservation_status_label.setObjectName(WARNING_LABEL)
+            _set_status(
+                self.preservation_status_label,
+                "已就绪（附风险提示）：" + "；".join(elig.warnings),
+            )
+        else:
+            self.preservation_status_label.setObjectName(SUCCESS_LABEL)
+            data = self.get_preservation_data()
+            _set_status(
+                self.preservation_status_label,
+                f"已配置诉讼中财产保全（请求金额：{data['amount']} 元），导出时将同步生成第 4 份文书。",
+            )
+
+    def open_preservation_dialog(self):
+        """Open the structured preservation configuration modal."""
+        from views.preservation_dialog import PreservationConfigDialog
+
+        dialog = PreservationConfigDialog(self.wizard(), self.get_preservation_data(), self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._preservation_data = dialog.get_data()
+            was_blocked = self.preservation_checkbox.blockSignals(True)
+            try:
+                self.preservation_checkbox.setChecked(True)
+            finally:
+                self.preservation_checkbox.blockSignals(was_blocked)
+            self.refresh_preservation_ui()
+        dialog.deleteLater()
+
+    def show_preservation_preview(self):
+        """Show the read-only preview of the optional property preservation application."""
+        from views import dialogs
+
+        wizard = self.wizard()
+        if wizard is None:
+            return
+        try:
+            from presenters.model_builder import build_case_model
+            from utils.document_preview import (
+                build_preservation_html,
+                build_preservation_text,
+            )
+
+            model = build_case_model(wizard)
+            elig = evaluate_preservation_eligibility(model)
+            if not elig.eligible:
+                dialogs.warning(self, "财产保全预览不可用", elig.reason)
+                return
+            preview_text = build_preservation_text(model)
+            preview_html = build_preservation_html(model)
+        except Exception as exc:
+            dialogs.warning(self, "预览不可用", f"暂时无法生成《财产保全申请书》预览：\n{exc}")
+            return
+
+        self._last_preservation_preview_text = preview_text
+        self._last_preservation_preview_html = preview_html
+        dialog = _PreviewDialog("财产保全申请书预览", preview_text, self, html=preview_html)
+        dialog.exec()
+        dialog.deleteLater()
 
     def refresh_court_fee_hint(self):
         """Recompute the read-only court fee reference from the active wizard."""

@@ -626,3 +626,87 @@ LABOR_SERVICE_PAYMENT_TEXT_LIMITS = {
     "note": 500,
 }
 LABOR_SERVICE_PAYMENT_KEYS = tuple(LABOR_SERVICE_PAYMENT_TEXT_LIMITS)
+
+# --------------------------------------------------------------------------- #
+# Litigation property preservation application vocabularies (v19)
+# --------------------------------------------------------------------------- #
+
+PRESERVATION_GUARANTEE_INSURANCE = "insurance_bond"
+PRESERVATION_GUARANTEE_CASH = "cash_deposit"
+PRESERVATION_GUARANTEE_OWN_PROPERTY = "own_property"
+PRESERVATION_GUARANTEE_THIRD_PARTY = "third_party_guarantee"
+PRESERVATION_GUARANTEE_EXEMPTION = "statutory_exemption"
+
+PRESERVATION_GUARANTEE_MODES = (
+    PRESERVATION_GUARANTEE_INSURANCE,
+    PRESERVATION_GUARANTEE_CASH,
+    PRESERVATION_GUARANTEE_OWN_PROPERTY,
+    PRESERVATION_GUARANTEE_THIRD_PARTY,
+    PRESERVATION_GUARANTEE_EXEMPTION,
+)
+
+PRESERVATION_GUARANTEE_LABELS = {
+    PRESERVATION_GUARANTEE_INSURANCE: "诉讼财产保全责任保险保单保函（推荐，须填保险机构名称）",
+    PRESERVATION_GUARANTEE_CASH: "现金担保／银行保证金（须说明拟缴保证金数额及方式）",
+    PRESERVATION_GUARANTEE_OWN_PROPERTY: "申请人自有财产担保（须写明拟抵押／查封财产详情）",
+    PRESERVATION_GUARANTEE_THIRD_PARTY: "第三人信用／财产担保（须写明担保方及担保物／担保函情况）",
+    PRESERVATION_GUARANTEE_EXEMPTION: "依法申请免予提供担保（仅限追索抚养费、劳动争议起诉等《保全规定》第9条情形）",
+}
+
+PRESERVATION_CLUES_SPECIFIC = "specific_clues"
+PRESERVATION_CLUES_NETWORK = "network_inquiry"
+
+PRESERVATION_CLUES_MODES = (
+    PRESERVATION_CLUES_SPECIFIC,
+    PRESERVATION_CLUES_NETWORK,
+)
+
+PRESERVATION_CLUE_TYPES = (
+    "bank_account",
+    "online_payment",
+    "real_estate",
+    "vehicle",
+    "equity_receivable",
+    "other_property",
+)
+
+PRESERVATION_CLUE_TYPE_LABELS = {
+    "bank_account": "银行账户",
+    "online_payment": "网络支付账户（微信/支付宝等）",
+    "real_estate": "不动产（房产/土地）",
+    "vehicle": "机动车辆",
+    "equity_receivable": "股权/应收账款",
+    "other_property": "其他具体财产",
+}
+
+PRESERVATION_CLUE_KEYS = ("clue_type", "identifier", "detail")
+PRESERVATION_CLUE_TEXT_LIMITS = {
+    "clue_type": 40,
+    "identifier": 200,
+    "detail": 500,
+}
+MAX_PRESERVATION_CLUES = 10
+
+PRESERVATION_KEYS = (
+    "enabled",
+    "amount",
+    "exceed_explanation",
+    "guarantee_mode",
+    "guarantee_provider",
+    "guarantee_detail",
+    "clues_mode",
+    "clues",
+    "network_inquiry_reason",
+    "target_defendant_indices",
+    "urgency_facts",
+    "error_liability_acknowledged",
+)
+
+PRESERVATION_TEXT_LIMITS = {
+    "amount": 40,
+    "exceed_explanation": 500,
+    "guarantee_provider": 200,
+    "guarantee_detail": 1000,
+    "network_inquiry_reason": 1000,
+    "urgency_facts": 2000,
+}

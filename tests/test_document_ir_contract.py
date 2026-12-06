@@ -26,8 +26,15 @@ from utils.document_preview import (
     build_arbitration_text,
     build_complaint_html,
     build_complaint_text,
+    build_preservation_html,
+    build_preservation_text,
 )
 from utils.labor_security import PROCEDURE_NOT_APPLIED
+from utils.preservation_security import (
+    PRESERVATION_CLUES_SPECIFIC,
+    PRESERVATION_GUARANTEE_INSURANCE,
+    PreservationApplication,
+)
 from utils.rental_security import (
     DEPOSIT_REFUND_UNPAID,
     LESSEE_CLAIM_DEPOSIT,
@@ -216,6 +223,38 @@ def test_arbitration_ir_matches_docx_and_preview(qapp, tmp_path):
             docx_all_text(out_path),
             build_arbitration_text(model),
             build_arbitration_html(model),
+        )
+    finally:
+        wizard.hide()
+        wizard.deleteLater()
+
+
+def test_preservation_ir_matches_docx_and_preview(qapp, tmp_path):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        model = build_case_model(wizard)
+        model.preservation = PreservationApplication(
+            enabled=True,
+            amount="50000",
+            guarantee_mode=PRESERVATION_GUARANTEE_INSURANCE,
+            guarantee_provider="示例财产保险股份有限公司",
+            guarantee_detail="投保诉讼财产保全责任险并出具电子保函",
+            clues_mode=PRESERVATION_CLUES_SPECIFIC,
+            clues=[{"clue_type": "bank_account", "identifier": "示例银行尾号8899账户", "detail": "日常收款户"}],
+            target_defendant_indices=[0],
+            urgency_facts="被告经催讨拒不还款且存在转移资金风险。",
+            error_liability_acknowledged=True,
+        )
+        ir = document_ir.build_preservation_document(model)
+        out_path = tmp_path / "loan_preservation.docx"
+        DocumentGenerator().export_preservation_application(model, str(out_path))
+
+        _assert_ir_parity(
+            ir,
+            docx_all_text(out_path),
+            build_preservation_text(model),
+            build_preservation_html(model),
         )
     finally:
         wizard.hide()

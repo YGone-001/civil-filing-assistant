@@ -120,6 +120,14 @@ class BatchExportManager:
                 (self.generator.export_evidence_list, f"{prefix}_证据清单.docx"),
                 (self.generator.export_address_form, f"{prefix}_送达地址确认书.docx"),
             ]
+            preservation = getattr(model, "preservation", None)
+            if preservation is not None and bool(getattr(preservation, "enabled", False)):
+                specs.append(
+                    (
+                        self.generator.export_preservation_application,
+                        f"{prefix}_财产保全申请书.docx",
+                    )
+                )
         filenames = [filename for _export_fn, filename in specs]
 
         # Stage in a private directory on the destination filesystem so the

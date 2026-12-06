@@ -135,6 +135,7 @@ class CaseTemplate:
         # the document writers append them with an explicit label.
         self.extra_claims = []
         self.extra_facts = ""
+        self.preservation = None
 
     def render_claims(self):
         """Return a list of string claims."""

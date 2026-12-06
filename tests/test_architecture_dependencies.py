@@ -19,6 +19,7 @@ from models import (
     labor_service,
     labor_service_eligibility,
     loan,
+    preservation,
     property as property_model,
     rental,
 )
@@ -28,6 +29,7 @@ from utils import (
     labor_security,
     labor_service_security,
     loan_security,
+    preservation_security,
     rental_security,
 )
 
@@ -164,6 +166,15 @@ def test_utils_security_modules_reexport_canonical_model_constants_and_labor_eva
     assert labor_service_security.LABOR_SERVICE_PAYMENT_KEYS is constants.LABOR_SERVICE_PAYMENT_KEYS
     assert labor_service_security.labor_service_payment_issue is labor_service.labor_service_payment_issue
     assert labor_service_security.summarize_labor_service_payments is labor_service.summarize_labor_service_payments
+
+    assert preservation_security.evaluate_preservation_eligibility is preservation.evaluate_preservation_eligibility
+    assert preservation_security.PreservationApplication is preservation.PreservationApplication
+    assert preservation_security.PreservationEligibility is preservation.PreservationEligibility
+    assert preservation_security.default_preservation_dict is preservation.default_preservation_dict
+    assert preservation_security.extract_known_monetary_base is preservation.extract_known_monetary_base
+    assert preservation_security.resolve_target_defendants is preservation.resolve_target_defendants
+    assert preservation_security.PRESERVATION_GUARANTEE_MODES is constants.PRESERVATION_GUARANTEE_MODES
+    assert preservation_security.PRESERVATION_CLUE_TYPES is constants.PRESERVATION_CLUE_TYPES
 
 
 def test_case_model_facade_remains_compact():

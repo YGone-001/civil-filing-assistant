@@ -11,7 +11,11 @@ Every user-provided value is HTML-escaped before it reaches the HTML preview.
 
 import html
 
-from models.document_ir import build_arbitration_document, build_complaint_document
+from models.document_ir import (
+    build_arbitration_document,
+    build_complaint_document,
+    build_preservation_document,
+)
 
 
 def _escape(value):
@@ -55,6 +59,11 @@ def build_complaint_text(model):
 def build_arbitration_text(model):
     """Return a plain-text rendering of the labour arbitration application."""
     return _render_text(build_arbitration_document(model))
+
+
+def build_preservation_text(model):
+    """Return a plain-text rendering of the property preservation application."""
+    return _render_text(build_preservation_document(model))
 
 
 def _render_html(ir):
@@ -164,3 +173,8 @@ def build_complaint_html(model):
 def build_arbitration_html(model):
     """Return a self-contained HTML rendering of the arbitration application."""
     return _render_html(build_arbitration_document(model))
+
+
+def build_preservation_html(model):
+    """Return a self-contained HTML rendering of the property preservation application."""
+    return _render_html(build_preservation_document(model))

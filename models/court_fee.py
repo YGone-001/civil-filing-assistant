@@ -53,6 +53,10 @@ COURT_FEE_DISCLAIMER = (
     "仅供参考，不写入文书或草稿；是否适用简易/小额程序减半、合并计费或司法救助缓减免，"
     "均以受诉法院最终核定为准。"
 )
+PRESERVATION_FEE_DISCLAIMER = (
+    "仅供参考，不写入起诉状或财产保全申请书；具体保全申请费由受诉法院依据"
+    "《诉讼费用交纳办法》第14条第2项核定（每件最高不超过5,000元）。"
+)
 
 #: Art. 13(1) progressive property-case fee table:
 #: ``(upper_bound_or_None, rate, base_fee_below_10k_or_None, label)``.
@@ -73,8 +77,11 @@ __all__ = [
     "COURT_FEE_DISCLAIMER",
     "CourtFeeEstimate",
     "CourtFeeHint",
+    "PRESERVATION_FEE_DISCLAIMER",
     "PROPERTY_FEE_BRACKETS",
+    "PreservationFeeEstimate",
     "build_court_fee_hint",
+    "estimate_preservation_fee",
     "estimate_property_case_fee",
 ]
 
@@ -86,6 +93,16 @@ class CourtFeeEstimate:
     amount: Decimal
     ordinary_fee: Decimal
     simplified_fee: Decimal
+    bracket_label: str
+
+
+@dataclass(frozen=True)
+class PreservationFeeEstimate:
+    """Read-only property preservation application fee estimate under Art. 14(2)."""
+
+    amount: Decimal
+    fee: Decimal
+    capped: bool
     bracket_label: str
 
 
@@ -155,6 +172,40 @@ def estimate_property_case_fee(raw_amount) -> CourtFeeEstimate:
         ordinary_fee=ordinary_fee,
         simplified_fee=simplified_fee,
         bracket_label=matched_label,
+    )
+
+
+def estimate_preservation_fee(raw_amount) -> PreservationFeeEstimate:
+    """Compute progressive property preservation fee under Art. 14(2), capped at 5,000 CNY."""
+    amount = _coerce_positive_amount(raw_amount)
+    if amount <= Decimal("1000"):
+        return PreservationFeeEstimate(
+            amount=amount,
+            fee=Decimal("30.00"),
+            capped=False,
+            bracket_label="1000元以下（每件30元）",
+        )
+    if amount <= Decimal("100000"):
+        fee = quantize_money(Decimal("30.00") + (amount - Decimal("1000")) * Decimal("0.01"))
+        return PreservationFeeEstimate(
+            amount=amount,
+            fee=fee,
+            capped=False,
+            bracket_label="1000元至10万元部分（1%）",
+        )
+    raw_fee = quantize_money(Decimal("1020.00") + (amount - Decimal("100000")) * Decimal("0.005"))
+    if raw_fee >= Decimal("5000.00"):
+        return PreservationFeeEstimate(
+            amount=amount,
+            fee=Decimal("5000.00"),
+            capped=True,
+            bracket_label="超过10万元部分（0.5%，上限5000元封顶）",
+        )
+    return PreservationFeeEstimate(
+        amount=amount,
+        fee=raw_fee,
+        capped=False,
+        bracket_label="超过10万元部分（0.5%）",
     )
 
 
