@@ -93,10 +93,10 @@
 
 ### 方式一：下载 Windows 预构建发布包
 
-Windows x64 预览版便携 ZIP、Inno Setup 安装程序及 `.sha256` 校验文件发布在 [GitHub Releases](https://github.com/YGone-001/civil-filing-assistant/releases)。
+Windows x64 发布包（便携 ZIP、Inno Setup 安装程序及 `.sha256` 校验文件）发布在 [GitHub Releases](https://github.com/YGone-001/civil-filing-assistant/releases)。
 
 > [!NOTE]
-> 当前预览版 EXE 尚未进行代码签名，首次运行时 Windows 可能提示「未知发布者」。请在运行前核对发布页提供的 `.sha256` 校验值。
+> 当前发布的 Windows EXE 尚未进行受信任的代码签名，首次运行时系统可能提示「未知发布者」。请在运行前核对发布页提供的 `.sha256` 校验值。
 
 ### 方式二：从源码运行
 
@@ -188,7 +188,7 @@ civil-filing-assistant/
 
 ## 路线图
 
-近期预览版本（`v0.1.0-preview.1` – `v0.5.0-preview.1`）已交付能力：
+当前基础版本（`v1.0.0`）已交付能力：
 
 - [x] 八类常见民事与劳动争议案由向导、角色／程序分流、可选第 4 文书《诉讼中财产保全申请书》及统一 `utils/*_security.py` 门禁评估
 - [x] Windows DPAPI 加密草稿（schema v19 及 v1–v18 显式迁移）与常用信息加密档案
@@ -197,7 +197,7 @@ civil-filing-assistant/
 后续计划：
 
 - [ ] 为公开或面向机构分发的 Windows 发布包启用受信任的代码签名（`tools/sign_windows_release.ps1`／符合条件后申请 SignPath Foundation 签名）
-- [ ] `TODO:` 确认 `v0.5.0-preview.1` 之后的发布节奏、新增案由规划，以及是否继续保持仅支持 Windows 桌面端
+- [ ] `TODO:` 确认 `v1.0.0` 基础版本之后的迭代节奏、新增案由规划，以及是否继续保持仅支持 Windows 桌面端
 
 ## 贡献指南
 
