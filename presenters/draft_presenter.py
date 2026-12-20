@@ -32,6 +32,7 @@ from drafts import (
 )
 from presenters.model_builder import is_supported_case_type
 from views import dialogs
+from views import toast as toast_view
 from views.draft_io import (
     apply_draft,
     capture_draft,
@@ -131,16 +132,19 @@ class DraftPresenter:
             )
             return False
 
-        dialogs.information(
+        # The save already succeeded and nothing is pending, so the outcome is a
+        # toast rather than a modal acknowledgement. The durable caveats live in
+        # the confirmation the user just accepted; only what they need next (the
+        # path, and that nothing is saved automatically) stays on screen.
+        if hasattr(self.wizard, "set_active_draft_path"):
+            self.wizard.set_active_draft_path(path)
+        if hasattr(self.wizard, "set_draft_status"):
+            self.wizard.set_draft_status(f"草稿已保存：{path}")
+        toast_view.show_toast(
             self.wizard,
             "草稿已保存",
-            "草稿已加密保存到：\n"
-            f"{path}\n\n"
-            "请注意：\n"
-            "· 草稿使用 Windows 当前用户加密，只能在同一 Windows 用户账户下打开；"
-            "更换账户、电脑或系统配置后可能无法恢复。\n"
-            "· 草稿是可继续填写的中间文件，不是法院文书，也不是通用备份。\n"
-            "· 程序不会自动保存，退出前请自行保存草稿。",
+            f"已加密保存到：\n{path}\n\n"
+            "仅同一 Windows 账户可打开；程序不会自动保存，请妥善保留该文件。",
         )
         return True
 
@@ -152,6 +156,7 @@ class DraftPresenter:
             "并以 Windows 当前用户加密的方式写入您选择的本地文件。\n\n"
             "加密只保护文件内容：使用同一 Windows 账户的其他程序仍可能读取；"
             "草稿也不能在更换账户或电脑后保证打开。\n\n"
+            "草稿是可继续填写的中间文件，不是法院文书，也不是通用备份。\n\n"
             "是否继续保存草稿？",
             positive="保存",
         )
@@ -230,12 +235,40 @@ class DraftPresenter:
             return False
 
         self._swap_wizard(new_wizard)
-        dialogs.information(
-            self.wizard,
-            "草稿已打开",
-            self._restored_message(document, result, path),
-        )
+        if hasattr(self.wizard, "set_active_draft_path"):
+            self.wizard.set_active_draft_path(path)
+        if hasattr(self.wizard, "set_draft_status"):
+            self.wizard.set_draft_status(f"已打开草稿：{path}")
+        if self._restored_requires_attention(document, result):
+            # A migration note or a calculation caveat has to be read, so those
+            # restores keep the modal notice.
+            dialogs.information(
+                self.wizard,
+                "草稿已打开",
+                self._restored_message(document, result, path),
+            )
+        else:
+            toast_view.show_toast(
+                self.wizard,
+                "草稿已打开",
+                self._restored_toast_text(document),
+            )
         return True
+
+    @staticmethod
+    def _restored_requires_attention(document, result):
+        """Whether the restore carries something the user must actually read."""
+        if result.note:
+            return True
+        return bool(
+            document.case_type == "contract"
+            and document.fields.get("c_penalty_amount", "").strip()
+        )
+
+    @staticmethod
+    def _restored_toast_text(document):
+        label = CASE_TYPE_LABELS.get(document.case_type, "未知案由")
+        return f"已从草稿恢复案件信息（{label}），请核对内容后继续填写。"
 
     def _ask_open_path(self):
         path, _selected = QFileDialog.getOpenFileName(

@@ -60,11 +60,11 @@ class PropertyClaimPage(_TitledPage):
         self.period_end = DateLineEdit(restrict_future=True)
         self.period_end.setPlaceholderText("格式 YYYY-MM-DD 或 YYYY年M月D日，如 2025-12-31")
 
-        basic.addRow("物业地址/房号:", self.property_addr)
-        basic.addRow("房屋面积(m²):", self.house_area)
-        basic.addRow("计费标准(元/m²/月):", self.fee_rate)
-        basic.addRow("欠费起始日期:", self.period_start)
-        basic.addRow("欠费截止日期:", self.period_end)
+        basic.addRow("物业地址/房号*:", self.property_addr)
+        basic.addRow("房屋面积(m²)*:", self.house_area)
+        basic.addRow("计费标准(元/m²/月)*:", self.fee_rate)
+        basic.addRow("欠费起始日期*:", self.period_start)
+        basic.addRow("欠费截止日期*:", self.period_end)
 
         # --- 二、违约金与催缴 -----------------------------------------------
         demand = _section(root, "二、违约金与催缴")
@@ -107,7 +107,7 @@ class PropertyClaimPage(_TitledPage):
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 上海市徐汇区人民法院")
 
-        court.addRow("建议管辖法院:", self.court_name)
+        court.addRow("建议管辖法院*:", self.court_name)
 
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)

@@ -111,7 +111,19 @@ class ProfileManagerDialog(QDialog):
 
     TITLE = "常用信息档案（本机加密）"
 
-    def __init__(self, wizard, parent=None, *, profiles_path=None, protector=None):
+    _TAB_INDEX_BY_KEY = {"party": 0, "agent": 1, "court": 2}
+    _SIDE_KIND_BY_KEY = {"plaintiff": 0, "defendant": 1, "third_party": 2}
+
+    def __init__(
+        self,
+        wizard,
+        parent=None,
+        *,
+        profiles_path=None,
+        protector=None,
+        initial_tab=None,
+        target_side=None,
+    ):
         super().__init__(parent)
         self.setWindowTitle(self.TITLE)
         self._wizard = wizard
@@ -174,6 +186,27 @@ class ProfileManagerDialog(QDialog):
 
         self._load_store()
         self._refresh_all_views()
+        self._apply_initial_context(initial_tab=initial_tab, target_side=target_side)
+
+    def _apply_initial_context(self, initial_tab=None, target_side=None):
+        tab_index = self._TAB_INDEX_BY_KEY.get(initial_tab)
+        if tab_index is not None and 0 <= tab_index < self.tabs.count():
+            self.tabs.setCurrentIndex(tab_index)
+
+        target_kind = self._SIDE_KIND_BY_KEY.get(target_side)
+        if target_kind is not None:
+            fallback_idx = None
+            for i in range(self.party_target_combo.count()):
+                data = self.party_target_combo.itemData(i)
+                if isinstance(data, dict) and data.get("kind") == target_kind:
+                    if data.get("mode") == "replace":
+                        self.party_target_combo.setCurrentIndex(i)
+                        break
+                    if fallback_idx is None:
+                        fallback_idx = i
+            else:
+                if fallback_idx is not None:
+                    self.party_target_combo.setCurrentIndex(fallback_idx)
 
     # ------------------------------------------------------------------ #
     # Tab builders

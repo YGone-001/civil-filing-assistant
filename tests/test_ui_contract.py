@@ -246,6 +246,58 @@ def test_step_indicator_case_label_hidden_when_no_case_selected(qapp):
         assert not ind.case_label.isVisible()
 
 
+def test_completed_step_chip_jumps_back_and_keeps_entered_data(qapp):
+    """A completed step is a back-navigation target that loses nothing."""
+    wizard, _ = make_wizard()
+    wizard.show()
+    prepare_case(wizard, "loan")
+    wizard.restart()
+    for _ in range(4):  # welcome -> case -> party -> claim -> evidence
+        wizard.next()
+    qapp.processEvents()
+    assert wizard.currentId() == wizard.PAGE_EVIDENCE
+
+    chips = _all_indicators(wizard)[0]._chips
+    assert [chip.is_clickable() for chip in chips] == [True, True, True, False, False]
+
+    name_before = wizard.party_page.plaintiff_widgets[0]["name"].text()
+    QTest.mouseClick(chips[1], Qt.MouseButton.LeftButton)  # step 2: 当事人
+    qapp.processEvents()
+
+    assert wizard.currentId() == wizard.PAGE_PARTY
+    assert wizard.party_page.plaintiff_widgets[0]["name"].text() == name_before
+    # Once here, nothing before this step is left to go back to.
+    assert [chip.is_clickable() for chip in _all_indicators(wizard)[0]._chips] == [
+        True, False, False, False, False,
+    ]
+
+
+def test_step_chip_keyboard_activation_and_forward_refusal(qapp):
+    """Space/Enter activates a completed chip; a future step is never a target."""
+    wizard, _ = make_wizard()
+    wizard.show()
+    prepare_case(wizard, "loan")
+    wizard.restart()
+    for _ in range(4):
+        wizard.next()
+    qapp.processEvents()
+
+    chips = _all_indicators(wizard)[0]._chips
+    chips[0].setFocus()
+    qapp.processEvents()
+    assert chips[0].hasFocus()
+    QTest.keyClick(chips[0], Qt.Key.Key_Space)
+    qapp.processEvents()
+    assert wizard.currentId() == wizard.PAGE_CASE_SELECTION
+
+    # Even a direct signal from a future step must not skip validation.
+    future_chip = _all_indicators(wizard)[0]._chips[4]
+    assert future_chip.is_clickable() is False
+    future_chip.clicked.emit()
+    qapp.processEvents()
+    assert wizard.currentId() == wizard.PAGE_CASE_SELECTION
+
+
 # ---------------------------------------------------------------------------
 # 4. Party card enterprise field visibility
 # ---------------------------------------------------------------------------

@@ -11,11 +11,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from models.validation import DateStatus, parse_full_date
+from views.icons import icon as theme_icon
 from views.theme import (
     CASE_CONTEXT_LABEL,
     COLOR_PRIMARY,
@@ -60,22 +62,22 @@ def content_column(column_layout, max_width=CONTENT_MAX_WIDTH):
 
     Returns the wizard page's top-level layout. That layout still fills the page
     (so the scroll containers and the fixed navigation bar keep working); the
-    inner content column takes roughly four fifths of the window width
-    (stretch 8 versus 1 for each side stretch) and is capped at ``max_width``.
-    This keeps form line lengths readable on wide windows, gives the long claim
-    forms enough width at the minimum window size, and keeps the column
-    centered. The column widget is tagged with ``PAGE_CONTENT_COLUMN`` so the
-    wizard can place the step indicator inside the same column.
+    inner content column expands up to ``max_width`` with compact horizontal
+    breathing margins so 960px windows keep maximum usable width while wide
+    displays stay centered and readable. The column widget is tagged with
+    ``PAGE_CONTENT_COLUMN`` so the wizard can place the step indicator and
+    unified top header inside the same column.
     """
     holder = QWidget()
     holder.setObjectName(PAGE_CONTENT_COLUMN)
     holder.setLayout(column_layout)
     holder.setMaximumWidth(max_width)
+    holder.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
     row = QHBoxLayout()
-    row.setContentsMargins(0, 0, 0, 0)
+    row.setContentsMargins(16, 6, 16, 4)
     row.addStretch(1)
-    row.addWidget(holder, 8)
+    row.addWidget(holder, 100)
     row.addStretch(1)
 
     outer = QVBoxLayout()
@@ -233,20 +235,26 @@ class DraftActionBar(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
+        layout.setSpacing(4)
 
         self.save_button = QPushButton("保存草稿")
         self.save_button.setObjectName(SECONDARY_BUTTON)
+        self.save_button.setIcon(theme_icon("save"))
+        self.save_button.setToolTip("保存草稿 (Ctrl+S)")
         self.save_button.setAccessibleName("保存草稿")
         self.save_button.setAccessibleDescription(
             "将当前填写内容加密保存为本地草稿文件，可稍后继续填写"
         )
         self.open_button = QPushButton("打开草稿")
         self.open_button.setObjectName(SECONDARY_BUTTON)
+        self.open_button.setIcon(theme_icon("open"))
+        self.open_button.setToolTip("打开草稿 (Ctrl+O)")
         self.open_button.setAccessibleName("打开草稿")
         self.open_button.setAccessibleDescription("打开此前保存的本地草稿并继续填写")
         self.profiles_button = QPushButton("常用档案")
         self.profiles_button.setObjectName(SECONDARY_BUTTON)
+        self.profiles_button.setIcon(theme_icon("profile"))
+        self.profiles_button.setToolTip("管理本机加密保存的常用档案")
         self.profiles_button.setAccessibleName("常用档案")
         self.profiles_button.setAccessibleDescription(
             "管理本机加密保存的常用当事人、委托代理人与常用法院档案"
@@ -254,6 +262,8 @@ class DraftActionBar(QWidget):
         self.profiles_button.clicked.connect(self.profiles_requested.emit)
         self.help_button = QPushButton("使用说明")
         self.help_button.setObjectName(SECONDARY_BUTTON)
+        self.help_button.setIcon(theme_icon("help"))
+        self.help_button.setToolTip("查看使用说明 (F1)")
         self.help_button.setAccessibleName("使用说明")
         self.help_button.setAccessibleDescription("查看填写顺序、核对要点与免责声明")
         self.help_button.clicked.connect(self.help_requested.emit)
@@ -262,7 +272,53 @@ class DraftActionBar(QWidget):
         layout.addWidget(self.open_button)
         layout.addWidget(self.profiles_button)
         layout.addWidget(self.help_button)
-        layout.addStretch(1)
+
+
+class _StepChip(QLabel):
+    """A step chip that turns into a back-navigation control once its step is done.
+
+    A plain label keeps the existing stylesheet contract (``QLabel#stepChip`` with
+    the ``stepState`` property) and the tests that read ``chip.text()``; the
+    clickability is layered on top so a completed step can be revisited directly
+    instead of pressing 上一步 repeatedly.
+    """
+
+    clicked = Signal()
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self._clickable = False
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+    def set_clickable(self, clickable):
+        """Allow or forbid activation (click, Space, Enter) of this chip."""
+        self._clickable = bool(clickable)
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if self._clickable else Qt.CursorShape.ArrowCursor
+        )
+        # Only a reachable step joins the tab chain, so the form's tab order is
+        # untouched until there is somewhere to go back to.
+        self.setFocusPolicy(
+            Qt.FocusPolicy.TabFocus if self._clickable else Qt.FocusPolicy.NoFocus
+        )
+
+    def is_clickable(self):
+        return self._clickable
+
+    def mousePressEvent(self, event):
+        if self._clickable and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._clickable and event.key() in (
+            Qt.Key.Key_Space,
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+        ):
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)
 
 
 class StepIndicator(QWidget):
@@ -270,8 +326,12 @@ class StepIndicator(QWidget):
 
     The current step is highlighted via the ``stepState`` dynamic property
     (``current`` / ``done`` / ``todo``) matched by the global stylesheet, so no
-    colour values appear in the view code itself.
+    colour values appear in the view code itself. Completed steps emit
+    :attr:`step_clicked` so the wizard can jump straight back to them.
     """
+
+    #: Emitted with the 1-based step number when a completed step is activated.
+    step_clicked = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -292,23 +352,27 @@ class StepIndicator(QWidget):
                 chips_layout.addWidget(connector, 0, Qt.AlignVCenter)
                 self._connectors.append(connector)
 
-            chip = QLabel(f"{index} {name}")
+            chip = _StepChip(f"{index} {name}")
             chip.setObjectName(STEP_CHIP)
             chip.setProperty("stepState", "todo")
             chip.setWordWrap(False)
+            chip.setAccessibleName(f"第{index}步：{name}")
+            chip.clicked.connect(lambda position=index: self.step_clicked.emit(position))
             chips_layout.addWidget(chip)
             self._chips.append(chip)
 
         self.case_label = QLabel("")
         self.case_label.setObjectName(CASE_CONTEXT_LABEL)
-        self.case_label.setWordWrap(True)
+        self.case_label.setWordWrap(False)
         self.case_label.setVisible(False)
 
+        chips_layout.addStretch(1)
+        chips_layout.addWidget(self.case_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 4)
-        layout.setSpacing(4)
+        layout.setContentsMargins(0, 0, 0, 2)
+        layout.setSpacing(0)
         layout.addLayout(chips_layout)
-        layout.addWidget(self.case_label)
 
         self._current = 0
 
@@ -336,6 +400,15 @@ class StepIndicator(QWidget):
             text = f"{marker} {STEP_NAMES[position - 1]}"
             if chip.text() != text:
                 chip.setText(text)
+            # Only a completed step is a navigation target: the current step is
+            # already here and a future step must not be reachable around its
+            # own validation.
+            chip.set_clickable(state == "done")
+            chip.setAccessibleDescription(
+                f"已完成，点击返回{STEP_NAMES[position - 1]}"
+                if state == "done"
+                else f"第{position}步：{STEP_NAMES[position - 1]}"
+            )
 
         # Connector between step N and N+1 is "done" once step N is completed.
         for position, connector in enumerate(self._connectors, start=1):

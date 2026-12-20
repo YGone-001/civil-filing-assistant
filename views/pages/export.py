@@ -1,27 +1,33 @@
 # File: views/pages/export.py
-# Purpose: Export page (document cards, output directory, text preview).
+# Purpose: Export page (split-pane config + live A4 preview workbench).
 # Encoding: UTF-8
-"""Export and preview: the document card strip, output-directory selection,
-the read-only text preview (built from the shared ``build_case_model`` path)
-and the result of the latest export. Labour cases show the arbitration
-application before filing and the complaint afterwards."""
+"""Export and preview: left scrollable configuration pane (document cards,
+optional litigation property preservation, read-only court fee reference,
+output directory, latest export result) paired with a live embedded A4-style
+document preview pane on the right (plus modal full-view fallback)."""
 
+import html as _html
 import os
-from PySide6.QtCore import Qt
+
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
+    QSplitter,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
+
 from models.calculations import CalculationError, format_money
 from models.court_fee import (
     COURT_FEE_DISCLAIMER,
@@ -30,27 +36,66 @@ from models.court_fee import (
     estimate_property_case_fee,
 )
 from models.preservation import PreservationApplication, default_preservation_dict
-from utils.preservation_security import evaluate_preservation_eligibility
 from utils.preferences import (
     clear_preferred_output_dir,
     default_output_directory,
     resolve_initial_output_dir,
     save_preferred_output_dir,
 )
+from utils.preservation_security import evaluate_preservation_eligibility
+from views.pages.base import _TitledPage
+from views.pages.common import _set_status
 from views.theme import (
     DOC_CARD,
     DOC_CARD_DESC,
     DOC_CARD_ICON,
     DOC_CARD_TITLE,
     ERROR_LABEL,
+    EXPORT_MAX_WIDTH,
+    HINT_LABEL,
     INFO_LABEL,
+    PREVIEW_BROWSER,
+    PREVIEW_PANE,
+    PREVIEW_TAB_BTN,
+    REFERENCE_LABEL,
     SECONDARY_BUTTON,
     SPACING_MD,
+    SPACING_SM,
     SUCCESS_LABEL,
     WARNING_LABEL,
 )
-from views.pages.base import _TitledPage
-from views.pages.common import _set_status, _wrap_in_scroll
+from views.widgets import _repolish, content_column
+
+
+class _ClickableDocCard(QWidget):
+    """Document summary card that emits ``clicked`` when pressed with the mouse."""
+
+    clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._interactive = False
+
+    def set_interactive(self, enabled, tooltip=""):
+        """Toggle pointer cursor and click dispatch for preview-linked cards."""
+        self._interactive = bool(enabled)
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor
+            if self._interactive
+            else Qt.CursorShape.ArrowCursor
+        )
+        self.setToolTip(tooltip if self._interactive else "")
+
+    def mouseReleaseEvent(self, event):
+        if (
+            self._interactive
+            and event.button() == Qt.MouseButton.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        ):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
 
 class _PreviewDialog(QDialog):
     """A scrollable, read-only document-style preview of the complaint.
@@ -87,6 +132,7 @@ class _PreviewDialog(QDialog):
         layout.addWidget(self.viewer)
 
         close_btn = QPushButton("关闭")
+        close_btn.setObjectName(SECONDARY_BUTTON)
         close_btn.clicked.connect(self.accept)
         layout.addWidget(close_btn)
 
@@ -113,73 +159,66 @@ class ExportPage(_TitledPage):
 
         # Default output directory: last chosen existing directory, or Desktop.
         self.output_dir = resolve_initial_output_dir()
+        self._active_preview_tab = "main"
 
-        layout = QVBoxLayout()
+        self.workbench_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.workbench_splitter.setChildrenCollapsible(False)
+        self.workbench_splitter.setHandleWidth(8)
 
-        intro_row = QHBoxLayout()
-        self.intro_label = QLabel("信息收集完毕，建议先预览完整起诉状，核对无误后再生成文书。")
-        self.intro_label.setWordWrap(True)
-        intro_row.addWidget(self.intro_label, 1)
-        self.preview_btn = QPushButton("预览起诉状")
-        self.preview_btn.setObjectName(SECONDARY_BUTTON)
-        self.preview_btn.setAccessibleName("预览起诉状")
-        self.preview_btn.clicked.connect(self.show_preview)
-        intro_row.addWidget(self.preview_btn)
-        layout.addLayout(intro_row)
+        # ================================================================== #
+        # Left Pane: scrollable export configuration & references
+        # ================================================================== #
+        left_scroll = QScrollArea()
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        left_scroll.setMinimumWidth(340)
 
-        # --- Three document cards (horizontal strip) ----------------------
+        left_content = QWidget()
+        layout = QVBoxLayout(left_content)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(SPACING_MD)
+
+        # --- Document cards (compact vertical list) ------------------------
         doc_group = QGroupBox("将生成的文书")
         doc_outer = QVBoxLayout()
-        doc_outer.setSpacing(SPACING_MD)
-        doc_cards = QHBoxLayout()
-        doc_cards.setSpacing(SPACING_MD)
+        doc_outer.setSpacing(SPACING_SM + 2)
         self._doc_cards = []
         for icon, title, desc in (
             ("诉", "民事起诉状", "当事人、请求与理由"),
             ("证", "证据清单", "证据与证明目的"),
             ("送", "送达地址确认书", "法院送达地址确认"),
         ):
-            card = QWidget()
-            card.setObjectName(DOC_CARD)
-            card_layout = QHBoxLayout(card)
-            card_layout.setSpacing(8)
-
-            icon_label = QLabel(icon)
-            icon_label.setObjectName(DOC_CARD_ICON)
-            icon_label.setFixedSize(32, 32)
-            icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            card_layout.addWidget(icon_label)
-
-            text_layout = QVBoxLayout()
-            text_layout.setSpacing(2)
-            title_label = QLabel(title)
-            title_label.setObjectName(DOC_CARD_TITLE)
-            text_layout.addWidget(title_label)
-            desc_label = QLabel(desc)
-            desc_label.setObjectName(DOC_CARD_DESC)
-            desc_label.setWordWrap(True)
-            text_layout.addWidget(desc_label)
-            card_layout.addLayout(text_layout)
-            card_layout.addStretch()
-
-            doc_cards.addWidget(card, 1)
+            card = self._build_doc_card(icon, title, desc)
+            icon_label = card.findChild(QLabel, DOC_CARD_ICON)
+            title_label = card.findChild(QLabel, DOC_CARD_TITLE)
+            desc_label = card.findChild(QLabel, DOC_CARD_DESC)
+            doc_outer.addWidget(card)
             self._doc_cards.append((card, icon_label, title_label, desc_label))
 
-        doc_outer.addLayout(doc_cards)
-
-        # Optional 4th card on a second row so 880px width never overflows.
+        # Optional 4th card (shown only when property preservation is enabled).
         self._preservation_card = self._build_doc_card(
             "保", "财产保全申请书", "诉讼中保全申请（可选）"
         )
         self._preservation_card.setVisible(False)
+        self._preservation_card.set_interactive(True, "点击在右侧切换预览")
+        self._preservation_card.clicked.connect(
+            lambda: self._switch_preview_tab("preservation")
+            if self.preview_pres_tab.isVisible()
+            else None
+        )
         doc_outer.addWidget(self._preservation_card)
+
+        self._doc_cards[0][0].set_interactive(True, "点击在右侧切换预览")
+        self._doc_cards[0][0].clicked.connect(lambda: self._switch_preview_tab("main"))
 
         self.evidence_hint = QLabel()
         self.evidence_hint.setObjectName(INFO_LABEL)
         self.evidence_hint.setWordWrap(True)
+        self.evidence_hint.setVisible(False)
         doc_outer.addWidget(self.evidence_hint)
+
         doc_note = QLabel("以上文书均为辅助生成的可编辑初稿，请人工核对后再行使用。")
-        doc_note.setObjectName(INFO_LABEL)
+        doc_note.setObjectName(HINT_LABEL)
         doc_note.setWordWrap(True)
         doc_outer.addWidget(doc_note)
         doc_group.setLayout(doc_outer)
@@ -189,29 +228,36 @@ class ExportPage(_TitledPage):
         self._preservation_data = default_preservation_dict()
         self.preservation_group = QGroupBox("可选第 4 文书：诉讼中《财产保全申请书》（默认关闭）")
         pres_layout = QVBoxLayout()
-        pres_layout.setSpacing(6)
+        pres_layout.setSpacing(SPACING_SM + 2)
 
-        pres_top_row = QHBoxLayout()
-        self.preservation_checkbox = QCheckBox(
-            "同时生成《财产保全申请书（诉讼中）》（可选，仅随民事起诉状同步提交）"
-        )
+        self.preservation_checkbox = QCheckBox("同时生成《财产保全申请书（诉讼中）》")
+        scope_note = "可选，默认关闭，仅限随民事起诉状向同一受诉法院同步提交（不含诉前保全与劳动仲裁前阶段）"
+        self.preservation_checkbox.setToolTip(scope_note)
+        self.preservation_checkbox.setAccessibleDescription(scope_note)
         self.preservation_checkbox.toggled.connect(self._on_preservation_toggled)
-        pres_top_row.addWidget(self.preservation_checkbox, 1)
+        pres_layout.addWidget(self.preservation_checkbox)
+        self.preservation_scope_note = QLabel(scope_note)
+        self.preservation_scope_note.setObjectName(HINT_LABEL)
+        self.preservation_scope_note.setWordWrap(True)
+        pres_layout.addWidget(self.preservation_scope_note)
 
+        pres_btn_row = QHBoxLayout()
+        pres_btn_row.setSpacing(SPACING_MD)
         self.preservation_config_btn = QPushButton("配置保全信息…")
         self.preservation_config_btn.setObjectName(SECONDARY_BUTTON)
         self.preservation_config_btn.setAccessibleName("配置财产保全申请书")
         self.preservation_config_btn.clicked.connect(self.open_preservation_dialog)
         self.preservation_config_btn.setVisible(False)
-        pres_top_row.addWidget(self.preservation_config_btn)
+        pres_btn_row.addWidget(self.preservation_config_btn)
 
         self.preservation_preview_btn = QPushButton("预览财产保全申请书")
         self.preservation_preview_btn.setObjectName(SECONDARY_BUTTON)
         self.preservation_preview_btn.setAccessibleName("预览财产保全申请书")
         self.preservation_preview_btn.clicked.connect(self.show_preservation_preview)
         self.preservation_preview_btn.setVisible(False)
-        pres_top_row.addWidget(self.preservation_preview_btn)
-        pres_layout.addLayout(pres_top_row)
+        pres_btn_row.addWidget(self.preservation_preview_btn)
+        pres_btn_row.addStretch(1)
+        pres_layout.addLayout(pres_btn_row)
 
         self.preservation_status_label = QLabel("")
         self.preservation_status_label.setObjectName(INFO_LABEL)
@@ -228,7 +274,10 @@ class ExportPage(_TitledPage):
         fee_layout.setSpacing(6)
 
         self.court_fee_label = QLabel("")
-        self.court_fee_label.setObjectName(INFO_LABEL)
+        # The group box already frames this reference block, so the label itself
+        # stays borderless: one filled notice per column is enough, and the fee
+        # figures read better as plain text than as a second coloured panel.
+        self.court_fee_label.setObjectName(REFERENCE_LABEL)
         self.court_fee_label.setWordWrap(True)
         self.court_fee_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -246,9 +295,8 @@ class ExportPage(_TitledPage):
         trial_prompt = QLabel("自定义标的额试算（元）：")
         self.court_fee_custom_input = QLineEdit()
         self.court_fee_custom_input.setMaxLength(20)
-        self.court_fee_custom_input.setPlaceholderText(
-            "可输入含暂计利息后的总标的试算，不保存"
-        )
+        self.court_fee_custom_input.setMinimumWidth(80)
+        self.court_fee_custom_input.setPlaceholderText("含暂计利息总标的，不保存")
         self.court_fee_custom_input.setAccessibleName("自定义标的额试算")
         self.court_fee_custom_input.setAccessibleDescription(
             "输入任意金额仅作财产案件受理费只读试算，不会写入草稿或 Word 文书"
@@ -269,6 +317,7 @@ class ExportPage(_TitledPage):
         fee_layout.addWidget(self.court_fee_trial_row)
 
         self.court_fee_disclaimer = QLabel(COURT_FEE_DISCLAIMER)
+        self.court_fee_disclaimer.setObjectName(HINT_LABEL)
         self.court_fee_disclaimer.setWordWrap(True)
         fee_layout.addWidget(self.court_fee_disclaimer)
 
@@ -279,33 +328,37 @@ class ExportPage(_TitledPage):
         # --- Output directory ---------------------------------------------
         dir_group = QGroupBox("保存位置")
         dir_layout = QVBoxLayout()
+        dir_layout.setSpacing(SPACING_SM + 2)
         self.dir_label = QLabel(self.output_dir)
         self.dir_label.setWordWrap(True)
         dir_layout.addWidget(self.dir_label)
 
-        dir_btn_layout = QHBoxLayout()
+        dir_btn_row1 = QHBoxLayout()
+        dir_btn_row1.setSpacing(SPACING_MD)
         self.change_dir_btn = QPushButton("更改目录")
         self.change_dir_btn.setObjectName(SECONDARY_BUTTON)
         self.change_dir_btn.setAccessibleName("更改输出目录")
         self.change_dir_btn.clicked.connect(self.change_directory)
-        dir_btn_layout.addWidget(self.change_dir_btn)
+        dir_btn_row1.addWidget(self.change_dir_btn)
 
         self.open_dir_btn = QPushButton("打开输出目录")
         self.open_dir_btn.setObjectName(SECONDARY_BUTTON)
         self.open_dir_btn.setAccessibleName("打开输出目录")
         self.open_dir_btn.clicked.connect(self.open_output_directory)
-        dir_btn_layout.addWidget(self.open_dir_btn)
+        dir_btn_row1.addWidget(self.open_dir_btn)
 
         self.reset_dir_btn = QPushButton("恢复默认（桌面）")
         self.reset_dir_btn.setObjectName(SECONDARY_BUTTON)
         self.reset_dir_btn.setAccessibleName("恢复默认保存位置")
         self.reset_dir_btn.setAccessibleDescription("将导出目录恢复为当前用户桌面")
         self.reset_dir_btn.clicked.connect(self.reset_directory)
-        dir_btn_layout.addWidget(self.reset_dir_btn)
-        dir_btn_layout.addStretch()
-        dir_btn_widget = QWidget()
-        dir_btn_widget.setLayout(dir_btn_layout)
-        dir_layout.addWidget(dir_btn_widget)
+        dir_btn_row1.addStretch(1)
+        dir_layout.addLayout(dir_btn_row1)
+
+        dir_btn_row2 = QHBoxLayout()
+        dir_btn_row2.addWidget(self.reset_dir_btn)
+        dir_btn_row2.addStretch(1)
+        dir_layout.addLayout(dir_btn_row2)
 
         dir_group.setLayout(dir_layout)
         layout.addWidget(dir_group)
@@ -325,32 +378,96 @@ class ExportPage(_TitledPage):
         self.open_result_btn.setAccessibleName("打开本次生成的文件夹")
         self.open_result_btn.clicked.connect(self.open_last_export_directory)
         result_btn_layout.addWidget(self.open_result_btn)
-        result_btn_layout.addStretch()
+        result_btn_layout.addStretch(1)
         result_layout.addLayout(result_btn_layout)
 
         self.result_group.setLayout(result_layout)
         self.result_group.setVisible(False)
         layout.addWidget(self.result_group)
 
+        layout.addStretch(1)
+        left_scroll.setWidget(left_content)
+
+        # ================================================================== #
+        # Right Pane: live embedded A4 document preview workbench
+        # ================================================================== #
+        preview_pane = QWidget()
+        preview_pane.setObjectName(PREVIEW_PANE)
+        preview_pane.setMinimumWidth(380)
+        preview_layout = QVBoxLayout(preview_pane)
+        preview_layout.setContentsMargins(12, 10, 12, 12)
+        preview_layout.setSpacing(SPACING_SM + 2)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
+
+        self.preview_main_tab = QPushButton("民事起诉状")
+        self.preview_main_tab.setObjectName(PREVIEW_TAB_BTN)
+        self.preview_main_tab.setProperty("tabActive", "true")
+        self.preview_main_tab.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_main_tab.clicked.connect(lambda: self._switch_preview_tab("main"))
+        toolbar.addWidget(self.preview_main_tab)
+
+        self.preview_pres_tab = QPushButton("财产保全申请书")
+        self.preview_pres_tab.setObjectName(PREVIEW_TAB_BTN)
+        self.preview_pres_tab.setProperty("tabActive", "false")
+        self.preview_pres_tab.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_pres_tab.setVisible(False)
+        self.preview_pres_tab.clicked.connect(lambda: self._switch_preview_tab("preservation"))
+        toolbar.addWidget(self.preview_pres_tab)
+
+        toolbar.addStretch(1)
+
+        self.preview_btn = QPushButton("预览起诉状")
+        self.preview_btn.setObjectName(SECONDARY_BUTTON)
+        self.preview_btn.setAccessibleName("预览起诉状")
+        self.preview_btn.setToolTip("在独立窗口中放大查看完整文书预览")
+        self.preview_btn.clicked.connect(self.show_preview)
+        toolbar.addWidget(self.preview_btn)
+        preview_layout.addLayout(toolbar)
+
+        self.intro_label = QLabel("信息收集完毕，可在右侧核对文书初稿后再生成 Word 文件。")
+        self.intro_label.setObjectName(HINT_LABEL)
+        self.intro_label.setWordWrap(True)
+        preview_layout.addWidget(self.intro_label)
+
+        self.inline_preview = QTextBrowser()
+        self.inline_preview.setObjectName(PREVIEW_BROWSER)
+        self.inline_preview.setReadOnly(True)
+        self.inline_preview.setOpenExternalLinks(False)
+        self.inline_preview.setAccessibleName("实时文书预览")
+        self.inline_preview.setAccessibleDescription("按当前填写内容生成的文书近似预览")
+        preview_layout.addWidget(self.inline_preview, 1)
+
+        self.workbench_splitter.addWidget(left_scroll)
+        self.workbench_splitter.addWidget(preview_pane)
+        self.workbench_splitter.setStretchFactor(0, 46)
+        self.workbench_splitter.setStretchFactor(1, 54)
+        self.workbench_splitter.setSizes([480, 560])
+
         self.last_export_dir = None
 
-        self.setLayout(_wrap_in_scroll(layout))
+        outer = QVBoxLayout()
+        outer.setContentsMargins(0, 4, 0, 0)
+        outer.addWidget(self.workbench_splitter, 1)
+        self.setLayout(content_column(outer, max_width=EXPORT_MAX_WIDTH))
 
     @staticmethod
     def _build_doc_card(icon, title, desc):
-        card = QWidget()
+        card = _ClickableDocCard()
         card.setObjectName(DOC_CARD)
         card_layout = QHBoxLayout(card)
+        card_layout.setContentsMargins(8, 6, 8, 6)
         card_layout.setSpacing(8)
 
         icon_label = QLabel(icon)
         icon_label.setObjectName(DOC_CARD_ICON)
-        icon_label.setFixedSize(32, 32)
+        icon_label.setFixedSize(28, 28)
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         card_layout.addWidget(icon_label)
 
         text_layout = QVBoxLayout()
-        text_layout.setSpacing(2)
+        text_layout.setSpacing(1)
         title_label = QLabel(title)
         title_label.setObjectName(DOC_CARD_TITLE)
         text_layout.addWidget(title_label)
@@ -358,8 +475,7 @@ class ExportPage(_TitledPage):
         desc_label.setObjectName(DOC_CARD_DESC)
         desc_label.setWordWrap(True)
         text_layout.addWidget(desc_label)
-        card_layout.addLayout(text_layout)
-        card_layout.addStretch()
+        card_layout.addLayout(text_layout, 1)
         return card
 
     # ------------------------------------------------------------------ #
@@ -381,7 +497,7 @@ class ExportPage(_TitledPage):
             if arbitration_mode
             else ("诉", "民事起诉状", "当事人、请求与理由")
         )
-        for spec, (card, icon_label, title_label, desc_label) in zip(
+        for spec, (_card, icon_label, title_label, desc_label) in zip(
             (specs,
              ("证", "证据清单", "证据与证明目的"),
              ("送", "送达地址确认书", "法院送达地址确认")),
@@ -395,14 +511,16 @@ class ExportPage(_TitledPage):
         self._doc_cards[2][0].setVisible(not arbitration_mode)
         if arbitration_mode:
             self.intro_label.setText(
-                "信息收集完毕，建议先预览完整劳动仲裁申请书，核对无误后再生成文书。"
+                "信息收集完毕，可在右侧核对劳动仲裁申请书初稿后再生成 Word 文件。"
             )
+            self.preview_main_tab.setText("劳动仲裁申请书")
             self.preview_btn.setText("预览仲裁申请书")
             self.preview_btn.setAccessibleName("预览劳动仲裁申请书")
         else:
             self.intro_label.setText(
-                "信息收集完毕，建议先预览完整起诉状，核对无误后再生成文书。"
+                "信息收集完毕，可在右侧核对民事起诉状初稿后再生成 Word 文件。"
             )
+            self.preview_main_tab.setText("民事起诉状")
             self.preview_btn.setText("预览起诉状")
             self.preview_btn.setAccessibleName("预览起诉状")
 
@@ -418,6 +536,9 @@ class ExportPage(_TitledPage):
                 messages.append("已填写的第三人信息会保留在草稿中，仅用于民事文书。")
         _set_status(self.evidence_hint, "\n".join(messages))
         self.refresh_court_fee_hint()
+        # refresh_preservation_ui() ends by calling refresh_inline_preview() in
+        # every branch, so building the preview again here would do the same
+        # work twice on every entry to the export page.
         self.refresh_preservation_ui()
 
     def _on_preservation_toggled(self, checked):
@@ -452,7 +573,7 @@ class ExportPage(_TitledPage):
         return not PreservationApplication.from_dict(self.get_preservation_data()).is_default_empty()
 
     def refresh_preservation_ui(self):
-        """Synchronize preservation card, action buttons and live gate status."""
+        """Synchronize preservation card, action buttons, preview tabs and live gate status."""
         arbitration_mode = self._arbitration_mode()
         enabled = bool(self.preservation_checkbox.isChecked())
         self.preservation_checkbox.setEnabled(not arbitration_mode)
@@ -462,20 +583,27 @@ class ExportPage(_TitledPage):
         self.preservation_preview_btn.setEnabled(enabled and not arbitration_mode)
         self._preservation_card.setVisible(enabled and not arbitration_mode)
 
+        show_pres_tab = enabled and not arbitration_mode
+        self.preview_pres_tab.setVisible(show_pres_tab)
+        if not show_pres_tab and self._active_preview_tab == "preservation":
+            self._active_preview_tab = "main"
+        self._sync_preview_tab_styles()
+
         if arbitration_mode:
             if enabled:
-                self.preservation_status_label.setObjectName(WARNING_LABEL)
-                _set_status(
-                    self.preservation_status_label,
+                self._set_preservation_status(
+                    WARNING_LABEL,
                     "当前处于“尚未申请劳动仲裁”阶段，仅导出劳动仲裁申请书与证据清单，暂不支持随附《诉讼中财产保全申请书》；"
                     "请取消勾选后导出，或待进法院起诉阶段再使用。",
                 )
             else:
                 _set_status(self.preservation_status_label, "")
+            self.refresh_inline_preview()
             return
 
         if not enabled:
             _set_status(self.preservation_status_label, "")
+            self.refresh_inline_preview()
             return
 
         wizard = self.wizard()
@@ -487,24 +615,86 @@ class ExportPage(_TitledPage):
             model = build_case_model(wizard)
             elig = evaluate_preservation_eligibility(model, self.get_preservation_data())
         except Exception:
-            _set_status(self.preservation_status_label, "请点击“配置保全信息…”完善保全申请要素。")
+            self._set_preservation_status(INFO_LABEL, "请点击“配置保全信息…”完善保全申请要素。")
+            self.refresh_inline_preview()
             return
 
         if not elig.eligible:
-            self.preservation_status_label.setObjectName(ERROR_LABEL)
-            _set_status(self.preservation_status_label, f"待完善后方可导出保全申请书：{elig.reason}")
+            self._set_preservation_status(
+                ERROR_LABEL, f"待完善后方可导出保全申请书：{elig.reason}"
+            )
         elif elig.warnings:
-            self.preservation_status_label.setObjectName(WARNING_LABEL)
-            _set_status(
-                self.preservation_status_label,
-                "已就绪（附风险提示）：" + "；".join(elig.warnings),
+            self._set_preservation_status(
+                WARNING_LABEL, "已就绪（附风险提示）：" + "；".join(elig.warnings)
             )
         else:
-            self.preservation_status_label.setObjectName(SUCCESS_LABEL)
             data = self.get_preservation_data()
-            _set_status(
-                self.preservation_status_label,
+            self._set_preservation_status(
+                SUCCESS_LABEL,
                 f"已配置诉讼中财产保全（请求金额：{data['amount']} 元），导出时将同步生成第 4 份文书。",
+            )
+        self.refresh_inline_preview()
+
+    def _set_preservation_status(self, object_name, text):
+        if self.preservation_status_label.objectName() != object_name:
+            self.preservation_status_label.setObjectName(object_name)
+            _repolish(self.preservation_status_label)
+        _set_status(self.preservation_status_label, text)
+
+    def _switch_preview_tab(self, tab_name):
+        if tab_name not in ("main", "preservation"):
+            return
+        self._active_preview_tab = tab_name
+        self._sync_preview_tab_styles()
+        self.refresh_inline_preview()
+
+    def _sync_preview_tab_styles(self):
+        main_active = "true" if self._active_preview_tab == "main" else "false"
+        pres_active = "true" if self._active_preview_tab == "preservation" else "false"
+        for btn, prop in (
+            (self.preview_main_tab, main_active),
+            (self.preview_pres_tab, pres_active),
+        ):
+            if btn.property("tabActive") != prop:
+                btn.setProperty("tabActive", prop)
+                _repolish(btn)
+
+    def refresh_inline_preview(self):
+        """Render the embedded A4 preview safely without raising."""
+        wizard = self.wizard()
+        if wizard is None:
+            return
+        try:
+            from presenters.model_builder import build_case_model
+
+            model = build_case_model(wizard)
+            if self._active_preview_tab == "preservation":
+                elig = evaluate_preservation_eligibility(model, self.get_preservation_data())
+                if not elig.eligible:
+                    msg = _html.escape(elig.reason or "请先点击“配置保全信息…”完善要素。")
+                    self.inline_preview.setHtml(
+                        f"<div style='padding:24px;color:#4B5563;font-size:13px;'>"
+                        f"<b>财产保全申请书预览暂不可用</b><p>{msg}</p></div>"
+                    )
+                    return
+                from utils.document_preview import build_preservation_html
+
+                self.inline_preview.setHtml(build_preservation_html(model))
+                return
+
+            if self._arbitration_mode():
+                from utils.document_preview import build_arbitration_html
+
+                self.inline_preview.setHtml(build_arbitration_html(model))
+            else:
+                from utils.document_preview import build_complaint_html
+
+                self.inline_preview.setHtml(build_complaint_html(model))
+        except Exception as exc:
+            err = _html.escape(str(exc))
+            self.inline_preview.setHtml(
+                f"<div style='padding:24px;color:#4B5563;font-size:13px;'>"
+                f"<b>暂无法生成实时预览</b><p>{err}</p></div>"
             )
 
     def open_preservation_dialog(self):

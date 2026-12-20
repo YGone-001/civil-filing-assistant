@@ -56,6 +56,8 @@ from views.pages.common import (
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
+    required_label,
+    set_required,
     add_facts_examples_button,
     add_supplement_section,
 )
@@ -89,20 +91,20 @@ class LoanClaimPage(_TitledPage):
             self.disbursement_mode_combo.addItem(LOAN_DISBURSEMENT_LABELS[mode], mode)
         self.disbursement_mode_combo.setAccessibleName("出借方式")
 
-        self._loan_date_label = QLabel("借款发生日期:")
+        self._loan_date_label = required_label("借款发生日期*:")
         self.loan_date = DateLineEdit(restrict_future=True)
         self.loan_date.setPlaceholderText("格式 YYYY-MM-DD，如 2023-01-01")
 
         self.loan_reason = QLineEdit()
         self.loan_reason.setPlaceholderText("如: 资金周转 / 装修房屋")
 
-        self._payment_method_label = QLabel("交付方式:")
+        self._payment_method_label = required_label("交付方式*:")
         self.payment_method = QLineEdit()
         self.payment_method.setPlaceholderText("如: 银行转账、微信、支付宝、现金")
 
         # Multi-advance disbursement ledger: keeps single-advance defaults untouched
         # and reveals structured rows when user explicitly selects multi-advance.
-        self._disbursement_label = QLabel("出借明细:")
+        self._disbursement_label = required_label("出借明细*:")
         self.disbursement_panel = QWidget()
         disb_layout = QVBoxLayout(self.disbursement_panel)
         disb_layout.setContentsMargins(0, 0, 0, 0)
@@ -185,7 +187,7 @@ class LoanClaimPage(_TitledPage):
 
         basics.addRow("出借方式:", self.disbursement_mode_combo)
         basics.addRow(self._loan_date_label, self.loan_date)
-        basics.addRow("借款理由:", self.loan_reason)
+        basics.addRow("借款理由*:", self.loan_reason)
         basics.addRow(self._payment_method_label, self.payment_method)
         basics.addRow(self._disbursement_label, self.disbursement_panel)
         basics.addRow("是否有借条:", iou_layout)
@@ -214,7 +216,7 @@ class LoanClaimPage(_TitledPage):
         self.start_date = DateLineEdit(restrict_future=True)
         self.start_date.setPlaceholderText("格式 YYYY-MM-DD，如 2023-05-01")
 
-        amounts.addRow("借款本金(元):", self.principal)
+        amounts.addRow("借款本金(元)*:", self.principal)
         amounts.addRow("约定年利率(%):", self.rate)
         amounts.addRow("", self.rate_warning)
         amounts.addRow("利息起算日:", self.start_date)
@@ -232,7 +234,7 @@ class LoanClaimPage(_TitledPage):
             self.repayment_group.addButton(button, identifier)
             repayment_layout.addWidget(button)
         self.repayment_unknown.setChecked(True)
-        amounts.addRow("还款情况:", repayment_layout)
+        amounts.addRow("还款情况*:", repayment_layout)
 
         self.repayment_hint = QLabel(loan_repayment_issue(self.get_has_repayment()))
         self.repayment_hint.setObjectName(WARNING_LABEL)
@@ -251,7 +253,7 @@ class LoanClaimPage(_TitledPage):
         self.remaining_principal = QLineEdit()
         self.remaining_principal.setPlaceholderText("请填写已还款后的剩余未还本金，单位：元")
         _decimal_validator(self.remaining_principal)
-        repayment_form.addRow("剩余未还本金(元):", self.remaining_principal)
+        repayment_form.addRow(required_label("剩余未还本金(元)*:"), self.remaining_principal)
         repayment_panel_layout.addLayout(repayment_form)
 
         self.repayment_table = QTableWidget(0, 4)
@@ -296,7 +298,7 @@ class LoanClaimPage(_TitledPage):
         repayment_panel_layout.addLayout(repayment_buttons)
 
         self.repayment_panel.setVisible(False)
-        amounts.addRow("还款明细:", self.repayment_panel)
+        amounts.addRow("还款明细*:", self.repayment_panel)
 
         # --- 三、保证人信息（如有） -----------------------------------------
         guarantor = _section(root, "三、保证人信息（如有）")
@@ -346,7 +348,7 @@ class LoanClaimPage(_TitledPage):
 
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 广州市天河区人民法院")
-        court.addRow("建议管辖法院:", self.court_name)
+        court.addRow("建议管辖法院*:", self.court_name)
 
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)
@@ -604,7 +606,7 @@ class LoanClaimPage(_TitledPage):
         for key in GUARANTEE_PERIOD_MODES:
             p_mode.addItem(GUARANTEE_PERIOD_LABELS[key], key)
 
-        p_text_label = QLabel("约定保证期间:")
+        p_text_label = required_label("约定保证期间:")
         p_text = QLineEdit()
         p_text.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_period_text"])
         p_text.setPlaceholderText("如: 主债务履行期限届满之日起二年")
@@ -617,8 +619,8 @@ class LoanClaimPage(_TitledPage):
         g_scope.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_scope"])
         g_scope.setPlaceholderText("选填，如: 借款本金、利息及实现债权的费用")
 
-        form.addRow("保证方式:", g_type)
-        form.addRow("保证期间:", p_mode)
+        form.addRow(required_label("保证方式*:"), g_type)
+        form.addRow(required_label("保证期间*:"), p_mode)
         form.addRow(p_text_label, p_text)
         form.addRow("保证签约日期:", g_date)
         form.addRow("担保范围:", g_scope)
@@ -644,6 +646,8 @@ class LoanClaimPage(_TitledPage):
             checked = is_guarantor.isChecked()
             detail_widget.setVisible(checked)
             agreed = checked and p_mode.currentData() == GUARANTEE_PERIOD_AGREED
+            # Keep the per-defendant accessibleName set by sync_guarantor_rows.
+            set_required(p_text_label, agreed)
             p_text_label.setVisible(agreed)
             p_text.setVisible(agreed)
             self._sync_all_hints()

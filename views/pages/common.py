@@ -9,6 +9,7 @@ layout construction used by every claim page. Imported by the page modules
 and re-exported through the ``views/wizard_pages.py`` compatibility facade.
 """
 
+import html
 import re
 
 from PySide6.QtCore import QRegularExpression, Qt
@@ -41,6 +42,7 @@ from utils.evidence_library import (
     is_lawyer_fee_quick_claim,
 )
 from views.theme import (
+    COLOR_DANGER,
     ERROR_LABEL,
     INFO_LABEL,
     PRIMARY_BUTTON,
@@ -51,7 +53,107 @@ from views.theme import (
     SPACING_MD,
     SPACING_SM,
 )
-from views.widgets import content_column
+from views.widgets import DateLineEdit, content_column
+
+# The required-field marker. Labels that carry it are rendered with the marker in
+# the danger tone, and the marker never leaks into an accessible name.
+_REQUIRED_MARK = "*"
+
+# Width tiers for format-driven inputs. A date or an amount never needs the full
+# column, and capping them keeps a row of short fields visually even instead of
+# stretching every input to the same edge.
+_DATE_FIELD_MAX_WIDTH = 180
+_SHORT_FIELD_MAX_WIDTH = 200
+
+# A long placeholder carries guidance ("必填，人工核对确认后的…"), so the cap
+# grows to fit it rather than clipping the hint — up to this limit.
+_PLACEHOLDER_MAX_WIDTH = 320
+#: Padding plus the trailing calendar action, i.e. width the text cannot use.
+_FIELD_CHROME_WIDTH = 48
+
+
+def _required_markup(text):
+    """Return *text* as rich text with every required marker tinted."""
+    parts = [html.escape(part) for part in text.split(_REQUIRED_MARK)]
+    marker = f'<span style="color:{COLOR_DANGER}">{_REQUIRED_MARK}</span>'
+    return marker.join(parts)
+
+
+def required_label(text):
+    """Build a form label, tinting its required marker when it has one.
+
+    The original plain text is kept in the ``plainLabelText`` property so
+    accessibility naming never has to parse markup.
+    """
+    label = QLabel(text)
+    if _REQUIRED_MARK in text:
+        label.setText(_required_markup(text))
+        label.setProperty("plainLabelText", text)
+    return label
+
+
+def _with_marker(text, required):
+    """Return *text* carrying exactly one required marker, or none."""
+    base = text.replace(_REQUIRED_MARK, "")
+    if not required:
+        return base
+    if ":" in base:
+        return base.replace(":", f"{_REQUIRED_MARK}:", 1)
+    return base + _REQUIRED_MARK
+
+
+def set_label_text(label, text, required=False):
+    """Replace a form label's text, keeping the required marker consistent.
+
+    Used by pages whose wording depends on the selected branch: the marker is
+    re-rendered with the new text and the plain text is stored, so accessibility
+    naming never has to parse markup.
+    """
+    text = _with_marker(text, required)
+    label.setText(_required_markup(text) if _REQUIRED_MARK in text else text)
+    label.setProperty("plainLabelText", text)
+
+
+def set_required(label, required, field=None):
+    """Show or hide the required marker on an existing form label.
+
+    When *field* is supplied, its accessible description is refreshed too:
+    whether an input is announced as 必填 can depend on the selected branch
+    just like the visible marker does.
+    """
+    plain = label.property("plainLabelText")
+    if not isinstance(plain, str) or not plain:
+        plain = label.text()
+    set_label_text(label, plain, required)
+    if field is not None:
+        _set_label_field_accessibility(label, field)
+
+
+def _apply_field_width_tier(field):
+    """Cap format-driven inputs (dates, amounts, phone numbers) to a short width.
+
+    The cap is a maximum, not a fixed width: a field whose placeholder needs more
+    room keeps it, so guidance text is never clipped to make the row look tidy.
+    """
+    if isinstance(field, DateLineEdit):
+        cap = _DATE_FIELD_MAX_WIDTH
+    elif isinstance(field, QLineEdit):
+        validator = field.validator()
+        if not isinstance(validator, QRegularExpressionValidator):
+            return
+        pattern = validator.regularExpression().pattern()
+        if pattern not in (_DECIMAL_INPUT_PATTERN.pattern(), _PHONE_INPUT_PATTERN.pattern()):
+            return
+        cap = _SHORT_FIELD_MAX_WIDTH
+    else:
+        return
+
+    placeholder = field.placeholderText()
+    if placeholder:
+        needed = field.fontMetrics().horizontalAdvance(placeholder) + _FIELD_CHROME_WIDTH
+        cap = max(cap, min(needed, _PLACEHOLDER_MAX_WIDTH))
+    field.setMaximumWidth(cap)
+
 
 def _set_status(label, text):
     """Set a status label's text and hide it when empty.
@@ -99,17 +201,26 @@ def _set_label_field_accessibility(label, field, prefix=""):
     label text (without its trailing colon) is copied onto the input, prefixed
     by the party number where applicable.  Shared by every form builder here so
     the convention cannot drift between the party cards and the case-fact grids.
+
+    A required marker is dropped from the name (it is punctuation, not a name)
+    and announced through the description instead, so the name stays stable for
+    both screen readers and the tests that pin it.
     """
     if not isinstance(label, QLabel) or not isinstance(
         field, (QLineEdit, QTextEdit, QPlainTextEdit)
     ):
         return
-    label_text = label.text().replace(":", "").replace("：", "").strip()
+    plain = label.property("plainLabelText")
+    raw = plain if isinstance(plain, str) and plain else label.text()
+    required = _REQUIRED_MARK in raw
+    label_text = (
+        raw.replace(_REQUIRED_MARK, "").replace(":", "").replace("：", "").strip()
+    )
     if not label_text:
         return
     name = f"{prefix}{label_text}" if prefix else label_text
     field.setAccessibleName(name)
-    field.setAccessibleDescription(f"填写{name}")
+    field.setAccessibleDescription(f"填写{name}（必填）" if required else f"填写{name}")
 
 
 def _set_form_accessibility(form, prefix=""):
@@ -170,10 +281,11 @@ class _TwoColumnForm:
             # selected procedure) is used verbatim instead of being wrapped.
             label = label_text
         else:
-            label = QLabel(label_text)
+            label = required_label(label_text)
         label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.grid.addWidget(label, self._row, column)
         self.grid.addWidget(self._as_widget(field), self._row, column + 1)
+        _apply_field_width_tier(field)
         if isinstance(field, self._NAMEABLE):
             _set_label_field_accessibility(label, field)
         if self._slot == 1:
@@ -187,6 +299,7 @@ class _TwoColumnForm:
             self._row += 1
             self._slot = 0
         self.grid.addWidget(self._as_widget(widget), self._row, 0, 1, 4)
+        _apply_field_width_tier(widget)
         self._row += 1
 
     def addFullRow(self, label_text, field):
@@ -197,10 +310,11 @@ class _TwoColumnForm:
         if isinstance(label_text, QLabel):
             label = label_text
         else:
-            label = QLabel(label_text)
+            label = required_label(label_text)
         label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.grid.addWidget(label, self._row, 0)
         self.grid.addWidget(self._as_widget(field), self._row, 1, 1, 3)
+        _apply_field_width_tier(field)
         if isinstance(field, self._NAMEABLE):
             _set_label_field_accessibility(label, field)
         self._row += 1

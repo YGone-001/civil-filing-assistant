@@ -152,7 +152,7 @@ class DivorceClaimPage(_TitledPage):
         self.separation_start_date = DateLineEdit(restrict_future=True)
         self.separation_start_date.setPlaceholderText("格式 YYYY-MM-DD，如 2022-01-01")
 
-        marriage.addRow("登记结婚日期:", self.marriage_date)
+        marriage.addRow("登记结婚日期*:", self.marriage_date)
         marriage.addRow("离婚原因:", self.divorce_reason)
         marriage.addRow("分居起始日期:", self.separation_start_date)
         add_facts_examples_button(self, marriage)
@@ -189,7 +189,7 @@ class DivorceClaimPage(_TitledPage):
         self.cond_hint.setWordWrap(True)
         self.cond_hint.setVisible(False)
 
-        child.addRow("子女姓名:", self.child_name)
+        child.addRow("子女姓名*:", self.child_name)
         child.addRow("子女出生日期:", self.child_birthday)
         child.addRow("抚养权诉求:", self.custody_preference)
         child.addRow("月抚养费金额(元):", self.support_monthly)
@@ -235,7 +235,7 @@ class DivorceClaimPage(_TitledPage):
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 北京市朝阳区人民法院")
 
-        court.addRow("建议管辖法院:", self.court_name)
+        court.addRow("建议管辖法院*:", self.court_name)
 
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)

@@ -47,6 +47,9 @@ from views.pages.common import (
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
+    required_label,
+    set_label_text,
+    set_required,
     add_facts_examples_button,
     add_supplement_section,
 )
@@ -192,7 +195,7 @@ class LaborClaimPage(_TitledPage):
         self.procedure_description.setObjectName(REMINDER_LABEL)
         self.procedure_description.setWordWrap(True)
 
-        arbitration.addRow("程序状态:", self.procedure_combo)
+        arbitration.addRow("程序状态*:", self.procedure_combo)
         arbitration.addRow("", self.procedure_description)
 
         # Conditional inputs, revealed per state. Every row owns its QLabel so
@@ -204,32 +207,32 @@ class LaborClaimPage(_TitledPage):
         self.arb_case_no = QLineEdit()
         self.arb_case_no.setPlaceholderText("如: 京朝劳人仲字〔2024〕第1号（选填）")
 
-        self._commission_label = QLabel("仲裁机构:")
+        self._commission_label = required_label("仲裁机构*:")
         self._case_no_label = QLabel("仲裁案号:")
 
         self.arb_receipt_date = DateLineEdit(restrict_future=True)
         self.arb_receipt_date.setPlaceholderText("格式 YYYY-MM-DD")
-        self._receipt_label = QLabel("收到裁决书日期:")
+        self._receipt_label = required_label("收到裁决书日期*:")
 
         self.arb_application_date = DateLineEdit(restrict_future=True)
         self.arb_application_date.setPlaceholderText("格式 YYYY-MM-DD")
-        self._application_label = QLabel("申请仲裁日期:")
+        self._application_label = required_label("申请仲裁日期*:")
 
         self.arb_acceptance_date = DateLineEdit(restrict_future=True)
         self.arb_acceptance_date.setPlaceholderText("见受理通知书，格式 YYYY-MM-DD")
-        self._acceptance_label = QLabel("仲裁受理日期:")
+        self._acceptance_label = required_label("仲裁受理日期*:")
 
         (self.refusal_group, refusal_layout, self._refusal_buttons) = _choice_group(
             self, LABOR_REFUSAL_GROUNDS, REFUSAL_GROUND_LABELS
         )
-        self._refusal_label = QLabel("不予受理理由:")
+        self._refusal_label = required_label("不予受理理由*:")
         self._refusal_row = _full_width_row(refusal_layout)
         refusal_layout.setColumnStretch(0, 1)
         refusal_layout.setColumnStretch(1, 1)
 
         (self.delay_group, self.delay_yes, self.delay_no, self.delay_unknown,
          delay_layout) = _tri_state_group(self, "是", "否")
-        self._delay_label = QLabel("迟延是否因下列情形造成:")
+        self._delay_label = required_label("迟延是否因下列情形造成*:")
         self._delay_help = QLabel(
             "移送管辖、送达延误、等待另案诉讼结果或评残结论、等待开庭、"
             "启动鉴定程序或委托其他部门调查取证"
@@ -245,7 +248,7 @@ class LaborClaimPage(_TitledPage):
         (self.role_group, role_layout, self._role_buttons) = _choice_group(
             self, LABOR_ROLES, ROLE_LABELS
         )
-        self._role_label = QLabel("您在本案中的身份:")
+        self._role_label = required_label("您在本案中的身份*:")
         self._role_row = _full_width_row(role_layout)
 
         arbitration.addRow(self._commission_label, self.arb_commission)
@@ -328,9 +331,9 @@ class LaborClaimPage(_TitledPage):
         self.emp_term_date = DateLineEdit(restrict_future=True)
         self.emp_term_date.setPlaceholderText("格式 YYYY-MM-DD（仍在职可不填）")
 
-        basic.addRow("入职日期:", self.emp_join_date)
-        basic.addRow("岗位:", self.job_title)
-        basic.addRow("月工资标准(元):", self.monthly_salary)
+        basic.addRow("入职日期*:", self.emp_join_date)
+        basic.addRow("岗位*:", self.job_title)
+        basic.addRow("月工资标准(元)*:", self.monthly_salary)
         basic.addRow("离职/截止日期:", self.emp_term_date)
         add_facts_examples_button(self, basic)
 
@@ -460,7 +463,11 @@ class LaborClaimPage(_TitledPage):
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 北京市朝阳区人民法院")
 
-        court.addRow("建议管辖法院:", self.court_name)
+        # Required only once the case can reach a court complaint; the "not yet
+        # applied" stage produces an arbitration application addressed to the
+        # commission, so the marker follows the selected procedure state.
+        self._court_label = required_label("建议管辖法院:")
+        court.addRow(self._court_label, self.court_name)
 
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)
@@ -570,6 +577,7 @@ class LaborClaimPage(_TitledPage):
         show_receipt = state in self._RECEIPT_STATES
         self._commission_label.setVisible(show_commission)
         self.arb_commission.setVisible(show_commission)
+        set_required(self._court_label, state != PROCEDURE_NOT_APPLIED, self.court_name)
         self._case_no_label.setVisible(show_case_no)
         self.arb_case_no.setVisible(show_case_no)
 
@@ -577,7 +585,7 @@ class LaborClaimPage(_TitledPage):
         self.arb_receipt_date.setVisible(show_receipt)
         if show_receipt:
             label = "收到不予受理通知书日期:" if state == PROCEDURE_NOT_ACCEPTED else "收到裁决书日期:"
-            self._receipt_label.setText(label)
+            set_label_text(self._receipt_label, label, required=True)
             self.arb_receipt_date.setAccessibleName(label.rstrip(":"))
             self.arb_receipt_date.setAccessibleDescription(
                 "填写书面裁决或通知上载明的日期，用于起诉状中如实陈述程序经过"

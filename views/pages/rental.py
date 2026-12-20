@@ -57,6 +57,8 @@ from views.pages.common import (
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
+    required_label,
+    set_required,
     add_collapsible_reference_panel,
     add_facts_examples_button,
     add_supplement_section,
@@ -146,13 +148,21 @@ class RentalClaimPage(_TitledPage):
         self.payment_cycle = QLineEdit()
         self.payment_cycle.setPlaceholderText("如: 按月支付 / 按季支付")
 
-        basics.addFullRow("原告身份（诉讼地位）:", self.rental_role_combo)
-        basics.addRow("房屋地址:", self.property_address)
-        basics.addRow("合同签订日期:", self.contract_date)
-        basics.addRow("租赁起始日期:", self.lease_start)
-        basics.addRow("租赁到期日期:", self.lease_end)
-        basics.addRow("月租金(元/月):", self.monthly_rent)
-        basics.addRow("租金支付方式:", self.payment_cycle)
+        basics.addFullRow("原告身份（诉讼地位）*:", self.rental_role_combo)
+        # Both role pathways enforce these six lease basics (the shared
+        # evaluator's require_required_fields block covers lessor and lessee).
+        self._address_label = required_label("房屋地址*:")
+        self._contract_date_label = required_label("合同签订日期*:")
+        self._lease_start_label = required_label("租赁起始日期*:")
+        self._lease_end_label = required_label("租赁到期日期*:")
+        self._monthly_rent_label = required_label("月租金(元/月)*:")
+        self._payment_cycle_label = required_label("租金支付方式*:")
+        basics.addRow(self._address_label, self.property_address)
+        basics.addRow(self._contract_date_label, self.contract_date)
+        basics.addRow(self._lease_start_label, self.lease_start)
+        basics.addRow(self._lease_end_label, self.lease_end)
+        basics.addRow(self._monthly_rent_label, self.monthly_rent)
+        basics.addRow(self._payment_cycle_label, self.payment_cycle)
 
         # --- 二A、欠租与违约金（出租人模式显示） -------------------------------
         arrears = _section(root, "二、欠租与违约金明细（出租人填写）")
@@ -188,11 +198,11 @@ class RentalClaimPage(_TitledPage):
         self.payment_status_hint.setObjectName(INFO_LABEL)
         self.payment_status_hint.setWordWrap(True)
 
-        arrears.addRow("欠租起始日期:", self.arrears_start)
-        arrears.addRow("欠租截止日期:", self.arrears_end)
-        arrears.addRow("欠租金额(元):", self.arrears_amount)
+        arrears.addRow("欠租起始日期*:", self.arrears_start)
+        arrears.addRow("欠租截止日期*:", self.arrears_end)
+        arrears.addRow("欠租金额(元)*:", self.arrears_amount)
         arrears.addRow("违约金/滞纳金(元):", self.late_fee)
-        arrears.addFullRow("租金支付情况:", self.payment_status_combo)
+        arrears.addFullRow("租金支付情况*:", self.payment_status_combo)
         arrears.addRow("", self.payment_status_hint)
 
         # --- 二B、承租人核心诉求与交房状态（承租人模式显示） -------------------
@@ -241,7 +251,7 @@ class RentalClaimPage(_TitledPage):
         self.undelivered_reason.setPlaceholderText("如：约定2025年3月交房，被告一直拒交钥匙（选填）")
         self._undelivered_reason_label = QLabel("未交付情况说明:")
 
-        lessee_claims_sec.addFullRow("承租人诉讼请求:", claims_holder)
+        lessee_claims_sec.addFullRow("承租人诉讼请求*:", claims_holder)
         lessee_claims_sec.addFullRow("房屋是否已交付:", delivered_row)
         lessee_claims_sec.addFullRow(self._delivery_date_label, self.delivery_date)
         lessee_claims_sec.addFullRow(self._undelivered_reason_label, self.undelivered_reason)
@@ -292,12 +302,12 @@ class RentalClaimPage(_TitledPage):
         self.prepaid_period = QLineEdit()
         self.prepaid_period.setMaxLength(120)
         self.prepaid_period.setPlaceholderText("如：2025年6月1日至2025年11月30日未居住期间")
-        self._prepaid_period_label = QLabel("未到期预付期间:")
+        self._prepaid_period_label = required_label("未到期预付期间*:")
 
         self.prepaid_refund_amount = QLineEdit()
         _decimal_validator(self.prepaid_refund_amount)
         self.prepaid_refund_amount.setPlaceholderText("请填写人工确认应退剩余预付租金，单位：元")
-        self._prepaid_refund_amount_label = QLabel("退还预付租金(元):")
+        self._prepaid_refund_amount_label = required_label("退还预付租金(元)*:")
 
         lessee_deposit_sec.addFullRow(self._deposit_paid_label, self._deposit_paid_row)
         lessee_deposit_sec.addRow(self._deposit_amount_label, self.deposit_amount)
@@ -320,7 +330,7 @@ class RentalClaimPage(_TitledPage):
         self.lease_status_combo.addItem("— 请选择合同状态 —", None)
         for value in RENTAL_LEASE_STATUSES:
             self.lease_status_combo.addItem(RENTAL_LEASE_LABELS[value], value)
-        self._lease_status_label = QLabel("合同状态:")
+        self._lease_status_label = required_label("合同状态*:")
 
         self.status_description = QLabel("")
         self.status_description.setObjectName(INFO_LABEL)
@@ -331,7 +341,7 @@ class RentalClaimPage(_TitledPage):
         self.lessee_term_basis_combo.addItem("— 请选择合同终止／解除状态 —", None)
         for value in LESSEE_TERMINATION_BASES:
             self.lessee_term_basis_combo.addItem(LESSEE_TERMINATION_LABELS[value], value)
-        self._lessee_term_label = QLabel("合同终止状态:")
+        self._lessee_term_label = required_label("合同终止状态*:")
 
         self.lessee_term_description = QLabel("")
         self.lessee_term_description.setObjectName(INFO_LABEL)
@@ -339,14 +349,14 @@ class RentalClaimPage(_TitledPage):
 
         self.termination_date = DateLineEdit(restrict_future=True)
         self.termination_date.setPlaceholderText("格式 YYYY-MM-DD")
-        self._termination_label = QLabel("解除日期:")
+        self._termination_label = required_label("解除日期*:")
 
         self.lessee_termination_reason = QPlainTextEdit()
         self.lessee_termination_reason.setMaximumHeight(68)
         self.lessee_termination_reason.setPlaceholderText(
             "请写明解除事由（如出租人违约未交房／房屋严重渗漏违章无法居住／已书面通知退租等）"
         )
-        self._lessee_term_reason_label = QLabel("解除事由与依据:")
+        self._lessee_term_reason_label = required_label("解除事由与依据:")
 
         (
             self.returned_group,
@@ -436,7 +446,7 @@ class RentalClaimPage(_TitledPage):
 
         court.addFullRow("催告／协商情况:", self.demand_record)
         add_facts_examples_button(self, court)
-        court.addFullRow("建议管辖法院:", self.court_name)
+        court.addFullRow("建议管辖法院*:", self.court_name)
 
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)
@@ -634,6 +644,34 @@ class RentalClaimPage(_TitledPage):
         show_returned = (not is_lessee) or (delivered is not False)
         self._returned_label.setVisible(show_returned)
         self._returned_row.setVisible(show_returned)
+
+        # Lessee-only requirements. These depend on which lessee claims are
+        # selected (and, for the deduction note, which refund status applies),
+        # so a static star would be wrong in another claim combination.
+        deposit_claim = LESSEE_CLAIM_DEPOSIT in claims
+        prepaid_claim = LESSEE_CLAIM_PREPAID in claims
+        termination_claim = LESSEE_CLAIM_TERMINATION in claims
+        set_required(self._returned_label, is_lessee and (deposit_claim or prepaid_claim))
+        set_required(self._deposit_paid_label, is_lessee and deposit_claim)
+        set_required(self._deposit_amount_label, is_lessee and deposit_claim, self.deposit_amount)
+        set_required(self._deposit_refund_status_label, is_lessee and deposit_claim)
+        set_required(
+            self._deposit_refund_amount_label,
+            is_lessee and deposit_claim,
+            self.deposit_refund_amount,
+        )
+        set_required(
+            self._deposit_deduction_label,
+            is_lessee
+            and deposit_claim
+            and self.get_deposit_refund_status() == DEPOSIT_REFUND_PARTIAL,
+            self.deposit_deduction_note,
+        )
+        set_required(
+            self._lessee_term_reason_label,
+            is_lessee and termination_claim and show_term_reason,
+            self.lessee_termination_reason,
+        )
 
         self.special_claims_ref_body.setText(
             LESSEE_SPECIAL_CLAIMS_REFERENCE

@@ -22,6 +22,7 @@ if str(TESTS_DIR) not in sys.path:
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox  # noqa: E402
 
 from views import dialogs  # noqa: E402
+from views import toast as toast_view  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -33,9 +34,12 @@ def isolated_preferences(monkeypatch, tmp_path):
 @pytest.fixture(scope="session")
 def qapp():
     """A single offscreen QApplication shared by all GUI tests."""
+    from views.theme import install_proxy_style
+
     app = QApplication.instance()
     if app is None:
         app = QApplication([])
+    install_proxy_style(app)
     return app
 
 
@@ -91,6 +95,15 @@ def dialog_recorder(monkeypatch, qapp):
     monkeypatch.setattr(dialogs, "confirm", _fake_confirm)
     for kind in ("information", "warning", "critical"):
         monkeypatch.setattr(dialogs, kind, _fake_notice(kind))
+
+    # Toasts never block, so nothing has to be suppressed — but tests still need
+    # to see them. Production calls ``views.toast.show_toast`` through the module
+    # attribute, which makes this the single seam to record.
+    def _fake_toast(parent, title, text="", **kwargs):
+        recorded.append({"kind": "toast", "args": (parent, title, text), "kwargs": kwargs})
+        return None
+
+    monkeypatch.setattr(toast_view, "show_toast", _fake_toast)
 
     # Prevent custom QDialog subclasses (e.g. _PreviewDialog) from blocking.
     def _fake_exec(self, *args, **kwargs):

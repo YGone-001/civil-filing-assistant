@@ -65,7 +65,7 @@ def test_internal_wizard_header_button_is_hidden(qapp):
     assert all(btn not in _internal_wizard_buttons(wizard)
                for btn in (back, next_btn, finish, cancel))
     assert next_btn.isVisible(), "Next must stay usable on the welcome page"
-    assert cancel.isVisible(), "Cancel must stay usable"
+    assert cancel is None or cancel.isHidden(), "no 退出 button: exiting is the window close"
 
     wizard.next()  # welcome -> case selection
     select_case(wizard, "loan")
@@ -93,7 +93,7 @@ def test_internal_wizard_header_button_is_hidden(qapp):
     for button in _internal_wizard_buttons(wizard):
         assert button.isHidden() is True
     assert finish.isVisible(), "Finish must stay usable on the export page"
-    assert cancel.isVisible(), "Cancel must stay usable on the export page"
+    assert cancel.isHidden(), "no 退出 button on the export page either"
 
 
 def _redirect_desktop(monkeypatch, base):
@@ -561,7 +561,7 @@ def test_t08_export_page_preview_clarifies_not_final_layout(qapp):
 
 
 def test_t08_export_page_has_no_second_exit_button(qapp):
-    """Exiting is the wizard's own 退出 action; the export page has no duplicate."""
+    """Exiting is the window close button; the export page adds no exit of its own."""
     wizard, _ = make_wizard()
     assert not hasattr(wizard.export_page, "secure_exit_btn")
 
@@ -591,7 +591,7 @@ def test_exit_with_entered_input_asks_and_can_be_cancelled(qapp, monkeypatch, di
     qapp.processEvents()
     monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: False)
 
-    wizard.button(QWizard.CancelButton).click()
+    wizard.close()
     qapp.processEvents()
     assert wizard.isVisible(), "answering 否 must keep the session"
     assert wizard.loan_claim_page.principal.text() == "50000"
@@ -607,10 +607,51 @@ def test_exit_with_entered_input_closes_after_confirmation(qapp, dialog_recorder
     wizard.show()
     qapp.processEvents()
 
-    wizard.button(QWizard.CancelButton).click()
+    wizard.close()
     qapp.processEvents()
     assert not wizard.isVisible()
     assert any(entry["kind"] == "question" for entry in dialog_recorder)
+
+
+def test_no_exit_button_on_any_page(qapp):
+    """No navigation button offers 退出; the window close is the way out."""
+    wizard, _ = make_wizard()
+    wizard.show()
+    prepare_case(wizard, "loan")
+    wizard.restart()
+    for _ in range(5):  # welcome -> case -> party -> claim -> evidence -> export
+        qapp.processEvents()
+        cancel = wizard.button(QWizard.CancelButton)
+        assert cancel is None or cancel.isHidden(), wizard.currentId()
+        wizard.next()
+    qapp.processEvents()
+    assert wizard.currentId() == wizard.PAGE_EXPORT
+    cancel = wizard.button(QWizard.CancelButton)
+    assert cancel is None or cancel.isHidden()
+
+
+def test_escape_key_asks_before_discarding(qapp, monkeypatch):
+    """With no 退出 button, Esc is the keyboard exit — and it still asks."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from views import dialogs
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    wizard.show()
+    qapp.processEvents()
+
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: False)
+    wizard.setFocus()
+    QTest.keyClick(wizard, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert wizard.isVisible(), "answering 否 must keep the session"
+
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: True)
+    QTest.keyClick(wizard, Qt.Key.Key_Escape)
+    qapp.processEvents()
+    assert not wizard.isVisible()
 
 
 def test_exit_of_a_pristine_wizard_does_not_ask(qapp, dialog_recorder):

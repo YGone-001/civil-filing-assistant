@@ -8,7 +8,9 @@ import re
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -30,20 +32,28 @@ from models.validation import DateStatus, parse_full_date
 from views.theme import (
     DANGER_BUTTON,
     ERROR_LABEL,
+    INLINE_LINK_BTN,
     PARTY_CARD,
+    PARTY_COLLAPSE_BTN,
+    PARTY_SUBDIVIDER,
+    PARTY_SUMMARY_LABEL,
     REMINDER_LABEL,
     SECONDARY_BUTTON,
     SECTION_LABEL,
+    SEGMENT_BUTTON,
+    SEGMENT_CONTAINER,
     SPACING_LG,
     SPACING_MD,
 )
-from views.widgets import DateLineEdit, content_column
+from views.widgets import DateLineEdit, _repolish, content_column
 from views.pages.base import _TitledPage
 from views.pages.common import (
     _PHONE_INPUT_PATTERN,
+    _apply_field_width_tier,
     _dedup_messages,
     _set_label_field_accessibility,
     _set_status,
+    required_label,
 )
 
 #: Ethnicity options for the natural-person party cards (56 recognised groups
@@ -79,6 +89,7 @@ class PartyPage(_TitledPage):
         # Setup Scroll Area for dynamic lists
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll_widget = QWidget()
         self.scroll_layout = QVBoxLayout(self.scroll_widget)
 
@@ -101,10 +112,22 @@ class PartyPage(_TitledPage):
         # (leaves a field or clicks Next); reset on each fresh entry.
         self._touched = False
 
-        # Plaintiff section heading
+        # Plaintiff section heading + quick profile shortcut
+        plaintiff_header = QHBoxLayout()
+        plaintiff_header.setContentsMargins(0, 0, 0, 0)
         self.plaintiff_section_label = QLabel("原告")
         self.plaintiff_section_label.setObjectName(SECTION_LABEL)
-        self.scroll_layout.addWidget(self.plaintiff_section_label)
+        plaintiff_header.addWidget(self.plaintiff_section_label)
+        plaintiff_header.addStretch(1)
+        self.plaintiff_profile_btn = QPushButton("从常用档案填入…")
+        self.plaintiff_profile_btn.setObjectName(INLINE_LINK_BTN)
+        self.plaintiff_profile_btn.setAccessibleName("从常用档案填入原告")
+        self.plaintiff_profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.plaintiff_profile_btn.clicked.connect(
+            lambda: self._open_profiles_dialog(initial_tab="party", target_side="plaintiff")
+        )
+        plaintiff_header.addWidget(self.plaintiff_profile_btn)
+        self.scroll_layout.addLayout(plaintiff_header)
 
         # Add Plaintiff Button (kept to its content width instead of stretching
         # full width, so it reads as an inline action rather than a panel).
@@ -116,10 +139,22 @@ class PartyPage(_TitledPage):
         self._add_p_row = self._button_row(self.add_p_btn)
         self.scroll_layout.addWidget(self._add_p_row)
 
-        # Defendant section heading
+        # Defendant section heading + quick profile shortcut
+        defendant_header = QHBoxLayout()
+        defendant_header.setContentsMargins(0, 0, 0, 0)
         self.defendant_section_label = QLabel("被告")
         self.defendant_section_label.setObjectName(SECTION_LABEL)
-        self.scroll_layout.addWidget(self.defendant_section_label)
+        defendant_header.addWidget(self.defendant_section_label)
+        defendant_header.addStretch(1)
+        self.defendant_profile_btn = QPushButton("从常用档案填入…")
+        self.defendant_profile_btn.setObjectName(INLINE_LINK_BTN)
+        self.defendant_profile_btn.setAccessibleName("从常用档案填入被告")
+        self.defendant_profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.defendant_profile_btn.clicked.connect(
+            lambda: self._open_profiles_dialog(initial_tab="party", target_side="defendant")
+        )
+        defendant_header.addWidget(self.defendant_profile_btn)
+        self.scroll_layout.addLayout(defendant_header)
 
         # Add Defendant Button
         self.add_d_btn = QPushButton("添加被告")
@@ -149,6 +184,12 @@ class PartyPage(_TitledPage):
         main_layout.addWidget(self.scroll_area)
 
         self.setLayout(content_column(main_layout))
+
+    def _open_profiles_dialog(self, initial_tab=None, target_side=None):
+        """Open the shared DPAPI profile manager from the party page."""
+        wizard = self.wizard()
+        if wizard is not None and hasattr(wizard, "_show_profiles"):
+            wizard._show_profiles(initial_tab=initial_tab, target_side=target_side)
 
     def initializePage(self):
         """Create the first cards once; later visits keep every entered party.
@@ -186,9 +227,21 @@ class PartyPage(_TitledPage):
         reports ``None`` while it is closed so a never-opened section is
         indistinguishable from "no agent" in the draft payload.
         """
+        agent_header = QHBoxLayout()
+        agent_header.setContentsMargins(0, 0, 0, 0)
         self.agent_section_label = QLabel("诉讼代理人（可选）")
         self.agent_section_label.setObjectName(SECTION_LABEL)
-        self.scroll_layout.addWidget(self.agent_section_label)
+        agent_header.addWidget(self.agent_section_label)
+        agent_header.addStretch(1)
+        self.agent_profile_btn = QPushButton("从常用档案填入…")
+        self.agent_profile_btn.setObjectName(INLINE_LINK_BTN)
+        self.agent_profile_btn.setAccessibleName("从常用档案填入诉讼代理人")
+        self.agent_profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.agent_profile_btn.clicked.connect(
+            lambda: self._open_profiles_dialog(initial_tab="agent")
+        )
+        agent_header.addWidget(self.agent_profile_btn)
+        self.scroll_layout.addLayout(agent_header)
 
         self.agent_toggle_btn = QPushButton("添加代理人")
         self.agent_toggle_btn.setObjectName(SECONDARY_BUTTON)
@@ -341,9 +394,32 @@ class PartyPage(_TitledPage):
         addr_edit = QLineEdit()
         phone_edit = QLineEdit()
 
-        from PySide6.QtWidgets import QCheckBox
+        # Hidden backing checkbox preserves every existing test & draft contract,
+        # while the segmented toggle below gives users an immediate two-state switch.
         is_company_check = QCheckBox("该当事人为单位/企业（非自然人）")
         is_company_check.setChecked(False)
+        is_company_check.setVisible(False)
+
+        segment = QWidget()
+        segment.setObjectName(SEGMENT_CONTAINER)
+        seg_layout = QHBoxLayout(segment)
+        seg_layout.setContentsMargins(2, 2, 2, 2)
+        seg_layout.setSpacing(2)
+
+        person_btn = QPushButton("自然人")
+        person_btn.setObjectName(SEGMENT_BUTTON)
+        person_btn.setProperty("segActive", "true")
+        person_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        person_btn.setAccessibleName(f"{kind}{number}主体类型：自然人")
+
+        company_btn = QPushButton("单位/企业")
+        company_btn.setObjectName(SEGMENT_BUTTON)
+        company_btn.setProperty("segActive", "false")
+        company_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        company_btn.setAccessibleName(f"{kind}{number}主体类型：单位/企业")
+
+        seg_layout.addWidget(person_btn)
+        seg_layout.addWidget(company_btn)
 
         # Company-specific widgets are always created so that a corporate party
         # works for every case type and the extraction code never touches a
@@ -357,6 +433,11 @@ class PartyPage(_TitledPage):
         legal_rep_edit.setPlaceholderText("法定代表人姓名")
         legal_rep_edit.setVisible(False)
 
+        collapse_btn = QPushButton("收起")
+        collapse_btn.setObjectName(PARTY_COLLAPSE_BTN)
+        collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        collapse_btn.setAccessibleName(f"收起或展开{kind}{number}卡片")
+
         # Per-card delete action, pinned to the card's top-right corner so it is
         # no longer a full-width click target sitting next to the input fields.
         delete_btn = QPushButton("删除")
@@ -364,14 +445,30 @@ class PartyPage(_TitledPage):
         delete_btn.setAccessibleName(f"删除{kind}卡片")
 
         header = QHBoxLayout()
+        header.addWidget(segment)
         header.addWidget(is_company_check)
         header.addStretch(1)
+        header.addWidget(collapse_btn)
         header.addWidget(delete_btn)
         group_layout.addLayout(header)
 
+        summary_label = QLabel("")
+        summary_label.setObjectName(PARTY_SUMMARY_LABEL)
+        summary_label.setWordWrap(True)
+        summary_label.setVisible(False)
+        group_layout.addWidget(summary_label)
+
+        body_widget = QWidget()
+        body_layout = QVBoxLayout(body_widget)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(SPACING_MD)
+        group_layout.addWidget(body_widget)
+
         # Two-column field grid: the identity and contact pairs each share a row
         # so the card stays compact instead of stacking six single-column rows.
-        name_label = QLabel("姓名/名称:")
+        # 姓名/名称 is the one field PartyPage.validate_parties() blocks on, so it
+        # is the only one carrying the required marker.
+        name_label = required_label("姓名/名称*:")
         id_label = QLabel("证件号码:")
         credit_code_label = QLabel("统一社会信用代码:")
         legal_rep_label = QLabel("法定代表人:")
@@ -443,7 +540,22 @@ class PartyPage(_TitledPage):
         grid.addWidget(legal_rep_edit, 5, 3)
         grid.addWidget(source_label, 6, 0)
         grid.addWidget(source_combo, 6, 1)
-        group_layout.addLayout(grid)
+
+        body_layout.addLayout(grid)
+
+        optional_toggle_btn = QPushButton("展开补充信息（选填）")
+        optional_toggle_btn.setObjectName(INLINE_LINK_BTN)
+        optional_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        optional_toggle_btn.setAccessibleName(f"展开或收起{kind}{number}补充信息")
+        body_layout.addWidget(self._button_row(optional_toggle_btn))
+
+        optional_container = QWidget()
+        optional_grid = QGridLayout(optional_container)
+        optional_grid.setContentsMargins(0, 4, 0, 0)
+        optional_grid.setHorizontalSpacing(SPACING_LG)
+        optional_grid.setVerticalSpacing(SPACING_MD)
+        optional_grid.setColumnStretch(1, 1)
+        optional_grid.setColumnStretch(3, 1)
 
         optional_edits = {}
         optional_fields = []
@@ -452,14 +564,22 @@ class PartyPage(_TitledPage):
             label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             edit = QLineEdit()
             edit.setMaxLength(limit)
-            row, column = 7 + index // 2, 2 * (index % 2)
-            grid.addWidget(label, row, column)
-            grid.addWidget(edit, row, column + 1)
+            row, column = index // 2, 2 * (index % 2)
+            optional_grid.addWidget(label, row, column)
+            optional_grid.addWidget(edit, row, column + 1)
             optional_edits[key] = edit
             optional_fields.append((label, edit, company_only))
 
+        optional_container.setVisible(False)
+        body_layout.addWidget(optional_container)
+
         phone_validator = QRegularExpressionValidator(_PHONE_INPUT_PATTERN)
         phone_edit.setValidator(phone_validator)
+
+        # Format-driven inputs keep a short width so a row of short fields stays
+        # visually even instead of stretching every input to the card edge.
+        for short_field in (phone_edit, birth_edit):
+            _apply_field_width_tier(short_field)
 
         # Defendant cards carry the property-case address hint; its visibility
         # follows the current category so a category switch keeps the card.
@@ -469,7 +589,7 @@ class PartyPage(_TitledPage):
             addr_hint.setObjectName(REMINDER_LABEL)
             addr_hint.setWordWrap(True)
             addr_hint.setVisible(self.field("case_type") == "property")
-            group_layout.addWidget(addr_hint)
+            body_layout.addWidget(addr_hint)
 
         # 个人/企业 toggle. Toggling swaps the personal ID field for the company
         # credit-code / legal-representative fields; each caption travels with
@@ -527,6 +647,11 @@ class PartyPage(_TitledPage):
 
         widget = {
             "group": group,
+            "body": body_widget,
+            "summary_label": summary_label,
+            "collapse_btn": collapse_btn,
+            "person_btn": person_btn,
+            "company_btn": company_btn,
             "name": name_edit,
             "id": id_edit,
             "addr": addr_edit,
@@ -548,8 +673,30 @@ class PartyPage(_TitledPage):
             "name_fields": name_fields,
             "addr_hint": addr_hint,
             "optional_fields": optional_fields,
+            "optional_toggle_btn": optional_toggle_btn,
+            "optional_container": optional_container,
+            "optional_expanded": False,
+            "collapsed": False,
             **optional_edits,
         }
+        person_btn.clicked.connect(lambda _=False, cb=is_company_check: cb.setChecked(False))
+        company_btn.clicked.connect(lambda _=False, cb=is_company_check: cb.setChecked(True))
+        is_company_check.toggled.connect(
+            lambda checked, w=widget: self._sync_party_segment_buttons(w, checked)
+        )
+        collapse_btn.clicked.connect(lambda _=False, w=widget: self._toggle_party_collapse(w))
+        optional_toggle_btn.clicked.connect(
+            lambda _=False, w=widget: self._set_optional_expanded(w, not w["optional_expanded"])
+        )
+        for opt_edit in optional_edits.values():
+            opt_edit.textChanged.connect(
+                lambda text, w=widget: self._set_optional_expanded(w, True)
+                if text.strip() and not w["optional_expanded"]
+                else None
+            )
+        name_edit.textChanged.connect(lambda _t, w=widget: self._update_party_summary(w))
+        phone_edit.textChanged.connect(lambda _t, w=widget: self._update_party_summary(w))
+        is_company_check.toggled.connect(lambda _c, w=widget: self._update_party_summary(w))
         delete_btn.clicked.connect(lambda _=False, t=party_type, d=widget: self._remove_party(t, d))
 
         # Insert the card above its side's add button.
@@ -627,11 +774,55 @@ class PartyPage(_TitledPage):
             self._update_ethnicity_other_visibility(card)
         self._refresh_validation_message()
 
+    @staticmethod
+    def _sync_party_segment_buttons(widget, is_company):
+        person_prop = "false" if is_company else "true"
+        company_prop = "true" if is_company else "false"
+        if widget["person_btn"].property("segActive") != person_prop:
+            widget["person_btn"].setProperty("segActive", person_prop)
+            _repolish(widget["person_btn"])
+        if widget["company_btn"].property("segActive") != company_prop:
+            widget["company_btn"].setProperty("segActive", company_prop)
+            _repolish(widget["company_btn"])
+
+    @staticmethod
+    def _update_party_summary(widget):
+        name = widget["name"].text().strip() or "（未填写姓名/名称）"
+        kind = "单位/企业" if widget["is_company"].isChecked() else "自然人"
+        phone = widget["phone"].text().strip()
+        parts = [name, kind]
+        if phone:
+            parts.append(f"电话 {phone}")
+        widget["summary_label"].setText(" · ".join(parts))
+
+    def _toggle_party_collapse(self, widget):
+        self._set_party_collapsed(widget, not widget["collapsed"])
+
+    def _set_party_collapsed(self, widget, collapsed):
+        collapsed = bool(collapsed)
+        widget["collapsed"] = collapsed
+        self._update_party_summary(widget)
+        widget["body"].setVisible(not collapsed)
+        widget["summary_label"].setVisible(collapsed)
+        widget["collapse_btn"].setText("展开" if collapsed else "收起")
+
+    def _set_optional_expanded(self, widget, expanded):
+        expanded = bool(expanded)
+        widget["optional_expanded"] = expanded
+        widget["optional_container"].setVisible(expanded)
+        widget["optional_toggle_btn"].setText(
+            "收起补充信息（选填）" if expanded else "展开补充信息（选填）"
+        )
+
     def _renumber_parties(self):
         """Keep card numbers contiguous after additions/removals."""
         for kind, idx, card in self._iter_parties():
             card["group"].setTitle(f"{kind}{idx}")
             self._apply_field_names(card["name_fields"], f"{kind}{idx}")
+            card["person_btn"].setAccessibleName(f"{kind}{idx}主体类型：自然人")
+            card["company_btn"].setAccessibleName(f"{kind}{idx}主体类型：单位/企业")
+            card["collapse_btn"].setAccessibleName(f"收起或展开{kind}{idx}卡片")
+            card["optional_toggle_btn"].setAccessibleName(f"展开或收起{kind}{idx}补充信息")
 
     def _rebuild_party_tab_order(self):
         """Keep keyboard traversal aligned with the visible party-card order."""
@@ -639,7 +830,12 @@ class PartyPage(_TitledPage):
         for party_type, add_button in enumerate((self.add_p_btn, self.add_d_btn, self.add_third_btn)):
             for card in self.party_widgets(party_type):
                 sequence.extend(field for _, field in card["name_fields"])
-                sequence.extend((card["is_company"], card["delete_btn"]))
+                sequence.extend((
+                    card["person_btn"],
+                    card["company_btn"],
+                    card["collapse_btn"],
+                    card["delete_btn"],
+                ))
             sequence.append(add_button)
         sequence.append(self.agent_toggle_btn)
         sequence.extend(self._agent_widgets.values())
@@ -767,9 +963,14 @@ class PartyPage(_TitledPage):
 
     def focus_first_invalid(self):
         """Move focus to the first blocking field; return whether it existed."""
-        widget = self._first_invalid_name_widget()
-        if widget is not None:
-            widget.setFocus()
+        for _kind, _idx, card in self._iter_parties():
+            if self._widget_text(card["name"]).strip():
+                continue
+            # A collapsed card hides its fields; focusing a hidden input leaves
+            # keyboard users with an invisible caret and no visible target.
+            if card["collapsed"]:
+                self._set_party_collapsed(card, False)
+            card["name"].setFocus()
             return True
         return False
 

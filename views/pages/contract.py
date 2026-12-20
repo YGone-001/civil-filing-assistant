@@ -57,6 +57,8 @@ from views.pages.common import (
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
+    required_label,
+    set_required,
     add_facts_examples_button,
     add_supplement_section,
 )
@@ -121,11 +123,11 @@ class ContractClaimPage(_TitledPage):
         self.total_amount.setPlaceholderText("单位：元，如 50000")
         _decimal_validator(self.total_amount)
 
-        basics.addFullRow("原告身份（诉讼地位）:", self.contract_role_combo)
-        basics.addRow("合同签订日期:", self.contract_date)
-        basics.addRow("合同名称:", self.contract_name)
-        basics.addRow("产品名称及数量:", self.product_name)
-        basics.addRow("合同总金额(元):", self.total_amount)
+        basics.addFullRow("原告身份（诉讼地位）*:", self.contract_role_combo)
+        basics.addRow("合同签订日期*:", self.contract_date)
+        basics.addRow("合同名称*:", self.contract_name)
+        basics.addRow("产品名称及数量*:", self.product_name)
+        basics.addRow("合同总金额(元)*:", self.total_amount)
 
         # Shared status / gate hints shown for both seller and buyer roles.
         self.cond_hint = QLabel("")
@@ -177,7 +179,8 @@ class ContractClaimPage(_TitledPage):
         sign_layout.addWidget(self.sign_no)
         sign_layout.addWidget(self.sign_unknown)
 
-        performance.addRow("交货日期:", self.delivery_date)
+        self._delivery_date_label = required_label("交货日期:")
+        performance.addRow(self._delivery_date_label, self.delivery_date)
         performance.addRow("交货状态:", del_layout)
         performance.addRow("签收状态:", sign_layout)
 
@@ -241,7 +244,7 @@ class ContractClaimPage(_TitledPage):
         self.calc_help.setObjectName(INFO_LABEL)
         self.calc_help.setWordWrap(True)
 
-        amounts.addRow("尚欠货款本金(元):", self.unpaid_amount)
+        amounts.addRow("尚欠货款本金(元)*:", self.unpaid_amount)
         amounts.addRow("违约金/逾期利息(元):", self.penalty_amount)
         amounts.addRow("", self.penalty_warning)
         amounts.addRow("违约金计算起算:", self.overdue_start)
@@ -303,7 +306,7 @@ class ContractClaimPage(_TitledPage):
         q_layout.addStretch(1)
         self._quality_notified_row = QWidget()
         self._quality_notified_row.setLayout(q_layout)
-        self._quality_notified_label = QLabel("是否及时提出质量异议:")
+        self._quality_notified_label = required_label("是否及时提出质量异议*:")
 
         self.buyer_objection_date = DateLineEdit(restrict_future=True)
         self.buyer_objection_date.setPlaceholderText("格式 YYYY-MM-DD（提出异议时选填）")
@@ -313,12 +316,13 @@ class ContractClaimPage(_TitledPage):
         self.buyer_demand_record.setMaximumHeight(72)
         self.buyer_demand_record.setPlaceholderText("如：2025年4月多次通过微信和书面函件催告交货／退货退款（选填）")
 
-        buyer_facts.addFullRow("标的物类型（范围核对）:", self.buyer_subject_combo)
-        buyer_facts.addRow("已付货款总额(元):", self.buyer_paid_amount)
+        buyer_facts.addFullRow("标的物类型（范围核对）*:", self.buyer_subject_combo)
+        self._buyer_paid_label = required_label("已付货款总额(元):")
+        buyer_facts.addRow(self._buyer_paid_label, self.buyer_paid_amount)
         buyer_facts.addRow("付款日期(选填):", self.buyer_pay_date)
-        buyer_facts.addFullRow("目前交货状态:", self.buyer_delivery_combo)
-        buyer_facts.addFullRow("卖方违约类型:", self.buyer_breach_combo)
-        buyer_facts.addFullRow("违约事实具体说明:", self.buyer_breach_detail)
+        buyer_facts.addFullRow("目前交货状态*:", self.buyer_delivery_combo)
+        buyer_facts.addFullRow("卖方违约类型*:", self.buyer_breach_combo)
+        buyer_facts.addFullRow("违约事实具体说明*:", self.buyer_breach_detail)
         buyer_facts.addFullRow(self._quality_notified_label, self._quality_notified_row)
         buyer_facts.addRow(self._buyer_objection_label, self.buyer_objection_date)
         buyer_facts.addFullRow("催告/沟通情况(选填):", self.buyer_demand_record)
@@ -347,28 +351,28 @@ class ContractClaimPage(_TitledPage):
         self.buyer_term_basis_combo.addItem("— 请选择解除依据 —", None)
         for basis in BUYER_TERMINATION_BASES:
             self.buyer_term_basis_combo.addItem(BUYER_TERMINATION_LABELS[basis], basis)
-        self._buyer_term_basis_label = QLabel("解除合同依据:")
+        self._buyer_term_basis_label = required_label("解除合同依据*:")
 
         self.buyer_termination_date = DateLineEdit(restrict_future=True)
         self.buyer_termination_date.setPlaceholderText("格式 YYYY-MM-DD（已发解除通知时必填）")
-        self._buyer_term_date_label = QLabel("解除通知发出/送达日期:")
+        self._buyer_term_date_label = required_label("解除通知发出/送达日期*:")
 
         self.buyer_refund_amount = QLineEdit()
         _decimal_validator(self.buyer_refund_amount)
         self.buyer_refund_amount.setPlaceholderText("不能超过原告已付货款总额")
-        self._buyer_refund_label = QLabel("主张退还货款本金(元):")
+        self._buyer_refund_label = required_label("主张退还货款本金(元)*:")
 
         self.buyer_price_reduction_amount = QLineEdit()
         _decimal_validator(self.buyer_price_reduction_amount)
         self.buyer_price_reduction_amount.setPlaceholderText("保留货物前提下主张减少或退还的差价")
-        self._buyer_price_red_label = QLabel("质量减价／退还差价(元):")
+        self._buyer_price_red_label = required_label("质量减价／退还差价(元)*:")
 
         self.buyer_penalty_amount = QLineEdit()
         _decimal_validator(self.buyer_penalty_amount)
         self.buyer_penalty_amount.setPlaceholderText("人工核实凭证后填写违约金或赔偿损失总额")
-        self._buyer_penalty_label = QLabel("违约金／赔偿损失(元):")
+        self._buyer_penalty_label = required_label("违约金／赔偿损失(元)*:")
 
-        buyer_claims.addFullRow("诉讼请求勾选（可多选）:", checks_container)
+        buyer_claims.addFullRow("诉讼请求勾选（可多选）*:", checks_container)
         buyer_claims.addFullRow(self._buyer_term_basis_label, self.buyer_term_basis_combo)
         buyer_claims.addRow(self._buyer_term_date_label, self.buyer_termination_date)
         buyer_claims.addRow(self._buyer_refund_label, self.buyer_refund_amount)
@@ -402,7 +406,7 @@ class ContractClaimPage(_TitledPage):
 
         self.court_name = QLineEdit()
         self.court_name.setPlaceholderText("如: 广州市天河区人民法院")
-        court.addRow("建议管辖法院:", self.court_name)
+        court.addRow("建议管辖法院*:", self.court_name)
 
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)
@@ -516,6 +520,13 @@ class ContractClaimPage(_TitledPage):
         if not is_buyer and self.buyer_reference_toggle.isChecked():
             self.buyer_reference_toggle.setChecked(False)
 
+        # Seller: the delivery date is only mandatory once delivery is confirmed.
+        set_required(
+            self._delivery_date_label,
+            not is_buyer and self.get_flags()["is_delivered"] is True,
+            self.delivery_date,
+        )
+
         show_quality = is_buyer and (
             self.get_buyer_breach_type() == BUYER_BREACH_QUALITY_DEFECT
             or self.get_buyer_delivery_status() == BUYER_DELIVERY_DEFECTIVE
@@ -544,6 +555,18 @@ class ContractClaimPage(_TitledPage):
         show_penalty = is_buyer and BUYER_CLAIM_PENALTY in claims
         self._buyer_penalty_label.setVisible(show_penalty)
         self.buyer_penalty_amount.setVisible(show_penalty)
+
+        # Buyer: the paid total is only mandatory for refund / price-reduction
+        # claims; other claim combinations can legitimately leave it blank.
+        set_required(
+            self._buyer_paid_label,
+            is_buyer
+            and (
+                BUYER_CLAIM_REFUND in claims
+                or BUYER_CLAIM_PRICE_REDUCTION in claims
+            ),
+            self.buyer_paid_amount,
+        )
 
     def evaluate_current(self, *, require_required_fields=False, require_court=False):
         flags = self.get_flags()

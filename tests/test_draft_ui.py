@@ -241,7 +241,15 @@ def test_standard_navigation_buttons_are_unchanged(qapp):
     assert wizard.button(QWizard.BackButton).text() == "上一步"
     assert wizard.button(QWizard.NextButton).text() == "下一步"
     assert wizard.button(QWizard.FinishButton).text() == "生成 Word 初稿"
-    assert wizard.button(QWizard.CancelButton).text() == "退出"
+
+
+def test_no_exit_button_is_offered(qapp):
+    """The session ends through the window close button, not a nav button."""
+    wizard, _ = make_wizard()
+    wizard.show()
+    qapp.processEvents()
+    cancel = wizard.button(QWizard.CancelButton)
+    assert cancel is None or cancel.isHidden()
 
 
 def test_default_suggested_filename_is_neutral(qapp):
@@ -272,6 +280,37 @@ def test_save_draft_writes_an_encrypted_file(qapp, tmp_path, monkeypatch, dialog
     assert "原告甲（测试）".encode("utf-8") not in raw
     assert b"loan_date" not in raw
     assert any("草稿已保存" in text for text in _dialog_texts(dialog_recorder))
+
+
+def test_successful_save_confirms_with_a_toast_not_a_modal(qapp, tmp_path, monkeypatch, dialog_recorder):
+    """A completed save is a toast: nothing is pending, so nothing blocks."""
+    _wizard, _, draft = _make(tmp_path, monkeypatch)
+    target = tmp_path / "case.cfdraft"
+    _save_dialog_to(monkeypatch, str(target))
+
+    assert draft.save_draft() is True
+
+    toasts = [call for call in dialog_recorder if call["kind"] == "toast"]
+    assert [call["args"][1] for call in toasts] == ["草稿已保存"]
+    assert str(target) in toasts[0]["args"][2]
+    assert "不会自动保存" in toasts[0]["args"][2]
+    assert not [call for call in dialog_recorder if call["kind"] == "information"]
+    # The outcome stays readable after the transient toast goes away.
+    visible_status = [label for label in _wizard._draft_status_labels if label.isVisible()]
+    assert visible_status
+    assert all(str(target) in label.text() for label in visible_status)
+
+
+def test_save_caveats_are_confirmed_before_writing(qapp, tmp_path, monkeypatch, dialog_recorder):
+    """The durable caveats must be read before the file is written, not after."""
+    _wizard, _, draft = _make(tmp_path, monkeypatch)
+    _save_dialog_to(monkeypatch, str(tmp_path / "case.cfdraft"))
+
+    draft.save_draft()
+
+    first_question = next(c for c in dialog_recorder if c["kind"] == "question")
+    assert "不是法院文书" in first_question["args"][2]
+    assert "不是通用备份" in first_question["args"][2]
 
 
 def test_save_draft_confirms_sensitive_content_first(qapp, tmp_path, monkeypatch, dialog_recorder):
@@ -390,6 +429,45 @@ def test_open_draft_restores_into_a_new_wizard(qapp, tmp_path, monkeypatch):
     assert draft.wizard.loan_claim_page.principal.text() == "50000"
     assert presenter.view is draft.wizard
     assert draft.wizard.finish_handler is not None
+
+
+def test_plain_restore_confirms_with_a_toast(qapp, tmp_path, monkeypatch, dialog_recorder):
+    """A restore with nothing to read is a toast, not a modal acknowledgement."""
+    _wizard, _, draft = _make(tmp_path, monkeypatch)
+    target = tmp_path / "case.cfdraft"
+    _save_dialog_to(monkeypatch, str(target))
+    assert draft.save_draft() is True
+
+    before = len(dialog_recorder)
+    _open_dialog_to(monkeypatch, str(target))
+    assert draft.open_draft() is True
+
+    opened = dialog_recorder[before:]
+    toasts = [call for call in opened if call["kind"] == "toast"]
+    assert [call["args"][1] for call in toasts] == ["草稿已打开"]
+    assert "民间借贷纠纷" in toasts[0]["args"][2]
+    assert not [call for call in opened if call["kind"] == "information"]
+    assert any(
+        str(target) in label.text() for label in draft.wizard._draft_status_labels
+    )
+
+
+def test_restore_with_a_caveat_keeps_the_modal_notice(qapp, tmp_path, monkeypatch, dialog_recorder):
+    """A calculation caveat must be read, so that restore stays modal."""
+    _wizard, _, draft = _make(tmp_path, monkeypatch, case_type="contract")
+    target = tmp_path / "case.cfdraft"
+    _save_dialog_to(monkeypatch, str(target))
+    assert draft.save_draft() is True
+
+    before = len(dialog_recorder)
+    _open_dialog_to(monkeypatch, str(target))
+    assert draft.open_draft() is True
+
+    opened = dialog_recorder[before:]
+    notices = [call for call in opened if call["kind"] == "information"]
+    assert [call["args"][1] for call in notices] == ["草稿已打开"]
+    assert "违约金金额按原样恢复" in notices[0]["args"][2]
+    assert not [call for call in opened if call["kind"] == "toast"]
 
 
 def test_opened_wizard_keeps_a_working_finish_flow(qapp, tmp_path, monkeypatch, dialog_recorder):

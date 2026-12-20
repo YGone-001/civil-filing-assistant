@@ -179,7 +179,7 @@ def test_exit_confirmation_offers_chinese_actions(qapp, dialog_recorder):
     wizard.show()
     qapp.processEvents()
 
-    wizard.button(QWizard.CancelButton).click()  # the fake confirms -> closes
+    wizard.close()  # the window close button; the fake confirms -> closes
     qapp.processEvents()
 
     call = _last_question(dialog_recorder)

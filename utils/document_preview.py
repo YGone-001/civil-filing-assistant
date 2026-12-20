@@ -96,20 +96,31 @@ def _render_html(ir):
 <style>
     body {{
         margin: 0;
-        padding: 0;
-        background-color: #ffffff;
-        color: #000000;
+        padding: 16px 18px;
+        background-color: #E5E9EF;
+        color: #111827;
         font-family: "FangSong", "FangSong_GB2312", "STFangsong", "SimSun", serif;
         font-size: 12pt;
         line-height: 1.9;
     }}
     .page {{
-        padding: 32px 48px 40px 48px;
+        background-color: #FFFFFF;
+        border: 1px solid #CBD5E1;
+        padding: 26px 36px 36px 36px;
+    }}
+    .preview-note {{
+        margin: 0 0 18px 0;
+        padding: 0 0 8px 0;
+        border-bottom: 1px solid #E5E7EB;
+        font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+        font-size: 9pt;
+        color: #64748B;
+        text-align: center;
     }}
     h1 {{
-        margin: 0 0 28px 0;
+        margin: 0 0 24px 0;
         font-family: "SimSun", "Songti SC", serif;
-        font-size: 22pt;
+        font-size: 21pt;
         font-weight: normal;
         text-align: center;
         letter-spacing: 2px;
@@ -147,6 +158,7 @@ def _render_html(ir):
 </head>
 <body>
 <div class="page">
+    <p class="preview-note">初稿近似预览 · 最终字体、表格与分页以导出的 Word 文件为准</p>
     <h1>{_escape(ir.title)}</h1>
     {party_html}
     <p class="heading">{_escape(ir.claim_heading)}</p>

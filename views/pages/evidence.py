@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -23,6 +24,7 @@ from drafts.schema import MAX_EVIDENCE_ROWS
 from views.theme import (
     COLOR_SUGGESTED_ROW_BG,
     DANGER_BUTTON,
+    HINT_LABEL,
     INFO_LABEL,
     SECTION_BOX,
     SECONDARY_BUTTON,
@@ -43,6 +45,7 @@ class EvidencePage(_TitledPage):
         self.set_page_title("证据清单（选填）")
 
         layout = QVBoxLayout()
+        layout.setSpacing(6)
         self.desc_label = QLabel("请列出您准备提交的证据。")
         layout.addWidget(self.desc_label)
 
@@ -55,7 +58,7 @@ class EvidencePage(_TitledPage):
             "带底色的行是建议证据（直接修改文字后仍为建议状态）；"
             "点击“确认建议证据”或自行添加证据后，才会写入导出清单。"
         )
-        self.confirm_hint.setObjectName(INFO_LABEL)
+        self.confirm_hint.setObjectName(HINT_LABEL)
         self.confirm_hint.setWordWrap(True)
         layout.addWidget(self.confirm_hint)
 
@@ -68,6 +71,14 @@ class EvidencePage(_TitledPage):
         self.remove_row_btn.setObjectName(DANGER_BUTTON)
         self.remove_row_btn.setAccessibleName("删除选中的证据行")
         self.remove_row_btn.clicked.connect(self.remove_selected_rows)
+        self.move_up_btn = QPushButton("上移")
+        self.move_up_btn.setObjectName(SECONDARY_BUTTON)
+        self.move_up_btn.setAccessibleName("上移选中证据行")
+        self.move_up_btn.clicked.connect(lambda: self.move_selected_row(-1))
+        self.move_down_btn = QPushButton("下移")
+        self.move_down_btn.setObjectName(SECONDARY_BUTTON)
+        self.move_down_btn.setAccessibleName("下移选中证据行")
+        self.move_down_btn.clicked.connect(lambda: self.move_selected_row(1))
         self.confirm_suggested_btn = QPushButton("确认建议证据")
         self.confirm_suggested_btn.setObjectName(SECONDARY_BUTTON)
         self.confirm_suggested_btn.setAccessibleName("确认全部建议证据")
@@ -77,6 +88,8 @@ class EvidencePage(_TitledPage):
         self.confirm_suggested_btn.clicked.connect(self.confirm_all_suggestions)
         btn_layout.addWidget(self.add_row_btn)
         btn_layout.addWidget(self.remove_row_btn)
+        btn_layout.addWidget(self.move_up_btn)
+        btn_layout.addWidget(self.move_down_btn)
         btn_layout.addWidget(self.confirm_suggested_btn)
         btn_layout.addStretch(1)
         btn_widget = QWidget()
@@ -92,7 +105,7 @@ class EvidencePage(_TitledPage):
         self.linked_candidates_hint = QLabel(
             "以下证据根据当前案由及已填补充请求提示，请勾选后点击“添加选中关联证据”主动加入清单（不会自动修改已有行）："
         )
-        self.linked_candidates_hint.setObjectName(INFO_LABEL)
+        self.linked_candidates_hint.setObjectName(HINT_LABEL)
         self.linked_candidates_hint.setWordWrap(True)
         linked_layout.addWidget(self.linked_candidates_hint)
 
@@ -125,7 +138,18 @@ class EvidencePage(_TitledPage):
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.DoubleClicked | QTableWidget.EditTrigger.SelectedClicked | QTableWidget.EditTrigger.EditKeyPressed)
+        # The table follows its row count instead of stretching to the bottom of
+        # the page, so a three-row list no longer floats above a large empty
+        # panel; leftover page height stays empty below the summary.
+        self.table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.table)
+
+        self.summary_label = QLabel("")
+        self.summary_label.setObjectName(HINT_LABEL)
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setAccessibleName("证据清单摘要")
+        layout.addWidget(self.summary_label)
+        layout.addStretch(1)
 
         # Number of rows that came from EvidenceLibrary suggestions.  Rows beyond
         # this count were added by the user and are not tinted.  The count is
@@ -149,6 +173,17 @@ class EvidencePage(_TitledPage):
         self._case_state = {}
         self._loading_rows = False
         self.table.itemChanged.connect(self._on_item_changed)
+
+        # Every row mutation (insert, remove, bulk reset, item edit, suggestion
+        # confirmation) refreshes the table height and the summary, so no
+        # mutation path has to remember to do it.
+        model = self.table.model()
+        model.rowsInserted.connect(self._sync_table_metrics)
+        model.rowsRemoved.connect(self._sync_table_metrics)
+        model.modelReset.connect(self._sync_table_metrics)
+        self.table.itemChanged.connect(self._sync_table_metrics)
+        self.table.itemSelectionChanged.connect(self._sync_row_action_buttons)
+        self._sync_table_metrics()
 
         self.setLayout(content_column(layout))
 
@@ -348,6 +383,97 @@ class EvidencePage(_TitledPage):
         item = self.table.item(row, 0)
         return bool(item is not None and item.data(Qt.ItemDataRole.UserRole))
 
+    # Rows beyond this count scroll inside the table instead of pushing the
+    # summary and the page's lower edge out of view.
+    _TABLE_MAX_HEIGHT = 420
+
+    def _sync_table_metrics(self, *_):
+        """Size the table to its rows and refresh the confirmation summary.
+
+        Only user-confirmed rows are exported, so the summary states both counts
+        rather than a bare row total: a list of untouched suggestions otherwise
+        looks complete while exporting nothing.
+        """
+        rows = self.table.rowCount()
+        header = self.table.horizontalHeader().sizeHint().height()
+        row_height = self.table.verticalHeader().defaultSectionSize()
+        frame = 2 * self.table.frameWidth()
+        wanted = header + max(rows, 1) * row_height + frame + 2
+        self.table.setMaximumHeight(min(wanted, self._TABLE_MAX_HEIGHT))
+
+        # "Confirmed" must mean "will be written into the evidence list", so use
+        # the same non-empty, non-suggestion filter as the exporter. A freshly
+        # added blank row or a cleared confirmed row is not exportable yet.
+        confirmed = len(self.get_exportable_evidence_items())
+        pending = sum(1 for row in range(rows) if self._is_suggested_row(row))
+        if rows == 0:
+            text = (
+                "当前清单为空；可点击“添加证据”自行录入，"
+                f"或使用上方建议证据（最多 {MAX_EVIDENCE_ROWS} 行）。"
+            )
+        else:
+            text = (
+                f"共 {rows} 行：已确认 {confirmed} 项（将写入证据清单），"
+                f"待确认建议 {pending} 项；最多 {MAX_EVIDENCE_ROWS} 行。"
+            )
+        self.summary_label.setText(text)
+        self._sync_row_action_buttons()
+
+    def _sync_row_action_buttons(self):
+        selection = self.table.selectionModel()
+        selected_rows = sorted({idx.row() for idx in selection.selectedRows()}) if selection else []
+        row_count = self.table.rowCount()
+        single_row = selected_rows[0] if len(selected_rows) == 1 else -1
+        self.remove_row_btn.setEnabled(bool(selected_rows))
+        self.move_up_btn.setEnabled(single_row > 0)
+        self.move_down_btn.setEnabled(0 <= single_row < row_count - 1)
+        self.confirm_suggested_btn.setEnabled(self._suggested_count > 0)
+
+    def move_selected_row(self, delta):
+        """Move the single selected evidence row up (``-1``) or down (``+1``)."""
+        selection = self.table.selectionModel()
+        selected_rows = sorted({idx.row() for idx in selection.selectedRows()}) if selection else []
+        if len(selected_rows) != 1:
+            return False
+        row = selected_rows[0]
+        target = row + int(delta)
+        if not (0 <= target < self.table.rowCount()):
+            return False
+
+        self._loading_rows = True
+        try:
+            for col in range(self.table.columnCount()):
+                src_item = self.table.item(row, col)
+                dst_item = self.table.item(target, col)
+                src_text = src_item.text() if src_item else ""
+                dst_text = dst_item.text() if dst_item else ""
+                src_role = src_item.data(Qt.ItemDataRole.UserRole) if src_item else None
+                dst_role = dst_item.data(Qt.ItemDataRole.UserRole) if dst_item else None
+                src_bg = src_item.data(Qt.ItemDataRole.BackgroundRole) if src_item else None
+                dst_bg = dst_item.data(Qt.ItemDataRole.BackgroundRole) if dst_item else None
+
+                if src_item is None:
+                    src_item = QTableWidgetItem()
+                    self.table.setItem(row, col, src_item)
+                if dst_item is None:
+                    dst_item = QTableWidgetItem()
+                    self.table.setItem(target, col, dst_item)
+
+                src_item.setText(dst_text)
+                src_item.setData(Qt.ItemDataRole.UserRole, dst_role)
+                src_item.setData(Qt.ItemDataRole.BackgroundRole, dst_bg)
+
+                dst_item.setText(src_text)
+                dst_item.setData(Qt.ItemDataRole.UserRole, src_role)
+                dst_item.setData(Qt.ItemDataRole.BackgroundRole, src_bg)
+        finally:
+            self._loading_rows = False
+
+        self.table.selectRow(target)
+        self._refresh_state_after_edit()
+        self._sync_table_metrics()
+        return True
+
     def _confirm_row(self, row):
         """Promote one suggested row to user-confirmed evidence."""
         if not self._is_suggested_row(row):
@@ -367,6 +493,10 @@ class EvidencePage(_TitledPage):
             self._confirm_row(row)
         if self._loaded_case_type is not None:
             self._case_state[self._loaded_case_type] = self.USER_MODIFIED
+        # The last _confirm_row() decrements _suggested_count after its
+        # itemChanged signals have already refreshed the UI; re-sync once more
+        # so the "确认建议证据" button does not stay enabled at count 0.
+        self._sync_row_action_buttons()
 
     def _collect_rows(self):
         """Snapshot the table as ``(name, target, suggested)`` tuples."""

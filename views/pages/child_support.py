@@ -56,6 +56,7 @@ from utils.child_support_security import (
     INCREASE_GROUNDS,
     PLAINTIFF_CAPACITIES,
     PLAINTIFF_CAPACITY_LABELS,
+    PRIOR_INSTRUMENT_AGREEMENT,
     PRIOR_INSTRUMENT_COURT,
     PRIOR_INSTRUMENT_LABELS,
     PRIOR_INSTRUMENT_TYPES,
@@ -68,9 +69,13 @@ from views.pages.common import (
     _PHONE_INPUT_PATTERN,
     _decimal_validator,
     _section,
+    _set_label_field_accessibility,
     _set_page_form_accessibility,
     _set_status,
     _wrap_in_scroll,
+    required_label,
+    set_label_text,
+    set_required,
     add_facts_examples_button,
     add_supplement_section,
 )
@@ -147,7 +152,7 @@ class ChildSupportClaimPage(_TitledPage):
             hs_layout.addWidget(button)
         hs_layout.addStretch(1)
         self.adult_hs_unknown.setChecked(True)
-        self._hs_enrolled_label = QLabel("高中及以下在校:")
+        self._hs_enrolled_label = required_label("高中及以下在校*:")
         self._hs_enrolled_row = QWidget()
         self._hs_enrolled_row.setLayout(hs_layout)
 
@@ -166,7 +171,7 @@ class ChildSupportClaimPage(_TitledPage):
             indep_layout.addWidget(button)
         indep_layout.addStretch(1)
         self.adult_indep_unknown.setChecked(True)
-        self._adult_indep_label = QLabel("是否已独立生活:")
+        self._adult_indep_label = required_label("是否已独立生活*:")
         self._adult_indep_row = QWidget()
         self._adult_indep_row.setLayout(indep_layout)
 
@@ -184,11 +189,11 @@ class ChildSupportClaimPage(_TitledPage):
             self.divorce_reg_group.addButton(button, ident)
             reg_layout.addWidget(button)
         self.divorce_reg_unknown.setChecked(True)
-        self._divorce_reg_label = QLabel("是否已办理离婚登记:")
+        self._divorce_reg_label = required_label("是否已办理离婚登记*:")
 
         self.divorce_reg_date = DateLineEdit(restrict_future=True)
         self.divorce_reg_date.setPlaceholderText("格式 YYYY-MM-DD，如 2023-10-15")
-        self._divorce_date_label = QLabel("离婚登记日期:")
+        self._divorce_date_label = required_label("离婚登记日期*:")
 
         self.agreement_date = DateLineEdit(restrict_future=True)
         self.agreement_date.setPlaceholderText("格式 YYYY-MM-DD（选填）")
@@ -205,7 +210,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.enforcement_basis_combo.addItem("— 请选择文书来源 —", None)
         for value in ENFORCEMENT_BASIS_TYPES:
             self.enforcement_basis_combo.addItem(ENFORCEMENT_BASIS_LABELS[value], value)
-        self._enforcement_label = QLabel("文书来源核对:")
+        self._enforcement_label = required_label("文书来源核对*:")
 
         self.prior_instrument_combo = QComboBox()
         self.prior_instrument_combo.setSizeAdjustPolicy(
@@ -219,7 +224,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.prior_instrument_combo.addItem("— 请选择原依据文书类型 —", None)
         for value in PRIOR_INSTRUMENT_TYPES:
             self.prior_instrument_combo.addItem(PRIOR_INSTRUMENT_LABELS[value], value)
-        self._prior_instrument_label = QLabel("原标准依据文书:")
+        self._prior_instrument_label = required_label("原标准依据文书*:")
 
         self.prior_case_no = QLineEdit()
         self.prior_case_no.setMaxLength(120)
@@ -236,8 +241,8 @@ class ChildSupportClaimPage(_TitledPage):
         self.procedure_warning.setWordWrap(True)
         self.procedure_warning.setVisible(False)
 
-        gate_sec.addFullRow("抚养费诉求类型:", self.claim_mode_combo)
-        gate_sec.addFullRow("原告年龄与学历状态:", self.capacity_combo)
+        gate_sec.addFullRow("抚养费诉求类型*:", self.claim_mode_combo)
+        gate_sec.addFullRow("原告年龄与学历状态*:", self.capacity_combo)
         gate_sec.addFullRow(self._hs_enrolled_label, self._hs_enrolled_row)
         gate_sec.addFullRow(self._adult_indep_label, self._adult_indep_row)
         gate_sec.addRow(self._divorce_reg_label, reg_layout)
@@ -303,9 +308,9 @@ class ChildSupportClaimPage(_TitledPage):
             "本人确认上述人员具备代本案全部未成年原告提起诉讼的法定代理资格"
         )
 
-        rep_sec.addRow("法定代理人姓名:", self.rep_name)
-        rep_sec.addRow("与未成年原告关系:", self.rep_relation)
-        rep_sec.addRow("代理资格依据:", self.rep_qualification)
+        rep_sec.addRow("法定代理人姓名*:", self.rep_name)
+        rep_sec.addRow("与未成年原告关系*:", self.rep_relation)
+        rep_sec.addRow("代理资格依据*:", self.rep_qualification)
         rep_sec.addRow("法定代理人性别:", self.rep_gender)
         rep_sec.addRow("法定代理人出生日期:", self.rep_birth_date)
         rep_sec.addRow("法定代理人民族:", self.rep_ethnicity)
@@ -370,11 +375,11 @@ class ChildSupportClaimPage(_TitledPage):
         _decimal_validator(self.confirmed_balance)
         self.confirmed_balance.setPlaceholderText("请填写经核对确认的已到期未付抚养费余额，单位：元")
 
-        arrears_sec.addFullRow("协议约定给付标准:", self.agreed_payment_rule)
-        arrears_sec.addFullRow("已到期欠付期间:", self.arrears_period)
+        arrears_sec.addFullRow("协议约定给付标准*:", self.agreed_payment_rule)
+        arrears_sec.addFullRow("已到期欠付期间*:", self.arrears_period)
         arrears_sec.addFullRow("已付抚养费明细(选填):", payment_panel)
         arrears_sec.addRow("", self.payments_sum_label)
-        arrears_sec.addFullRow("确认未付抚养费余额(元):", self.confirmed_balance)
+        arrears_sec.addFullRow("确认未付抚养费余额(元)*:", self.confirmed_balance)
 
         # --- 三B、抚养费标准调整／确定事由（increase_standard 模式显示） --------
         increase_sec = _section(root, "三、抚养费标准调整／确定事由与主张金额")
@@ -428,11 +433,12 @@ class ChildSupportClaimPage(_TitledPage):
         self.increase_reference_note.setObjectName(INFO_LABEL)
         self.increase_reference_note.setWordWrap(True)
 
-        increase_sec.addRow("原定月抚养费标准(元):", self.prior_monthly_amount)
-        increase_sec.addRow("拟主张新月标准(元):", self.proposed_monthly_amount)
+        self._prior_monthly_label = required_label("原定月抚养费标准(元):")
+        increase_sec.addRow(self._prior_monthly_label, self.prior_monthly_amount)
+        increase_sec.addRow("拟主张新月标准(元)*:", self.proposed_monthly_amount)
         increase_sec.addFullRow("调整起算时间(选填):", self.increase_effective_date)
-        increase_sec.addFullRow("法定调整事由:", grounds_holder)
-        increase_sec.addFullRow("具体事实与理由:", self.increase_reason_detail)
+        increase_sec.addFullRow("法定调整事由*:", grounds_holder)
+        increase_sec.addFullRow("具体事实与理由*:", self.increase_reason_detail)
         increase_sec.addRow("", self.increase_reference_note)
 
         # --- 四、催讨／协商沟通与建议管辖法院 ---------------------------------
@@ -447,7 +453,7 @@ class ChildSupportClaimPage(_TitledPage):
 
         court_sec.addFullRow("催讨／协商情况(选填):", self.demand_record)
         add_facts_examples_button(self, court_sec)
-        court_sec.addFullRow("建议管辖法院:", self.court_name)
+        court_sec.addFullRow("建议管辖法院*:", self.court_name)
 
         add_supplement_section(self, root, "cs")
 
@@ -759,17 +765,28 @@ class ChildSupportClaimPage(_TitledPage):
         self.prior_case_no.setVisible(show_case_no)
 
         if is_increase:
-            self._divorce_reg_label.setText("是否已离婚(登记或裁判):")
-            self._divorce_date_label.setText("离婚登记/裁判生效日期:")
+            set_label_text(self._divorce_reg_label, "是否已离婚(登记或裁判):", required=True)
+            set_label_text(self._divorce_date_label, "离婚登记/裁判生效日期:", required=True)
         else:
-            self._divorce_reg_label.setText("是否已办理离婚登记:")
-            self._divorce_date_label.setText("离婚登记日期:")
+            set_label_text(self._divorce_reg_label, "是否已办理离婚登记:", required=True)
+            set_label_text(self._divorce_date_label, "离婚登记日期:", required=True)
+        # The wording (and therefore the accessible name) changes with the mode.
+        _set_label_field_accessibility(self._divorce_date_label, self.divorce_reg_date)
 
         show_adult_hs = capacity == CAPACITY_ADULT_HIGH_SCHOOL
         self._hs_enrolled_label.setVisible(show_adult_hs)
         self._hs_enrolled_row.setVisible(show_adult_hs)
         self._adult_indep_label.setVisible(show_adult_hs)
         self._adult_indep_row.setVisible(show_adult_hs)
+
+        # 原定标准仅在依据为离婚协议或法院裁判时必须有金额；
+        # “原未明确约定标准”可以留空（由拟主张金额确定新标准）。
+        set_required(
+            self._prior_monthly_label,
+            is_increase
+            and prior_inst in (PRIOR_INSTRUMENT_AGREEMENT, PRIOR_INSTRUMENT_COURT),
+            self.prior_monthly_amount,
+        )
 
         self.rep_box.setVisible(capacity == CAPACITY_MINOR)
 
