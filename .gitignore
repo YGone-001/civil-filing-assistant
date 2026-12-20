@@ -49,3 +49,5 @@ Desktop.ini
 
 # Local audit/quality reports (kept out of the repository per project policy)
 /reports/
+# UI capture screenshots/manifests are local review evidence, not source.
+/artifacts/
