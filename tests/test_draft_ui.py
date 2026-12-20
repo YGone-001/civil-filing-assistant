@@ -243,13 +243,16 @@ def test_standard_navigation_buttons_are_unchanged(qapp):
     assert wizard.button(QWizard.FinishButton).text() == "生成 Word 初稿"
 
 
-def test_no_exit_button_is_offered(qapp):
-    """The session ends through the window close button, not a nav button."""
+def test_secondary_exit_button_is_offered(qapp):
+    """退出 is back as a visible secondary action in the bottom navigation."""
     wizard, _ = make_wizard()
     wizard.show()
     qapp.processEvents()
     cancel = wizard.button(QWizard.CancelButton)
-    assert cancel is None or cancel.isHidden()
+    assert cancel is not None
+    assert cancel.isVisible()
+    assert cancel.text() == "退出"
+    assert cancel.objectName() == SECONDARY_BUTTON
 
 
 def test_default_suggested_filename_is_neutral(qapp):

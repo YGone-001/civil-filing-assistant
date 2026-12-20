@@ -408,18 +408,25 @@ class PartyPage(_TitledPage):
 
         person_btn = QPushButton("自然人")
         person_btn.setObjectName(SEGMENT_BUTTON)
+        person_btn.setCheckable(True)
         person_btn.setProperty("segActive", "true")
         person_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         person_btn.setAccessibleName(f"{kind}{number}主体类型：自然人")
 
         company_btn = QPushButton("单位/企业")
         company_btn.setObjectName(SEGMENT_BUTTON)
+        company_btn.setCheckable(True)
         company_btn.setProperty("segActive", "false")
         company_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         company_btn.setAccessibleName(f"{kind}{number}主体类型：单位/企业")
 
         seg_layout.addWidget(person_btn)
         seg_layout.addWidget(company_btn)
+        # Checkable + auto-exclusive turns the active subject type into a real
+        # checked state for assistive technology (not just a colour change).
+        person_btn.setAutoExclusive(True)
+        company_btn.setAutoExclusive(True)
+        person_btn.setChecked(True)
 
         # Company-specific widgets are always created so that a corporate party
         # works for every case type and the extraction code never touches a
@@ -778,12 +785,15 @@ class PartyPage(_TitledPage):
     def _sync_party_segment_buttons(widget, is_company):
         person_prop = "false" if is_company else "true"
         company_prop = "true" if is_company else "false"
-        if widget["person_btn"].property("segActive") != person_prop:
-            widget["person_btn"].setProperty("segActive", person_prop)
-            _repolish(widget["person_btn"])
-        if widget["company_btn"].property("segActive") != company_prop:
-            widget["company_btn"].setProperty("segActive", company_prop)
-            _repolish(widget["company_btn"])
+        for button, prop, active in (
+            (widget["person_btn"], person_prop, not is_company),
+            (widget["company_btn"], company_prop, bool(is_company)),
+        ):
+            if button.isChecked() != active:
+                button.setChecked(active)
+            if button.property("segActive") != prop:
+                button.setProperty("segActive", prop)
+                _repolish(button)
 
     @staticmethod
     def _update_party_summary(widget):

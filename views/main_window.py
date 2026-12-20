@@ -91,21 +91,25 @@ class LawsuitWizard(QWizard):
         # QWizard's built-in navigation buttons ignore application QSS on
         # Windows, so each built-in role is replaced with an ordinary styled
         # QPushButton (theme objectNames); setButton() re-wires the built-in
-        # behaviour for these roles (Back/Next/Finish).
+        # behaviour for these roles (Back/Next/Finish/Cancel).
         for role, text, object_name in (
             (QWizard.BackButton, "上一步", SECONDARY_BUTTON),
             (QWizard.NextButton, "下一步", PRIMARY_BUTTON),
             (QWizard.FinishButton, "生成 Word 初稿", PRIMARY_BUTTON),
+            (QWizard.CancelButton, "退出", SECONDARY_BUTTON),
         ):
             button = QPushButton(text)
             button.setObjectName(object_name)
             self.setButton(role, button)
 
-        # There is deliberately no 退出 button: the session ends through the
-        # window's close button (or Esc), and both routes run through
-        # reject(), which asks before discarding entered input. Keeping a
-        # destructive button next to the primary action only invited misclicks.
-        self.setOption(QWizard.WizardOption.NoCancelButton, True)
+        # 退出 is an explicit secondary action in the bottom navigation; the
+        # QWizard CancelButton role still routes through reject(), so the
+        # discard confirmation is kept for 退出, Esc and the window close.
+        exit_button = self.button(QWizard.CancelButton)
+        if exit_button is not None:
+            exit_button.setAccessibleName("退出向导")
+            exit_button.setAccessibleDescription("退出前会确认是否放弃当前填写的案件信息")
+            exit_button.setToolTip("退出向导（会确认是否放弃当前填写内容）")
 
         # Qt's QWizard creates an internal, unnamed 32x32 QAbstractButton at the
         # top-left of the header area. On Windows it renders as a stray "back"
@@ -456,6 +460,13 @@ class LawsuitWizard(QWizard):
         for indicator in self._step_indicators:
             indicator.set_current(step)
             indicator.set_case_label(case_label)
+
+        # The welcome page's single primary action is the hero 开始填写案件
+        # button. Hide the duplicate bottom 下一步 there and restore it as soon
+        # as the wizard reaches the case-selection step.
+        next_button = self.button(QWizard.NextButton)
+        if next_button is not None:
+            next_button.setVisible(current != self.PAGE_WELCOME)
 
     # ------------------------------------------------------------------ #
     # Qt wizard plumbing

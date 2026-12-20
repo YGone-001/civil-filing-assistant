@@ -304,16 +304,22 @@ def test_party_card_segmented_toggle_and_collapse_contract(qapp):
         card = wizard.party_page.plaintiff_widgets[0]
         assert card["person_btn"].property("segActive") == "true"
         assert card["company_btn"].property("segActive") == "false"
+        assert card["person_btn"].isCheckable() and card["person_btn"].isChecked()
+        assert card["company_btn"].isCheckable() and not card["company_btn"].isChecked()
 
         card["company_btn"].click()
         qapp.processEvents()
         assert card["is_company"].isChecked() is True
         assert card["company_btn"].property("segActive") == "true"
         assert card["person_btn"].property("segActive") == "false"
+        assert card["company_btn"].isChecked() is True
+        assert card["person_btn"].isChecked() is False
 
         card["person_btn"].click()
         qapp.processEvents()
         assert card["is_company"].isChecked() is False
+        assert card["person_btn"].isChecked() is True
+        assert card["company_btn"].isChecked() is False
 
         assert card["body"].isVisible() is True
         assert card["summary_label"].isVisible() is False
@@ -749,6 +755,37 @@ def test_checkbox_focus_ring_is_visible(qapp):
         qapp.setStyleSheet(previous_sheet)
 
 
+def test_radio_button_focus_ring_is_visible(qapp):
+    from PySide6.QtWidgets import QRadioButton, QVBoxLayout, QWidget
+    from views import theme
+
+    previous_sheet = qapp.styleSheet()
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    focused = QRadioButton("选项甲")
+    unfocused = QRadioButton("选项乙")
+    layout.addWidget(focused)
+    layout.addWidget(unfocused)
+    try:
+        theme.apply_theme(qapp)
+        host.show()
+        focused.setFocus()
+        qapp.processEvents()
+        assert focused.hasFocus()
+        focused_image = focused.grab().toImage()
+        unfocused_image = unfocused.grab().toImage()
+        differences = sum(
+            focused_image.pixel(x, y) != unfocused_image.pixel(x, y)
+            for y in range(min(focused_image.height(), unfocused_image.height()))
+            for x in range(min(focused_image.width(), unfocused_image.width()))
+        )
+        assert differences > 0, "keyboard focus must change the radio-button rendering"
+    finally:
+        host.hide()
+        host.deleteLater()
+        qapp.setStyleSheet(previous_sheet)
+
+
 def test_export_initialize_builds_inline_preview_once(qapp, monkeypatch):
     wizard, _ = make_wizard()
     try:
@@ -780,4 +817,66 @@ def test_preservation_scope_is_visible_without_hover(qapp):
         assert page.preservation_scope_note.objectName() == theme.HINT_LABEL
         assert page.preservation_scope_note.text() == description
     finally:
+        wizard.deleteLater()
+
+
+def test_preview_tabs_expose_checked_state(qapp):
+    """The active preview tab is a real checkable state, not only a colour."""
+    wizard, _ = make_wizard()
+    try:
+        wizard.show()
+        prepare_case(wizard, "loan")
+        wizard.setCurrentId(wizard.PAGE_EXPORT)
+        qapp.processEvents()
+        page = wizard.export_page
+
+        assert page.preview_main_tab.isCheckable()
+        assert page.preview_main_tab.isChecked() is True
+        assert page.preview_pres_tab.isCheckable()
+        page.preview_main_tab.click()
+        qapp.processEvents()
+        assert page.preview_main_tab.isChecked() is True
+
+        page._switch_preview_tab("preservation")
+        assert page.preview_pres_tab.isChecked() is True
+        assert page.preview_main_tab.isChecked() is False
+        page._switch_preview_tab("main")
+        assert page.preview_main_tab.isChecked() is True
+        assert page.preview_pres_tab.isChecked() is False
+    finally:
+        wizard.hide()
+        wizard.deleteLater()
+
+
+def test_document_card_keyboard_activation_and_accessibility(qapp):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    wizard, _ = make_wizard()
+    try:
+        wizard.show()
+        prepare_case(wizard, "loan")
+        wizard.setCurrentId(wizard.PAGE_EXPORT)
+        qapp.processEvents()
+        page = wizard.export_page
+        card = page._doc_cards[0][0]
+
+        assert card.focusPolicy() == Qt.FocusPolicy.StrongFocus
+        assert card.accessibleName() == "预览民事起诉状"
+        assert "切换预览" in card.accessibleDescription()
+
+        page._switch_preview_tab("preservation")
+        card.setFocus()
+        qapp.processEvents()
+        assert card.hasFocus()
+        QTest.keyClick(card, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert page._active_preview_tab == "main"
+
+        page._switch_preview_tab("preservation")
+        QTest.keyClick(card, Qt.Key.Key_Space)
+        qapp.processEvents()
+        assert page._active_preview_tab == "main"
+    finally:
+        wizard.hide()
         wizard.deleteLater()

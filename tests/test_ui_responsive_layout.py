@@ -142,25 +142,10 @@ def test_party_page_needs_no_horizontal_scroll_with_multiple_parties(qapp):
         assert area.horizontalScrollBar().maximum() == 0
 
 
-def _indicator_outer_width(qss_block):
-    import re
-
-    w_match = re.search(r"width:\s*(\d+)px", qss_block)
-    b_match = re.search(r"border:\s*(\d+)px", qss_block)
-    assert w_match and b_match, qss_block
-    return int(w_match.group(1)) + 2 * int(b_match.group(1))
-
-
 def test_radio_button_checked_state_preserves_size_hint_and_text_width(qapp):
+    """The custom-painted radio indicator must not resize its label when checked."""
     from utils.rental_security import RENTAL_ROLE_LESSEE
-    from views.theme import APP_STYLESHEET, apply_theme
-
-    base_at = APP_STYLESHEET.find("QRadioButton::indicator {")
-    checked_at = APP_STYLESHEET.find("QRadioButton::indicator:checked {")
-    assert base_at != -1 and checked_at != -1
-    base_block = APP_STYLESHEET[base_at:APP_STYLESHEET.find("}", base_at) + 1]
-    checked_block = APP_STYLESHEET[checked_at:APP_STYLESHEET.find("}", checked_at) + 1]
-    assert _indicator_outer_width(base_block) == _indicator_outer_width(checked_block)
+    from views.theme import apply_theme
 
     wizard = None
     prev_sheet = qapp.styleSheet()

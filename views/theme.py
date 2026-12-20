@@ -13,7 +13,7 @@ with a restrained seal-red accent (<2%), clear typographic hierarchy, and
 crisp custom checkbox/calendar controls.
 """
 
-from PySide6.QtCore import QPointF, QRect, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QProxyStyle, QStyle
 
@@ -163,11 +163,70 @@ class DossierProxyStyle(QProxyStyle):
     def __init__(self, base="Fusion"):
         super().__init__(base)
 
+    def pixelMetric(self, metric, option=None, widget=None):
+        # The radio indicator used to be sized by its stylesheet rule (16px +
+        # 2px border). QRadioButton is now custom-painted like the checkbox, so
+        # keep the same 18px outer footprint from the base style metrics.
+        if metric in (
+            QStyle.PixelMetric.PM_ExclusiveIndicatorWidth,
+            QStyle.PixelMetric.PM_ExclusiveIndicatorHeight,
+        ):
+            return 18
+        return super().pixelMetric(metric, option, widget)
+
     def drawPrimitive(self, element, option, painter, widget=None):
         if element == QStyle.PrimitiveElement.PE_IndicatorCheckBox:
             self._draw_checkbox_indicator(option, painter)
             return
+        if element == QStyle.PrimitiveElement.PE_IndicatorRadioButton:
+            self._draw_radio_indicator(option, painter)
+            return
         super().drawPrimitive(element, option, painter, widget)
+
+    @staticmethod
+    def _draw_radio_indicator(option, painter):
+        """Paint the radio indicator so its keyboard focus ring matches checkboxes."""
+        rect = option.rect
+        size = min(18, rect.width(), rect.height())
+        box = QRect(
+            rect.x() + (rect.width() - size) // 2,
+            rect.y() + (rect.height() - size) // 2,
+            size,
+            size,
+        )
+        enabled = bool(option.state & QStyle.StateFlag.State_Enabled)
+        checked = bool(option.state & QStyle.StateFlag.State_On)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        focused = bool(option.state & QStyle.StateFlag.State_HasFocus)
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+
+        if not enabled:
+            border = QColor(COLOR_BORDER)
+            fill = QColor(COLOR_SECONDARY_BG)
+            dot = QColor(COLOR_TEXT_MUTED)
+        else:
+            border = QColor(COLOR_PRIMARY if checked or hovered else COLOR_SECONDARY_BORDER)
+            fill = QColor(COLOR_WHITE)
+            dot = QColor(COLOR_PRIMARY)
+
+        painter.setBrush(fill)
+        painter.setPen(QPen(border, 1.2))
+        painter.drawEllipse(QRectF(box.adjusted(1, 1, -1, -1)))
+
+        if checked:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(dot)
+            painter.drawEllipse(QRectF(box.adjusted(5, 5, -5, -5)))
+
+        if focused:
+            focus_pen = QPen(QColor(COLOR_FOCUS), FOCUS_BORDER_WIDTH)
+            painter.setPen(focus_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QRectF(box).adjusted(-2, -2, 2, 2))
+
+        painter.restore()
 
     @staticmethod
     def _draw_checkbox_indicator(option, painter):
@@ -407,30 +466,9 @@ QCheckBox, QRadioButton {{
     color: {COLOR_TEXT};
 }}
 
-QRadioButton::indicator {{
-    width: 16px;
-    height: 16px;
-    border: 1px solid {COLOR_SECONDARY_BORDER};
-    border-radius: 9px;
-    background-color: {COLOR_WHITE};
-}}
-
-QRadioButton::indicator:hover {{
-    border-color: {COLOR_PRIMARY};
-}}
-
-QRadioButton::indicator:checked {{
-    width: 8px;
-    height: 8px;
-    border: 5px solid {COLOR_PRIMARY};
-    border-radius: 9px;
-    background-color: {COLOR_WHITE};
-}}
-
-QRadioButton::indicator:disabled {{
-    border-color: {COLOR_BORDER};
-    background-color: {COLOR_SECONDARY_BG};
-}}
+/* QRadioButton's indicator is custom-painted by DossierProxyStyle (like the
+   checkbox) so the base style cannot draw over it and the keyboard focus ring
+   can be shared with the other controls. */
 
 /* ---- Group boxes ---- */
 QGroupBox {{

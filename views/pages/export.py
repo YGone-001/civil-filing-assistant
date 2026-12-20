@@ -68,7 +68,7 @@ from views.widgets import _repolish, content_column
 
 
 class _ClickableDocCard(QWidget):
-    """Document summary card that emits ``clicked`` when pressed with the mouse."""
+    """Document summary card that can be activated with mouse or keyboard."""
 
     clicked = Signal()
 
@@ -76,9 +76,10 @@ class _ClickableDocCard(QWidget):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._interactive = False
+        self._pressed_inside = False
 
-    def set_interactive(self, enabled, tooltip=""):
-        """Toggle pointer cursor and click dispatch for preview-linked cards."""
+    def set_interactive(self, enabled, tooltip="", accessible_name=""):
+        """Toggle pointer cursor, focusability and activation for preview-linked cards."""
         self._interactive = bool(enabled)
         self.setCursor(
             Qt.CursorShape.PointingHandCursor
@@ -86,15 +87,46 @@ class _ClickableDocCard(QWidget):
             else Qt.CursorShape.ArrowCursor
         )
         self.setToolTip(tooltip if self._interactive else "")
+        self.setAccessibleName(accessible_name if self._interactive else "")
+        self.setAccessibleDescription(tooltip if self._interactive else "")
+        self.setFocusPolicy(
+            Qt.FocusPolicy.StrongFocus
+            if self._interactive
+            else Qt.FocusPolicy.NoFocus
+        )
+        if not self._interactive:
+            self._pressed_inside = False
 
-    def mouseReleaseEvent(self, event):
-        if (
+    def mousePressEvent(self, event):
+        self._pressed_inside = (
             self._interactive
             and event.button() == Qt.MouseButton.LeftButton
             and self.rect().contains(event.position().toPoint())
-        ):
+        )
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        activate = (
+            self._pressed_inside
+            and self._interactive
+            and event.button() == Qt.MouseButton.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        )
+        self._pressed_inside = False
+        if activate:
             self.clicked.emit()
         super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._interactive and event.key() in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Space,
+        ):
+            self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class _PreviewDialog(QDialog):
@@ -200,7 +232,9 @@ class ExportPage(_TitledPage):
             "保", "财产保全申请书", "诉讼中保全申请（可选）"
         )
         self._preservation_card.setVisible(False)
-        self._preservation_card.set_interactive(True, "点击在右侧切换预览")
+        self._preservation_card.set_interactive(
+            True, "点击或按 Enter 在右侧切换预览", "预览财产保全申请书"
+        )
         self._preservation_card.clicked.connect(
             lambda: self._switch_preview_tab("preservation")
             if self.preview_pres_tab.isVisible()
@@ -208,7 +242,9 @@ class ExportPage(_TitledPage):
         )
         doc_outer.addWidget(self._preservation_card)
 
-        self._doc_cards[0][0].set_interactive(True, "点击在右侧切换预览")
+        self._doc_cards[0][0].set_interactive(
+            True, "点击或按 Enter 在右侧切换预览", "预览民事起诉状"
+        )
         self._doc_cards[0][0].clicked.connect(lambda: self._switch_preview_tab("main"))
 
         self.evidence_hint = QLabel()
@@ -403,6 +439,7 @@ class ExportPage(_TitledPage):
 
         self.preview_main_tab = QPushButton("民事起诉状")
         self.preview_main_tab.setObjectName(PREVIEW_TAB_BTN)
+        self.preview_main_tab.setCheckable(True)
         self.preview_main_tab.setProperty("tabActive", "true")
         self.preview_main_tab.setCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_main_tab.clicked.connect(lambda: self._switch_preview_tab("main"))
@@ -410,11 +447,17 @@ class ExportPage(_TitledPage):
 
         self.preview_pres_tab = QPushButton("财产保全申请书")
         self.preview_pres_tab.setObjectName(PREVIEW_TAB_BTN)
+        self.preview_pres_tab.setCheckable(True)
         self.preview_pres_tab.setProperty("tabActive", "false")
         self.preview_pres_tab.setCursor(Qt.CursorShape.PointingHandCursor)
         self.preview_pres_tab.setVisible(False)
         self.preview_pres_tab.clicked.connect(lambda: self._switch_preview_tab("preservation"))
         toolbar.addWidget(self.preview_pres_tab)
+        # Checkable + auto-exclusive makes the current preview tab an
+        # accessible checked state, not merely a colour difference.
+        self.preview_main_tab.setAutoExclusive(True)
+        self.preview_pres_tab.setAutoExclusive(True)
+        self.preview_main_tab.setChecked(True)
 
         toolbar.addStretch(1)
 
@@ -509,6 +552,9 @@ class ExportPage(_TitledPage):
 
         # The court-addressed form is not part of the arbitration set.
         self._doc_cards[2][0].setVisible(not arbitration_mode)
+        self._doc_cards[0][0].setAccessibleName(
+            "预览劳动仲裁申请书" if arbitration_mode else "预览民事起诉状"
+        )
         if arbitration_mode:
             self.intro_label.setText(
                 "信息收集完毕，可在右侧核对劳动仲裁申请书初稿后再生成 Word 文件。"
@@ -649,15 +695,16 @@ class ExportPage(_TitledPage):
         self.refresh_inline_preview()
 
     def _sync_preview_tab_styles(self):
-        main_active = "true" if self._active_preview_tab == "main" else "false"
-        pres_active = "true" if self._active_preview_tab == "preservation" else "false"
-        for btn, prop in (
-            (self.preview_main_tab, main_active),
-            (self.preview_pres_tab, pres_active),
+        for btn, active in (
+            (self.preview_main_tab, self._active_preview_tab == "main"),
+            (self.preview_pres_tab, self._active_preview_tab == "preservation"),
         ):
+            prop = "true" if active else "false"
             if btn.property("tabActive") != prop:
                 btn.setProperty("tabActive", prop)
                 _repolish(btn)
+            if btn.isChecked() != active:
+                btn.setChecked(active)
 
     def refresh_inline_preview(self):
         """Render the embedded A4 preview safely without raising."""

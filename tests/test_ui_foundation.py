@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QMessageBox, QWizard
 from main import _parse_args
 from views import dialogs
 from views.main_window import LawsuitWizard
-from views.theme import PRIMARY_BUTTON
+from views.theme import PRIMARY_BUTTON, SECONDARY_BUTTON
 from views.widgets import CASE_TYPE_LABELS
 
 
@@ -16,7 +16,8 @@ def test_wizard_navigation_is_localized_and_primary(qapp):
     assert wizard.button(QWizard.NextButton).text() == "下一步"
     assert wizard.button(QWizard.FinishButton).text() == "生成 Word 初稿"
     cancel = wizard.button(QWizard.CancelButton)
-    assert cancel is None or cancel.isHidden(), "exiting is the window close button"
+    assert cancel is not None and cancel.text() == "退出"
+    assert cancel.objectName() == SECONDARY_BUTTON
     assert wizard.button(QWizard.NextButton).objectName() == PRIMARY_BUTTON
     assert wizard.button(QWizard.FinishButton).objectName() == PRIMARY_BUTTON
 
