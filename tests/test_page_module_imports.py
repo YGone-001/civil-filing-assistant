@@ -28,6 +28,12 @@ MODULES = (
     "views.pages.divorce",
     "views.pages.evidence",
     "views.pages.export",
+    "views.export_directory",
+    "views.export_documents",
+    "views.export_fees",
+    "views.export_preservation",
+    "views.export_preview",
+    "views.export_review",
 )
 
 

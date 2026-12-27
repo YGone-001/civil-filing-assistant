@@ -7,7 +7,59 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
 
-from helpers import docx_all_text, make_wizard, navigate_to_export, prepare_case
+from helpers import docx_all_text, make_wizard, navigate_to_export, prepare_case, select_case
+
+
+def test_switch_case_clears_review_and_result_but_retains_output_options(qapp, tmp_path):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    navigate_to_export(wizard)
+    page = wizard.export_page
+    page.output_dir = tmp_path
+    page.omit_party_names.click()
+    page.court_fee_custom_input.setText("12345")
+    page.preservation_checkbox.click()
+    page.show_preview()
+    page.show_export_result(str(tmp_path), ["虚构文件.docx"])
+    assert page._last_preview_text and page.preservation_status_label.text()
+    assert page.court_fee_custom_result.text() and page.result_label.text()
+
+    wizard._jump_to_step(1)
+    select_case(wizard, "rental")
+    qapp.processEvents()
+    assert not page.inline_preview.toPlainText()
+    assert not page._last_preview_text and not page._last_preview_html
+    assert not page.court_fee_custom_input.text() and not page.court_fee_label.text()
+    assert not page.preservation_checkbox.isChecked() and not page.preservation_status_label.text()
+    assert page.result_group.isHidden() and not page.result_label.text()
+    assert page.last_export_dir is None
+    assert page.get_output_directory() == page.dir_label.text() == str(tmp_path)
+    assert page.omit_party_names.isChecked()
+    select_case(wizard, "loan")
+    assert page.preservation_checkbox.isChecked()
+
+
+def test_output_changes_do_not_rebuild_case_or_reset_preview(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from presenters import model_builder
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    navigate_to_export(wizard)
+    page = wizard.export_page
+    page._preview_tabs["evidence"].click()
+    before = page.inline_preview.toPlainText()
+    assert "证 据 清 单" in before
+    builds = []
+    monkeypatch.setattr(model_builder, "build_case_model", lambda view: builds.append(view))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
+    page.change_dir_btn.click()
+    assert page.dir_label.text() == page.get_output_directory() == str(tmp_path)
+    page.reset_dir_btn.click()
+    assert page.get_output_directory() == page.dir_label.text() != str(tmp_path)
+    assert not builds
+    assert page.inline_preview.toPlainText() == before
+    assert page._preview_tabs["evidence"].isChecked()
 
 
 def _review_buttons(page):

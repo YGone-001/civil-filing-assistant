@@ -52,13 +52,22 @@ flowchart LR
 
 ### 导出核对和返回路径
 
+[导出页](../views/pages/export.py) 负责组装各面板和处理向导导航。每次进入页面、切换预览、放大预览或修改保全配置时，页面读取一次案情并按需评估保全条件。核对区、保全状态和预览共用本次结果。模型读取或保全评估失败时，面板显示待核对状态，下次操作再重新读取。各面板不缓存案件模型。
+
+| 组件 | 职责与状态 |
+|---|---|
+| [文书卡片](../views/export_documents.py)与[预览面板](../views/export_preview.py) | 卡片与标签按文书类型对应，内嵌和放大预览共用渲染入口。返回编辑时清除文书内容，重新进入时保留仍适用的标签 |
+| [保全面板](../views/export_preservation.py) | 按案由保留配置，以当事人标识关联被告。弹窗确认后更新，取消保留原值。离开页面后撤销本次手工金额确认 |
+| [目录面板](../views/export_directory.py) | 管理目录偏好、匿名命名选项、最近生成结果和文件夹打开操作。切换案由清除上次生成结果，保留目录和命名选项 |
+| [费用参考](../views/export_fees.py) | 进入页面时计算参考提示，离开时清空临时试算，不写入草稿和文书 |
+
 [核对项目](../presenters/export_review.py)复用案情快照、保全评估结果和待确认证据数，[核对面板](../views/export_review.py)负责展示及键盘操作。返回编辑时按向导实际访问历史逐页回退。页面编号与步骤顺序不同，不能依赖编号大小判断前后。重新进入导出页时刷新核对项目，最终生成仍由 Presenter 对当前数据执行校验。
 
 [MainPresenter](../presenters/main_presenter.py) 负责导出顺序、对话框和文件写入结果。`build_export_snapshot` 一次采集案件模型与原始选项。[案由及保全校验](../presenters/case_checks.py)使用这份快照调用各案由评估器，不直接访问 Qt 控件。未确认的选项在校验时保持未确认，避免套用文书展示默认值。
 
 构建文书时，[模型构建器](../presenters/model_builder.py)只纳入有名称的当事人，并同步转换所选下标。若选择中含无名卡片，保留草稿原选择，文书模型清空该组选择以供用户核对。
 
-文件命名选项仅传给批量导出器，不改变模型或草稿。修改上述流程时，运行 [导出核对测试](../tests/test_export_review.py)、[草稿导航测试](../tests/test_draft_restore_navigation.py) 和 [保全测试](../tests/test_v19_preservation_application.py)。
+文件命名选项仅传给批量导出器，不改变模型或草稿。修改上述流程时，运行[导出核对测试](../tests/test_export_review.py)、[目录偏好测试](../tests/test_preferences.py)、[草稿导航测试](../tests/test_draft_restore_navigation.py)和[保全测试](../tests/test_v19_preservation_application.py)。
 
 ## Windows 构建与验证
 
@@ -164,6 +173,11 @@ civil-filing-assistant/
 │   ├── main_window.py          # 主向导、页面路由和演示填充
 │   ├── draft_io.py             # 草稿与控件的适配
 │   ├── export_review.py        # 导出核对面板
+│   ├── export_documents.py     # 文书卡片与键盘选择
+│   ├── export_preview.py       # 内嵌和放大预览
+│   ├── export_directory.py     # 目录、命名选项和生成结果
+│   ├── export_preservation.py  # 保全配置和状态反馈
+│   ├── export_fees.py          # 只读费用参考与试算
 │   ├── dialogs.py              # 中文按钮和标准消息对话框
 │   ├── profile_dialog.py       # 常用信息档案管理弹窗
 │   ├── preservation_dialog.py  # 诉讼中财产保全申请配置弹窗

@@ -5,7 +5,7 @@
 
 ``common`` holds the shared form/status/accessibility/layout helpers,
 ``base`` the titled wizard-page base class, and each remaining module one
-page (``export`` owns the export page and its preview dialog).
+page (``export`` coordinates the export panels in ``views/export_*.py``).
 ``views/wizard_pages.py`` stays as the compatibility facade for existing
 imports; new code should import from the owning module directly.
 """

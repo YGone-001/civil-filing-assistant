@@ -206,7 +206,13 @@ def test_preview_fail_closed_for_every_invalid_type(qapp, monkeypatch, dialog_re
         wizard, "field", lambda name, _v=bad: _v if name == "case_type" else ""
     )
 
-    wizard.export_page.show_preview()  # must not raise (incl. unhashable)
+    page = wizard.export_page
+    page.initializePage()
+    assert "无法读取" in page.inline_preview.toPlainText()
+    assert not page.evidence_hint.text()
+    assert page.review_panel.isHidden()
+    page.show_preview()  # must not raise (incl. unhashable)
+    assert not page._last_preview_text and not page._last_preview_html
 
     assert any(entry["kind"] == "warning" for entry in dialog_recorder)
     assert not any(entry["kind"] == "critical" for entry in dialog_recorder)

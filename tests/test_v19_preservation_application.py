@@ -645,6 +645,76 @@ def test_preservation_targets_follow_defendant_cards_through_delete_and_restore(
         restored.deleteLater()
 
 
+def test_export_preservation_renders_one_assessment_and_recovers_from_failure(
+    qapp, monkeypatch, dialog_recorder,
+):
+    from views import export_preservation
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    navigate_to_export(wizard)
+    page = wizard.export_page
+    page.set_preservation_data(_valid_loan_preservation())
+    page.preview_pres_tab.click()
+    page.preview_btn.click()
+    assert page._last_preview_text and page._last_preview_html
+
+    calls = []
+    original = export_preservation.evaluate_preservation_eligibility
+
+    def assess(model):
+        calls.append(model)
+        if len(calls) == 1:
+            raise ValueError("虚构保全资料")
+        return original(model)
+
+    monkeypatch.setattr(export_preservation, "evaluate_preservation_eligibility", assess)
+    page.preview_btn.click()
+    assert len(calls) == 1
+    assert not page._last_preview_text and not page._last_preview_html
+    assert "无法核对" in page.preservation_status_label.text()
+    assert "无法核对" in page.inline_preview.toPlainText()
+    assert "无法核对" in dialog_recorder[-1]["args"][2]
+    assert "虚构保全资料" not in str(dialog_recorder[-1]["args"][2])
+    assert any(item.blocking for item in page.review_panel._items)
+
+    page.preview_pres_tab.click()
+    assert len(calls) == 2
+    assert not any(item.blocking for item in page.review_panel._items)
+    assert "无法核对" not in page.preservation_status_label.text()
+    assert "预览暂不可用" not in page.inline_preview.toPlainText()
+    page.preservation_preview_btn.click()
+    assert len(calls) == 3 and page._last_preview_html
+
+
+def test_preservation_dialog_cancel_and_disable_leave_configuration_intact(qapp, monkeypatch):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    navigate_to_export(wizard)
+    page = wizard.export_page
+    saved = _valid_loan_preservation()
+    page.set_preservation_data(saved)
+    page.preview_pres_tab.click()
+    opened = []
+
+    def cancel(dialog):
+        opened.append(dialog.amount_edit.text())
+        dialog.amount_edit.setText("321")
+        return dialog.DialogCode.Rejected
+
+    monkeypatch.setattr(PreservationConfigDialog, "exec", cancel)
+    page.preservation_config_btn.click()
+    assert opened == [saved["amount"]]
+    assert page.get_preservation_data() == saved
+    assert page.preview_pres_tab.isChecked()
+    page.preservation_checkbox.click()
+    assert page.preview_pres_tab.isHidden() and page.preview_main_tab.isChecked()
+    assert page._preservation_card.isHidden()
+    assert "民 事 起 诉 状" in page.inline_preview.toPlainText()
+    page.preservation_checkbox.click()
+    assert page.get_preservation_data() == saved
+
+
 def test_preservation_switching_category_isolates_targets_and_drafts(qapp):
     wizard, _ = make_wizard()
     try:
