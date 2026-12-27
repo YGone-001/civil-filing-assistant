@@ -20,9 +20,9 @@ the application itself created.
 
 from collections import OrderedDict, namedtuple
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QWizard, QWidget
+from PySide6.QtWidgets import QPushButton, QScrollArea, QWizard, QWidget
 
 import helpers
 from ui_capture import scrub
@@ -35,7 +35,7 @@ REGISTRY = OrderedDict()
 # hidden real-window run at this machine's own DPI.
 DEF = ("default",)
 NAT = ("default", "native")
-MIN = ("default", "min", "native")
+MIN = ("default", "min", "native", "native-min")
 MIN_O = ("default", "min")
 LAP = ("default", "laptop")
 
@@ -443,8 +443,25 @@ def party_advisory_phone(S):
     helpers.set_parties(wizard)
     wizard.party_page.defendant_widgets[0]["phone"].setText("123")
     wizard.party_page._on_field_edited()
-    S.shot("party-advisory-phone", note="advisory-only message (phone length) rendered in the same red style")
+    S.shot("party-advisory-phone", note="phone length advisory distinct from a blocking error")
     S.crops("party-advisory-phone", [wizard.party_page.msg_label], zoom=1.5, pad=10)
+
+
+@state("dialog-party-delete-confirm", *MIN)
+def dialog_party_delete_confirm(S):
+    wizard = _at_party(S)
+    helpers.set_parties(wizard)
+    wizard.party_page.defendant_widgets[0]["delete_btn"].click()
+    S.show_dialog("dialog-party-delete-confirm", _last_dialog(S), note="cancel by default, explain linked data")
+
+
+@state("dialog-agent-delete-confirm", *NAT)
+def dialog_agent_delete_confirm(S):
+    page = _at_party(S).party_page
+    page.agent_toggle_btn.click()
+    page.agent_name_edit.setText("代理人（虚构）")
+    page.agent_toggle_btn.click()
+    S.show_dialog("dialog-agent-delete-confirm", _last_dialog(S), note="confirm clearing an entered agent")
 
 
 @state("party-plaintiff-company", *DEF)
@@ -847,6 +864,15 @@ def property_user_total_mismatch(S):
     S.shot("property-user-total-mismatch", note="user total differs from the computed amount")
 
 
+@state("property-reversed-period", *MIN_O, "dpi150")
+def property_reversed_period(S):
+    page = _at_claim(S, "property", fill=True).property_claim_page
+    page.period_end.setText("2023-01-01")
+    S.settle()
+    page.findChild(QScrollArea).ensureWidgetVisible(page.billing_hint)
+    S.shot("property-reversed-period", note="reversed period blocks navigation and preserves manual input")
+
+
 @state("property-demo-mode", *DEF)
 def property_demo_mode(S):
     wizard = _at_claim(S, "property")
@@ -924,6 +950,24 @@ def labor_final_award_employer_blocked(S):
 def labor_acceptance_overdue_delay_unconfirmed(S):
     wizard, _ = _labor(S, "acceptance_overdue")
     S.shot("labor-acceptance-overdue-delay-unconfirmed", note="acceptance overdue: delay tri-state row")
+
+
+@state("labor-invalid-employment", *MIN_O, "dpi150")
+def labor_invalid_employment(S):
+    _, page = _labor(S, fill=True)
+    page.emp_join_date.setText("2024-02-31")
+    S.settle()
+    page.findChild(QScrollArea).ensureWidgetVisible(page.employment_hint)
+    S.shot("labor-invalid-employment", note="invalid employment date blocks navigation with a local hint")
+
+
+@state("labor-ambiguous-wage-period", *MIN_O, "dpi150")
+def labor_ambiguous_wage_period(S):
+    _, page = _labor(S, fill=True)
+    page.unpaid_months.setText("约3个月")
+    S.settle()
+    page.findChild(QScrollArea).ensureWidgetVisible(page.unpaid_period_hint)
+    S.shot("labor-ambiguous-wage-period", note="ambiguous month count keeps the manual review placeholder")
 
 
 @state("labor-no-contract-yes", *LAP)
@@ -1271,6 +1315,15 @@ def evidence_suggested(S):
     S.shot("evidence-suggested", note="loan suggestions loaded (tinted rows)")
 
 
+@state("evidence-selection-confirmed", *MIN, "dpi150")
+def evidence_selection_confirmed(S):
+    page = _at_evidence(S, "loan").evidence_page
+    page.table.selectRow(0)
+    page.confirm_selected_btn.click()
+    page.table.selectRow(2)
+    S.shot("evidence-selection-confirmed", note="one confirmed suggestion, another selected, remaining rows pending")
+
+
 @state("evidence-mixed", *DEF)
 def evidence_mixed(S):
     wizard = _at_evidence(S, "loan")
@@ -1350,6 +1403,25 @@ def export_default(S):
     S.shot("export-default", note="loan case filled: cards, fee reference, live preview")
 
 
+@state("export-evidence-preview", *MIN, "dpi150")
+def export_evidence_preview(S):
+    wizard = _at_evidence(S, "loan")
+    wizard.evidence_page.add_row("借款约定（虚构）", "说明约定的本金及交付时间", auto_edit=False)
+    wizard.evidence_page.add_row("转账凭证（虚构）", "核对款项交付情况", auto_edit=False)
+    _click_next(wizard)
+    _expect(wizard, wizard.PAGE_EXPORT, "export confirmed evidence")
+    wizard.export_page._preview_tabs["evidence"].click()
+    S.shot("export-evidence-preview", note="only confirmed evidence entries, in order")
+
+
+@state("export-address-preview", *MIN, "dpi150")
+def export_address_preview(S):
+    wizard = _at_export(S, "loan", defendants=[D_COMPANY, D_SECOND])
+    page = wizard.export_page
+    QTest.mouseClick(page._doc_cards[2][0], Qt.MouseButton.LeftButton)
+    S.shot("export-address-preview", note="service address tables for multiple parties")
+
+
 @state("export-arbitration", *DEF)
 def export_arbitration(S):
     wizard = _at_claim(S, "labor", fill=True)
@@ -1401,11 +1473,19 @@ def export_preservation_on_incomplete(S):
     S.shot("export-preservation-on-incomplete", note="preservation checked but not configured")
 
 
-@state("export-preservation-ready", *MIN_O)
+@state("export-preservation-ready", *MIN_O, "dpi150")
 def export_preservation_ready(S):
     wizard = _at_export(S, "loan")
     wizard.export_page.set_preservation_data(_valid_preservation())
     S.shot("export-preservation-ready", note="preservation configured: 4th card, tab, ready status")
+
+
+@state("export-preservation-preview", *MIN_O, "dpi150")
+def export_preservation_preview(S):
+    page = _at_export(S, "loan").export_page
+    page.set_preservation_data(_valid_preservation())
+    page.preview_pres_tab.click()
+    S.shot("export-preservation-preview", note="preservation application with explicitly selected respondent")
 
 
 @state("export-preservation-tab-unavailable", *DEF)
@@ -1425,10 +1505,10 @@ def export_preservation_arbitration_blocked(S):
     wizard.next()
     _expect(wizard, wizard.PAGE_EXPORT, "export arbitration preservation")
     wizard.export_page.preservation_checkbox.setChecked(True)
-    S.shot("export-preservation-arbitration-blocked", note="arbitration stage: checkbox disabled, warning shown")
+    S.shot("export-preservation-arbitration-blocked", note="previous selection can be unchecked")
 
 
-@state("export-result-success", *NAT)
+@state("export-result-success", *MIN, "dpi150")
 def export_result_success(S):
     wizard = _at_export(S, "loan")
     _real_export(wizard, S.scratch / "export-loan")
@@ -1458,13 +1538,15 @@ def _real_export(wizard, target):
     wizard.button(QWizard.WizardButton.FinishButton).click()
 
 
-@state("export-long-path", *DEF)
+@state("export-long-path", *MIN_O, "dpi150")
 def export_long_path(S):
     wizard = _at_export(S, "loan")
     page = wizard.export_page
-    long_path = DESKTOP + r"\民事立案文书\一个非常长的用于测试换行表现的文件夹名称\再嵌套一层很长的子文件夹名称\民间借贷纠纷"
+    long_path = DESKTOP + "\\虚构示例\\" + "ExampleCase" * 9 + "&A"
     page.output_dir = long_path
     page.dir_label.setText(long_path)
+    S.settle()
+    page.workbench_splitter.widget(0).ensureWidgetVisible(page.dir_label)
     S.shot("export-long-path", note="long fictional output path")
     S.crops("export-long-path", [page.dir_label.parentWidget()], zoom=1.3, pad=10)
 
@@ -1510,6 +1592,49 @@ def dialog_preservation_config_network(S):
 
     S.dialog("dialog-preservation-config-network", lambda: _preservation_dialog(wizard),
              note="network inquiry mode: reason field replaces clue rows", prepare=configure, audit=True)
+
+
+@state("dialog-preservation-manual-claim", *MIN_O, "dpi150")
+def dialog_preservation_manual_claim(S):
+    from views.preservation_dialog import PreservationConfigDialog
+
+    wizard = _at_claim(S, "divorce", fill=True)
+    wizard.divorce_claim_page.support_monthly.clear()
+    wizard.divorce_claim_page.asset_description.setText("虚构财产归被告，被告向原告支付折价款50000元")
+    wizard.next()
+    wizard.next()
+    _expect(wizard, wizard.PAGE_EXPORT, "manual monetary claim")
+    S.dialog("dialog-preservation-manual-claim",
+             lambda: PreservationConfigDialog(wizard, _valid_preservation(), wizard.export_page),
+             note="free text alone never establishes a monetary request", audit=True)
+
+
+@state("dialog-preservation-long-respondent", *MIN_O, "dpi150")
+def dialog_preservation_long_respondent(S):
+    from views.preservation_dialog import PreservationConfigDialog
+
+    company = dict(D_COMPANY, name="测试单位A&B（虚构）" + "VeryLongName" * 7)
+    wizard = _at_export(S, "loan", defendants=[company])
+
+    def reveal(dialog):
+        QTimer.singleShot(0, lambda: dialog.scroll_area.ensureWidgetVisible(dialog.defendant_checkboxes[0]))
+
+    S.dialog("dialog-preservation-long-respondent",
+             lambda: PreservationConfigDialog(wizard, _valid_preservation(), wizard.export_page),
+             note="long unbroken name and literal ampersand in a narrow dialog", prepare=reveal, audit=True)
+
+
+@state("dialog-preservation-clue-delete-confirm", *DEF)
+def dialog_preservation_clue_delete_confirm(S):
+    from views.preservation_dialog import PreservationConfigDialog
+
+    wizard = _at_export(S, "loan")
+    dialog = PreservationConfigDialog(wizard, _valid_preservation(), wizard.export_page)
+    remove = dialog._clue_row_widgets[0]["widget"].findChild(QPushButton)
+    remove.click()
+    QTimer.singleShot(0, lambda: dialog.scroll_area.ensureWidgetVisible(remove))
+    S.show_dialog("dialog-preservation-clue-delete-confirm", _last_dialog(S),
+                  note="cancel by default before removing an entered clue", behind=(dialog,))
 
 
 @state("dialog-preservation-config-ready", *DEF)

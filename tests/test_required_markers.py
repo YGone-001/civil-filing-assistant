@@ -410,6 +410,32 @@ def test_markers_match_gate_on_other_labor_procedure_states(qapp):
             wizard.close_without_prompt()
 
 
+def test_optional_groups_do_not_advertise_inactive_required_fields(qapp):
+    wizard, _ = make_wizard()
+    try:
+        loan = wizard.loan_claim_page
+        assert loan._repayment_label.isHidden()
+        loan.repayment_yes.setChecked(True)
+        assert not loan._repayment_label.isHidden()
+        loan.repayment_no.setChecked(True)
+        assert loan._repayment_label.isHidden()
+
+        divorce = wizard.divorce_claim_page
+        assert "必填" not in divorce.child_name.accessibleDescription()
+        for edit, value in (
+            (divorce.support_monthly, "500"),
+            (divorce.child_birthday, "2020-01-01"),
+            (divorce.custody_preference, "由原告抚养"),
+        ):
+            edit.setText(value)
+            assert "必填" in divorce.child_name.accessibleDescription()
+            assert "*" in divorce._child_name_label.property("plainLabelText")
+            edit.clear()
+            assert "必填" not in divorce.child_name.accessibleDescription()
+    finally:
+        wizard.deleteLater()
+
+
 def test_markers_match_gate_on_loan_repayment_branch(qapp):
     """The demo repayment branch requires 剩余未还本金 and 还款明细 — once hidden labels."""
     wizard = LawsuitWizard(demo_mode=True, demo_loan_repayment=True)

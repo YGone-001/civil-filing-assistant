@@ -8,6 +8,81 @@ from helpers import DEFAULT_DEFENDANTS, DEFAULT_PLAINTIFFS, make_wizard, select_
 from models.case_model import OPTIONAL_PARTY_FIELDS
 
 
+def test_unselected_ethnicity_stays_blank_through_draft_and_word(qapp, tmp_path):
+    from drafts.schema import validate_document
+    from helpers import docx_all_text, prepare_case
+    from presenters.model_builder import build_case_model
+    from utils.doc_generator import DocumentGenerator
+    from utils.document_preview import build_complaint_text
+    from views.draft_io import apply_draft, capture_draft, has_meaningful_session
+
+    wizard, _ = make_wizard()
+    restored, _ = make_wizard()
+    try:
+        wizard.party_page.initializePage()
+        assert not has_meaningful_session(wizard)
+        card = wizard.party_page.plaintiff_widgets[0]
+        assert card["ethnicity"].currentText() == ""
+        assert card["ethnicity"].accessibleName() == "原告1民族"
+        card["ethnicity"].setCurrentText("汉")
+        assert has_meaningful_session(wizard)
+        prepare_case(wizard, "loan", defendants=[{"name": "被告（虚构）", "ethnicity": "回"}])
+        document = validate_document(capture_draft(wizard, "party"))
+        assert document.plaintiffs[0]["ethnicity"] == ""
+        restored.restart()
+        apply_draft(restored, document)
+        model = build_case_model(restored)
+        path = tmp_path / "fictional.docx"
+        DocumentGenerator().export_complaint(model, str(path))
+        for text in (build_complaint_text(model), docx_all_text(path)):
+            assert "汉族" not in text
+            assert "回族" in text
+    finally:
+        wizard.deleteLater()
+        restored.deleteLater()
+
+
+def test_cancelling_card_and_agent_removal_preserves_data(qapp, monkeypatch):
+    from views import dialogs
+
+    wizard, _ = make_wizard()
+    try:
+        set_parties(wizard)
+        page = wizard.party_page
+        page.set_agent_data({"name": "代理人（虚构）", "authority": "测试权限"})
+        assert page.agent_toggle_btn.accessibleName() == "移除代理人"
+        saved = (page.get_party_data(), page.get_agent_data())
+        monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: False)
+        page.defendant_widgets[0]["delete_btn"].click()
+        page.agent_toggle_btn.click()
+        assert (page.get_party_data(), page.get_agent_data()) == saved
+        monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: True)
+        page.agent_toggle_btn.click()
+        assert page.get_agent_data() is None
+        assert page.agent_toggle_btn.accessibleName() == "添加代理人"
+    finally:
+        wizard.deleteLater()
+
+
+def test_party_guidance_distinguishes_format_reminders_from_blockers(qapp):
+    from views.theme import ERROR_LABEL, REMINDER_LABEL
+
+    wizard, _ = make_wizard()
+    try:
+        set_parties(wizard)
+        page = wizard.party_page
+        page.plaintiff_widgets[0]["phone"].setText("123")
+        page._on_field_edited()
+        assert page.parties_complete()
+        assert page.msg_label.objectName() == REMINDER_LABEL
+        page.defendant_widgets[0]["name"].clear()
+        assert not page.parties_complete()
+        assert page.msg_label.objectName() == ERROR_LABEL
+        assert "被告1" in page.msg_label.text()
+    finally:
+        wizard.deleteLater()
+
+
 @pytest.mark.parametrize("case_type", ["loan", "contract", "property", "labor", "divorce"])
 def test_get_party_data_never_raises_for_any_case(qapp, case_type):
     """Regression: company fields used to be None for non-property cases."""

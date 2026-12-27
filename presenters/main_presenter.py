@@ -10,14 +10,13 @@ from presenters.model_builder import (
 )
 from utils.doc_generator import DocumentGenerator
 from utils.security_check import SecurityGuard
-from utils.batch_manager import BatchExportManager
+from utils.batch_manager import BatchExportManager, export_path_too_long
 from views import dialogs
 
 
 class MainPresenter:
-    # Explicit Finish-lifecycle outcomes. The wizard only advances to its Qt
-    # accepted (closed) state when the pre-accept export reports SUCCESS; any
-    # other outcome keeps the wizard open for correction and retry.
+    # The wizard stays open on every outcome so the user can correct or
+    # regenerate documents without re-entering the case.
     FINISH_SUCCESS = "SUCCESS"
     FINISH_VALIDATION_FAILED = "VALIDATION_FAILED"
     FINISH_EXPORT_FAILED = "EXPORT_FAILED"
@@ -25,9 +24,6 @@ class MainPresenter:
     def __init__(self, view):
         self.view = view
         self._export_in_progress = False
-        # The wizard owns its own accept() lifecycle (the real "Finish" button
-        # routes through it); it asks the presenter whether the pre-accept
-        # export step succeeded before committing to accept.
         self.view.set_finish_handler(self._on_finish_requested)
 
     def rebind_view(self, view):
@@ -42,7 +38,7 @@ class MainPresenter:
         self.view.set_finish_handler(self._on_finish_requested)
 
     def _on_finish_requested(self):
-        """Return True only when the wizard may advance to its accepted state."""
+        """Report whether the requested export completed successfully."""
         return self.attempt_finish() == self.FINISH_SUCCESS
 
     def attempt_finish(self):
@@ -68,7 +64,7 @@ class MainPresenter:
         self.attempt_finish()
 
     def _perform_export(self):
-        """Validate the input, build the model and export the three documents.
+        """Validate the input, build the model and export the selected documents.
 
         A failed export must never terminate the application: the wizard stays
         open so the user can correct the input and retry.
@@ -309,6 +305,8 @@ class MainPresenter:
                 termination_reason=model.termination_reason,
                 emp_join_date=model.emp_join_date,
                 emp_term_date=model.emp_term_date,
+                job_title=model.job_title,
+                monthly_salary=model.monthly_salary,
                 avg_monthly_salary=model.avg_monthly_salary,
                 service_years=model.service_years,
                 severance_amount=model.severance_amount,
@@ -320,6 +318,7 @@ class MainPresenter:
                 annual_leave_amount=model.annual_leave_amount,
                 unpaid_months=model.unpaid_months,
                 overtime_pay=model.overtime_pay,
+                require_substantive_claim=True,
             )
             if not eligibility.eligible:
                 dialogs.warning(
@@ -407,7 +406,18 @@ class MainPresenter:
                 return self.FINISH_VALIDATION_FAILED
 
         if case_type == "property":
-            self._warn_property_mismatch(model)
+            review = model.review_claim()
+            if review.issue:
+                dialogs.warning(
+                    self.view, "尚不能生成起诉状", f"{review.issue}\n本次未导出任何文件。",
+                )
+                return self.FINISH_VALIDATION_FAILED
+            if review.mismatch:
+                dialogs.warning(
+                    self.view, "提示",
+                    "物业费自填总金额与系统按整月计算的结果差异超过 1%，"
+                    "系统未覆盖您填写的金额，请人工核对（仍将继续生成文书）。",
+                )
 
         preservation = getattr(model, "preservation", None)
         if preservation is not None and bool(getattr(preservation, "enabled", False)):
@@ -435,13 +445,19 @@ class MainPresenter:
             target_dir, files = manager.run_batch_export(model, output_dir)
         except Exception as exc:
             # A failed export must not be reported as success, must not leave
-            # the process, and must leave the application usable for retry.
+            # the process, and must not echo case data from the exception.
+            if isinstance(exc, PermissionError):
+                guidance = "无法写入保存目录。请检查文件夹权限，或更换保存目录。"
+            elif isinstance(exc, OSError) and export_path_too_long(exc):
+                guidance = "保存路径过长。请在“保存位置”中选择层级较少、名称较短的目录。"
+            elif isinstance(exc, OSError):
+                guidance = "文件写入或校验失败。请检查保存位置和剩余磁盘空间，或更换保存目录。"
+            else:
+                guidance = "无法完成文书生成。请核对填写内容，尤其是从其他文档粘贴的文字。"
             dialogs.critical(
                 self.view,
                 "生成失败",
-                "生成文档时发生错误：\n"
-                f"{exc}\n\n"
-                "未生成完整的文书文件。您可以修改信息后重新点击“生成 Word 初稿”重试。",
+                f"{guidance}\n\n已保留当前填写内容，您可以重新点击“生成 Word 初稿”重试。",
             )
             return self.FINISH_EXPORT_FAILED
 
@@ -469,27 +485,3 @@ class MainPresenter:
             "请自行妥善保存或销毁。",
         )
         return self.FINISH_SUCCESS
-
-    def _warn_property_mismatch(self, model):
-        """Warn (without overwriting) when a hand-entered total differs a lot."""
-        from decimal import Decimal, InvalidOperation
-
-        try:
-            model.months = model._calc_months()
-            computed = model._calc_total()
-            user_total_text = (model.total_principal or "").strip()
-            if not user_total_text or computed is None:
-                return
-            user_total = Decimal(user_total_text)
-            if user_total == 0:
-                return
-            diff = abs(user_total - computed) / user_total
-            if diff > Decimal("0.01"):
-                dialogs.warning(
-                    self.view,
-                    "提示",
-                    "物业费自填总金额与系统按整月计算的结果差异超过 1%，"
-                    "系统未覆盖您填写的金额，请人工核对（仍将继续生成文书）。",
-                )
-        except (InvalidOperation, ValueError, ArithmeticError):
-            return

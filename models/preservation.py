@@ -4,26 +4,24 @@
 # Encoding: UTF-8
 """Litigation property preservation application model and PR0–PR5 gate evaluator."""
 
+import re
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Optional
 
 from models.calculations import (
     CalculationError,
+    DECIMAL_INPUT_TOKEN,
     MAX_MONETARY_OPERAND,
     parse_decimal,
     quantize_money,
 )
 from models.child_support import ChildSupportCaseModel
 from models.constants import (
-    BUYER_CLAIM_PENALTY,
-    BUYER_CLAIM_PRICE_REDUCTION,
-    BUYER_CLAIM_REFUND,
     CLAIM_MODE_INCREASE,
-    CONTRACT_ROLE_BUYER,
     GUARANTEE_TYPE_GENERAL,
-    LESSEE_CLAIM_DEPOSIT,
-    LESSEE_CLAIM_PREPAID,
+    LABOR_TERM_ILLEGAL_2N,
+    LABOR_TERM_SEVERANCE_N,
     LOAN_GUARANTOR_PRESENT,
     MAX_PRESERVATION_CLUES,
     PRESERVATION_CLUES_MODES,
@@ -38,16 +36,11 @@ from models.constants import (
     PRESERVATION_GUARANTEE_OWN_PROPERTY,
     PRESERVATION_GUARANTEE_THIRD_PARTY,
     PROCEDURE_NOT_APPLIED,
-    RENTAL_ROLE_LESSEE,
-    parse_buyer_claims,
-    parse_lessee_claims,
 )
-from models.contract import ContractCaseModel
 from models.court_fee import build_court_fee_hint
 from models.divorce import DivorceCaseModel
 from models.labor import LaborCaseModel
 from models.loan import LoanCaseModel
-from models.rental import RentalCaseModel
 
 
 def default_preservation_dict() -> dict:
@@ -120,6 +113,9 @@ class PreservationApplication:
         self.target_defendant_indices = _clean_indices(target_defendant_indices)
         self.urgency_facts = str(urgency_facts or "")
         self.error_liability_acknowledged = bool(error_liability_acknowledged)
+        # Confirmation concerns the current claim text. Never persist it in
+        # v19 or accept it from a mapping copied from a different visit.
+        self.manual_claim_confirmed = False
 
     @classmethod
     def from_dict(cls, data) -> "PreservationApplication":
@@ -162,6 +158,7 @@ class PreservationEligibility:
     reason: str = ""
     warnings: tuple = ()
     known_monetary_base: Optional[Decimal] = None
+    needs_monetary_confirmation: bool = False
 
 
 def _positive_decimal_or_none(raw_text) -> Optional[Decimal]:
@@ -175,7 +172,7 @@ def _positive_decimal_or_none(raw_text) -> Optional[Decimal]:
 
 
 def extract_known_monetary_base(model) -> tuple[Optional[Decimal], bool, str]:
-    """Return ``(known_base, has_monetary_claim, blocked_stage_reason)`` without mutating *model*."""
+    """Return the known amount, structured money claim flag and procedural block."""
     if isinstance(model, LaborCaseModel):
         if model.labor_procedure == PROCEDURE_NOT_APPLIED:
             return (
@@ -195,54 +192,35 @@ def extract_known_monetary_base(model) -> tuple[Optional[Decimal], bool, str]:
                         base_parts.append(unpaid)
             except CalculationError:
                 pass
-        for field_val in (
-            model.overtime_pay,
-            model.double_wage_amount,
-            model.severance_amount,
-            model.annual_leave_amount,
-        ):
+        # Inactive inputs remain editable in the draft. Count only relief that
+        # LaborCaseModel actually includes in the current pleading.
+        amounts = [model.overtime_pay]
+        if model.is_no_contract is True:
+            amounts.append(model.double_wage_amount)
+        if model.labor_termination_claim in (LABOR_TERM_SEVERANCE_N, LABOR_TERM_ILLEGAL_2N):
+            amounts.append(model.severance_amount)
+        if model.has_unpaid_annual_leave is True:
+            amounts.append(model.annual_leave_amount)
+        for field_val in amounts:
             parsed = _positive_decimal_or_none(field_val)
             if parsed is not None:
                 base_parts.append(parsed)
         known = sum(base_parts, Decimal("0.00")) if base_parts else None
         if known is not None and known <= 0:
             known = None
-        return known, (known is not None) or bool(model.extra_claims), ""
-
-    if isinstance(model, ChildSupportCaseModel):
-        if model.claim_mode == CLAIM_MODE_INCREASE and not model.extra_claims:
-            return None, False, ""
-        base = build_court_fee_hint(model).base_amount
-        return base, (base is not None) or bool(model.extra_claims), ""
-
-    if isinstance(model, ContractCaseModel) and model.contract_role == CONTRACT_ROLE_BUYER:
-        selected = parse_buyer_claims(model.buyer_claims)
-        has_money_choice = bool(
-            {BUYER_CLAIM_REFUND, BUYER_CLAIM_PRICE_REDUCTION, BUYER_CLAIM_PENALTY} & set(selected)
-        )
-        if not has_money_choice and not model.extra_claims:
-            return None, False, ""
-        base = build_court_fee_hint(model).base_amount
-        return base, True, ""
-
-    if isinstance(model, RentalCaseModel) and model.rental_role == RENTAL_ROLE_LESSEE:
-        selected = parse_lessee_claims(model.lessee_claims)
-        has_money_choice = bool({LESSEE_CLAIM_DEPOSIT, LESSEE_CLAIM_PREPAID} & set(selected))
-        if not has_money_choice and not model.extra_claims:
-            return None, False, ""
-        base = build_court_fee_hint(model).base_amount
-        return base, True, ""
+        return known, known is not None, ""
 
     if isinstance(model, DivorceCaseModel):
-        has_money = bool(
-            (model.asset_description or "").strip()
-            or (model.support_monthly or "").strip()
-            or model.extra_claims
+        has_money = (
+            model.requests_support_from_defendant()
+            and _positive_decimal_or_none(model.support_monthly) is not None
         )
         return None, has_money, ""
 
+    # The shared fee base already filters by active buyer/lessee claims
+    # and excludes future-only child support. Never count inactive amounts.
     base = build_court_fee_hint(model).base_amount
-    return base, (base is not None) or bool(model.extra_claims), ""
+    return base, base is not None, ""
 
 
 def resolve_target_defendants(model, target_indices) -> tuple[list, Optional[str]]:
@@ -265,9 +243,9 @@ def resolve_target_defendants(model, target_indices) -> tuple[list, Optional[str
             resolved.append(idx)
 
     if not resolved:
-        if len(defendants) == 1:
-            return [0], None
-        return [], "本案存在多名被告，请至少勾选 1 名被保全人（被申请人）。"
+        # An empty choice can also mean that the selected card was deleted.
+        prefix = "本案存在多名被告，" if len(defendants) > 1 else ""
+        return [], prefix + "请至少勾选 1 名被保全人（被申请人）。"
     return resolved, None
 
 
@@ -305,12 +283,20 @@ def evaluate_preservation_eligibility(model, preservation=None) -> PreservationE
             known_monetary_base=known_base,
         )
     if not has_monetary_claim:
-        return PreservationEligibility(
-            eligible=False,
-            reason="《财产保全申请书（诉讼中）》仅适用于含明确金钱给付诉请的民事起诉案件；"
-            "当前案由仅含非金钱诉求，暂不支持生成。",
-            known_monetary_base=known_base,
+        has_free_text = any(str(line).strip() for line in getattr(model, "extra_claims", ())) or (
+            isinstance(model, DivorceCaseModel) and bool((model.asset_description or "").strip())
         )
+        if not has_free_text:
+            return PreservationEligibility(
+                eligible=False,
+                reason="未找到明确要求被告给付金钱的诉请。仅有非金钱诉求时，本工具不生成财产保全申请书。",
+            )
+        if not config.manual_claim_confirmed:
+            return PreservationEligibility(
+                eligible=False,
+                reason="请在“配置保全信息”中核对手填诉请是否明确要求被告给付金钱。仅有非金钱诉求时请关闭保全。",
+                needs_monetary_confirmation=True,
+            )
     if not (getattr(model, "court_name", "") or "").strip():
         return PreservationEligibility(
             eligible=False,
@@ -344,6 +330,12 @@ def evaluate_preservation_eligibility(model, preservation=None) -> PreservationE
         return PreservationEligibility(
             eligible=False,
             reason="请求保全金额超出工具支持范围，请核对输入位数。",
+            known_monetary_base=known_base,
+        )
+    if not re.fullmatch(DECIMAL_INPUT_TOKEN, raw_amount):
+        return PreservationEligibility(
+            eligible=False,
+            reason="请用普通数字填写请求保全金额，最多保留两位小数。",
             known_monetary_base=known_base,
         )
     if known_base is not None and parsed_amount > known_base:

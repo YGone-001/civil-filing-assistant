@@ -263,6 +263,74 @@ def test_property_page_update_calc_matches_model_value(qapp):
     assert "月数=24" in page.calc_label.text()
 
 
+@pytest.mark.parametrize("field, value, expected", [
+    ("period_start", "2024-02-30", "起始日期"),
+    ("period_end", "2023-12-31", "早于"),
+    ("period_end", "未核实", "截止日期"),
+    ("total_input", "非数字", "自填总金额"),
+    ("total_input", "-5", "自填总金额"),
+    ("property_addr", "  ", "物业地址"),
+    ("court_name", "  ", "法院"),
+])
+def test_property_validation_blocks_next_restore_and_direct_finish(qapp, tmp_path, field, value, expected):
+    from drafts.schema import validate_document
+    from helpers import make_wizard, prepare_case
+    from views.draft_io import capture_draft, resolve_resume_page
+
+    wizard, presenter = make_wizard()
+    try:
+        prepare_case(wizard, "property")
+        wizard.export_page.output_dir = str(tmp_path)
+        page = wizard.property_claim_page
+        edit = getattr(page, field)
+        original = edit.text()
+        edit.setText(value)
+        assert not page.isComplete()
+        assert not page.validatePage()
+        if field in {"period_start", "period_end", "property_addr"}:
+            assert expected in page.billing_hint.text()
+            assert not page.billing_hint.isHidden()
+        else:
+            assert expected in page.warn_label.text()
+        if field == "period_end":
+            document = validate_document(capture_draft(wizard, "export"))
+            assert resolve_resume_page(wizard, document)[0] == "property_claim"
+        assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+        assert not list(tmp_path.rglob("*.docx"))
+        assert edit.text() == value
+        edit.setText(original)
+        assert page.isComplete()
+        assert page.validatePage()
+        assert page.billing_hint.isHidden()
+    finally:
+        wizard.deleteLater()
+
+
+def test_partial_property_manual_total_is_not_described_as_auto_estimate(qapp, tmp_path):
+    from helpers import docx_all_text, make_wizard, prepare_case
+    from presenters.model_builder import build_case_model
+    from utils.document_preview import build_complaint_text
+
+    wizard, presenter = make_wizard()
+    try:
+        prepare_case(wizard, "property")
+        wizard.export_page.output_dir = str(tmp_path)
+        page = wizard.property_claim_page
+        page.period_start.setText("2024-01-15")
+        page.total_input.setText("7560.00")
+        assert "不足整月" in page.calc_label.text()
+        assert "1%" in page.warn_label.text()
+        preview = build_complaint_text(build_case_model(wizard))
+        assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
+        text = docx_all_text(next(tmp_path.rglob("*民事起诉状.docx")))
+        for content in (text, preview):
+            assert "7560.00" in content
+            assert "上述金额按整月计费估算" not in content
+            assert "不足整月" in content
+    finally:
+        wizard.deleteLater()
+
+
 def test_loan_rate_validation_consumes_shared_contract(qapp):
     from helpers import make_wizard
 

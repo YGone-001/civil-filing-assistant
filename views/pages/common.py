@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from drafts.schema import LONG_TEXT_LIMIT
 from models.calculations import (
     CalculationError,
+    DECIMAL_INPUT_TOKEN,
     MAX_MONETARY_OPERAND,
     format_money,
     parse_decimal,
@@ -186,7 +187,7 @@ _PHONE_INPUT_PATTERN = QRegularExpression(r"^[0-9+\-() ]{0,20}$")
 # to two fraction digits. Empty is allowed so optional fields can stay blank; the
 # mandatory check is enforced separately by the ``*`` field marker. Letters and
 # leading signs are rejected at the text-entry level.
-_DECIMAL_INPUT_PATTERN = QRegularExpression(r"^(?:\d{1,12}(?:\.\d{0,2})?)?$")
+_DECIMAL_INPUT_PATTERN = QRegularExpression(rf"^(?:{DECIMAL_INPUT_TOKEN})?$")
 
 
 def _decimal_validator(line_edit):
@@ -207,7 +208,7 @@ def _set_label_field_accessibility(label, field, prefix=""):
     both screen readers and the tests that pin it.
     """
     if not isinstance(label, QLabel) or not isinstance(
-        field, (QLineEdit, QTextEdit, QPlainTextEdit)
+        field, (QLineEdit, QTextEdit, QPlainTextEdit, QComboBox)
     ):
         return
     plain = label.property("plainLabelText")

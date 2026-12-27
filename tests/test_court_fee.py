@@ -61,6 +61,26 @@ from utils.doc_generator import DocumentGenerator
 from views.draft_io import capture_draft, has_meaningful_session
 
 
+@pytest.mark.parametrize("by_product", [True, False])
+def test_large_aggregate_preserves_base_without_breaking_estimates_or_preservation(by_product):
+    from models.preservation import extract_known_monetary_base
+
+    if by_product:
+        model = PropertyCaseModel()
+        model.house_area = str(MAX_MONETARY_OPERAND)
+        model.fee_rate = "2"
+        model.period_start, model.period_end = "2024-02-01", "2024-02-29"
+    else:
+        model = ContractCaseModel()
+        model.unpaid_amount = model.penalty_amount = str(MAX_MONETARY_OPERAND)
+    hint = build_court_fee_hint(model)
+    assert hint.mode == "property_uncomputed"
+    assert hint.base_amount == MAX_MONETARY_OPERAND * 2
+    assert hint.ordinary_fee is None and hint.simplified_fee is None
+    assert "超出" in hint.summary_text
+    assert extract_known_monetary_base(model) == (hint.base_amount, True, "")
+
+
 @pytest.mark.parametrize(
     "amount,expected_ordinary,expected_simplified",
     [

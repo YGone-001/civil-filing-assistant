@@ -29,6 +29,7 @@ from models.case_model import (
     SERVICE_ADDRESS_SOURCES,
 )
 from models.validation import DateStatus, parse_full_date
+from views import dialogs
 from views.theme import (
     DANGER_BUTTON,
     ERROR_LABEL,
@@ -71,6 +72,7 @@ ETHNICITY_OPTIONS = (
 
 class PartyPage(_TitledPage):
     defendantsChanged = Signal()
+    defendantRemoved = Signal(int)
     ROLE_LABELS = ("原告", "被告", "第三人")
 
     def __init__(self):
@@ -81,6 +83,7 @@ class PartyPage(_TitledPage):
 
         # Live validation / guidance message for the party list.
         self.msg_label = QLabel("")
+        self.msg_label.setTextFormat(Qt.TextFormat.PlainText)
         self.msg_label.setObjectName(ERROR_LABEL)
         self.msg_label.setWordWrap(True)
         self.msg_label.setVisible(False)
@@ -317,9 +320,16 @@ class PartyPage(_TitledPage):
 
     def _toggle_agent_section(self):
         """Open or close the agent section; closing also clears its fields."""
+        if self._agent_section_open and any(self.get_agent_data().values()):
+            if not dialogs.confirm(
+                self, "移除代理人", "移除后将清空本案中已填写的代理人信息。是否继续？",
+                positive="确认移除",
+            ):
+                return
         self._agent_section_open = not self._agent_section_open
         self.agent_frame.setVisible(self._agent_section_open)
         self.agent_toggle_btn.setText("移除代理人" if self._agent_section_open else "添加代理人")
+        self.agent_toggle_btn.setAccessibleName(self.agent_toggle_btn.text())
         if not self._agent_section_open:
             self.agent_name_edit.clear()
             self.agent_type_combo.setCurrentIndex(0)
@@ -460,6 +470,7 @@ class PartyPage(_TitledPage):
         group_layout.addLayout(header)
 
         summary_label = QLabel("")
+        summary_label.setTextFormat(Qt.TextFormat.PlainText)
         summary_label.setObjectName(PARTY_SUMMARY_LABEL)
         summary_label.setWordWrap(True)
         summary_label.setVisible(False)
@@ -508,6 +519,8 @@ class PartyPage(_TitledPage):
         birth_edit = DateLineEdit(restrict_future=True)
         birth_edit.setPlaceholderText("格式 YYYY-MM-DD")
         ethnicity_combo = QComboBox()
+        # No personal fact may be inferred from the first entry in a list.
+        ethnicity_combo.addItem("")
         for option in ETHNICITY_OPTIONS:
             ethnicity_combo.addItem(option)
         ethnicity_other_edit = QLineEdit()
@@ -704,7 +717,7 @@ class PartyPage(_TitledPage):
         name_edit.textChanged.connect(lambda _t, w=widget: self._update_party_summary(w))
         phone_edit.textChanged.connect(lambda _t, w=widget: self._update_party_summary(w))
         is_company_check.toggled.connect(lambda _c, w=widget: self._update_party_summary(w))
-        delete_btn.clicked.connect(lambda _=False, t=party_type, d=widget: self._remove_party(t, d))
+        delete_btn.clicked.connect(lambda _=False: self._confirm_remove_party(party_type, widget))
 
         # Insert the card above its side's add button.
         add_row = (self._add_p_row, self._add_d_row, self._add_third_row)[party_type]
@@ -852,12 +865,23 @@ class PartyPage(_TitledPage):
         for previous, following in zip(sequence, sequence[1:]):
             QWidget.setTabOrder(previous, following)
 
+    def _confirm_remove_party(self, party_type, widget):
+        label = widget["group"].title()
+        message = f"删除后将清空{label}卡片中填写的信息。"
+        if party_type == 1:
+            message += "与该卡片关联的保证人信息、租赁义务和保全对象选择也会移除。"
+        if dialogs.confirm(self, "删除当事人", message + "是否继续？", positive="确认删除"):
+            self._remove_party(party_type, widget)
+
     def _remove_party(self, party_type, widget):
         widgets = self.party_widgets(party_type)
         try:
-            widgets.remove(widget)
+            index = widgets.index(widget)
         except ValueError:
             return
+        widgets.pop(index)
+        if party_type == 1:
+            self.defendantRemoved.emit(index)
         widget["group"].deleteLater()
         self._renumber_parties()
         self._rebuild_party_tab_order()
@@ -946,9 +970,13 @@ class PartyPage(_TitledPage):
         return issues
 
     def _refresh_validation_message(self):
-        issues = _dedup_messages(self.validate_parties())
         # Progressive validation: nothing is shown until the page is touched.
-        _set_status(self.msg_label, "\n".join(issues) if self._touched else "")
+        issues = _dedup_messages(self.validate_parties()) if self._touched else []
+        style = REMINDER_LABEL if issues and self.parties_complete() else ERROR_LABEL
+        if self.msg_label.objectName() != style:
+            self.msg_label.setObjectName(style)
+            _repolish(self.msg_label)
+        _set_status(self.msg_label, "\n".join(issues))
         # Notify the wizard so the "Next" button reflects the current state.
         self.completeChanged.emit()
 
@@ -988,8 +1016,7 @@ class PartyPage(_TitledPage):
         """Run on Next: reveal errors, focus the first invalid field, and block
         navigation while the page is incomplete."""
         self._touched = True
-        issues = _dedup_messages(self.validate_parties())
-        _set_status(self.msg_label, "\n".join(issues))
+        self._refresh_validation_message()
         self.focus_first_invalid()
         # ``isComplete`` keeps the standard QWizard button state responsive
         # once each side has a named party. A deliberately added but blank

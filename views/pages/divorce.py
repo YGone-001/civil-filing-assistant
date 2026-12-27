@@ -25,6 +25,8 @@ from views.pages.common import (
     add_facts_examples_button,
     add_supplement_section,
     apply_supplement_quick_claim,
+    required_label,
+    set_required,
 )
 from views.widgets import DateLineEdit
 
@@ -189,7 +191,8 @@ class DivorceClaimPage(_TitledPage):
         self.cond_hint.setWordWrap(True)
         self.cond_hint.setVisible(False)
 
-        child.addRow("子女姓名*:", self.child_name)
+        self._child_name_label = required_label("子女姓名:")
+        child.addRow(self._child_name_label, self.child_name)
         child.addRow("子女出生日期:", self.child_birthday)
         child.addRow("抚养权诉求:", self.custody_preference)
         child.addRow("月抚养费金额(元):", self.support_monthly)
@@ -276,6 +279,11 @@ class DivorceClaimPage(_TitledPage):
         return ""
 
     def _refresh_conditional(self):
+        needs_child = any(
+            edit.text().strip()
+            for edit in (self.child_birthday, self.custody_preference, self.support_monthly)
+        )
+        set_required(self._child_name_label, needs_child, self.child_name)
         _set_status(self.cond_hint, self._conditional_issue())
         minor_name = self._identified_minor()
         self.visitation_quick_btn.setVisible(bool(minor_name))

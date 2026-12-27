@@ -5,7 +5,7 @@
 category switches, the four-state per-case evidence state machine and item
 data based suggested-row markers."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -49,14 +49,14 @@ class EvidencePage(_TitledPage):
         self.desc_label = QLabel("请列出您准备提交的证据。")
         layout.addWidget(self.desc_label)
 
-        self.edit_hint = QLabel("双击任意单元格即可编辑证据名称或证明目的。")
+        self.edit_hint = QLabel("双击单元格编辑内容。按住 Ctrl 可选中多行，按住 Shift 可连续选择。")
         self.edit_hint.setObjectName(INFO_LABEL)
         self.edit_hint.setWordWrap(True)
         layout.addWidget(self.edit_hint)
 
         self.confirm_hint = QLabel(
-            "带底色的行是建议证据（直接修改文字后仍为建议状态）；"
-            "点击“确认建议证据”或自行添加证据后，才会写入导出清单。"
+            "确认建议证据时，可点“确认选中建议”或“确认全部建议”。"
+            "直接修改文字后仍为建议状态，只有标为“已确认”的行会写入清单。"
         )
         self.confirm_hint.setObjectName(HINT_LABEL)
         self.confirm_hint.setWordWrap(True)
@@ -79,17 +79,23 @@ class EvidencePage(_TitledPage):
         self.move_down_btn.setObjectName(SECONDARY_BUTTON)
         self.move_down_btn.setAccessibleName("下移选中证据行")
         self.move_down_btn.clicked.connect(lambda: self.move_selected_row(1))
-        self.confirm_suggested_btn = QPushButton("确认建议证据")
+        self.confirm_selected_btn = QPushButton("确认选中建议")
+        self.confirm_selected_btn.setObjectName(SECONDARY_BUTTON)
+        self.confirm_selected_btn.setAccessibleName("确认选中的建议证据")
+        self.confirm_selected_btn.setToolTip("只确认选中行中的待确认建议，其他行保持原状")
+        self.confirm_selected_btn.clicked.connect(self.confirm_selected_suggestions)
+        self.confirm_suggested_btn = QPushButton("确认全部建议")
         self.confirm_suggested_btn.setObjectName(SECONDARY_BUTTON)
         self.confirm_suggested_btn.setAccessibleName("确认全部建议证据")
         self.confirm_suggested_btn.setAccessibleDescription(
-            "将带底色的建议证据转为已确认，确认后才会写入导出清单"
+            "确认清单内全部建议证据，包括未选中的行"
         )
         self.confirm_suggested_btn.clicked.connect(self.confirm_all_suggestions)
         btn_layout.addWidget(self.add_row_btn)
         btn_layout.addWidget(self.remove_row_btn)
         btn_layout.addWidget(self.move_up_btn)
         btn_layout.addWidget(self.move_down_btn)
+        btn_layout.addWidget(self.confirm_selected_btn)
         btn_layout.addWidget(self.confirm_suggested_btn)
         btn_layout.addStretch(1)
         btn_widget = QWidget()
@@ -151,10 +157,7 @@ class EvidencePage(_TitledPage):
         layout.addWidget(self.summary_label)
         layout.addStretch(1)
 
-        # Number of rows that came from EvidenceLibrary suggestions.  Rows beyond
-        # this count were added by the user and are not tinted.  The count is
-        # maintained from per-item suggested flags, so it stays correct after
-        # arbitrary deletion and insertion.
+        # Derived from item flags, never from row positions or a second counter.
         self._suggested_count = 0
 
         # Per-category evidence state.  Rows are stashed when the user switches
@@ -187,11 +190,30 @@ class EvidencePage(_TitledPage):
 
         self.setLayout(content_column(layout))
 
+    def _selected_case(self):
+        wizard = self.wizard()
+        return wizard.field("case_type") if wizard is not None else self._loaded_case_type
+
+    def _activate_selected_case(self, *, suggest_if_new=True):
+        """Switch before writes. A selection in the previous table is never transferable."""
+        if self._loading_rows:
+            return False
+        case_type = self._selected_case()
+        if case_type == self._loaded_case_type:
+            return False
+        previous = self._loaded_case_type
+        if previous is not None:
+            self._stashed_rows[previous] = self._collect_rows()
+            self._stashed_states[previous] = self._case_state.get(previous, self.NOT_INITIALIZED)
+        self._load_case_evidence(case_type, suggest_if_new=suggest_if_new)
+        self.refresh_linked_candidates(case_type)
+        return True
+
     def initializePage(self):
         super().initializePage()
         try:
-            case_type = self.wizard().field("case_type")
-            if case_type == self._loaded_case_type:
+            if not self._activate_selected_case():
+                case_type = self._loaded_case_type
                 # Same-category re-entry (e.g. Back then Next): keep user edits
                 # and deliberate clears intact. Only refresh untouched library
                 # suggestions when case inputs toggle conditional suggestions.
@@ -203,17 +225,6 @@ class EvidencePage(_TitledPage):
                     ):
                         self._reload_suggested_rows(case_type, expected)
                 self.refresh_linked_candidates(case_type)
-                return
-            if self._loaded_case_type is not None:
-                # Switching category: stash the current rows and their original
-                # state under their own category so untouched suggestions are
-                # never falsely marked as user-modified.
-                self._stashed_rows[self._loaded_case_type] = self._collect_rows()
-                self._stashed_states[self._loaded_case_type] = self._case_state.get(
-                    self._loaded_case_type, self.NOT_INITIALIZED
-                )
-            self._load_case_evidence(case_type)
-            self.refresh_linked_candidates(case_type)
         except Exception:
             return
 
@@ -309,7 +320,6 @@ class EvidencePage(_TitledPage):
         self._loading_rows = True
         try:
             self.table.setRowCount(0)
-            self._suggested_count = 0
             for name, target in suggestions:
                 self.add_row(name, target, suggested=True, auto_edit=False)
             self._case_state[case_type] = (
@@ -319,6 +329,7 @@ class EvidencePage(_TitledPage):
             )
         finally:
             self._loading_rows = False
+            self._sync_table_metrics()
 
     def _set_case_description(self, case_type):
         if case_type == "contract":
@@ -336,19 +347,18 @@ class EvidencePage(_TitledPage):
         else:
             self.desc_label.setText("常见证据（可按需修改/增删）：")
 
-    def _load_case_evidence(self, case_type):
+    def _load_case_evidence(self, case_type, *, suggest_if_new=True):
         """(Re)load the evidence table for *case_type*.
 
         Previously stashed rows for the category are restored verbatim
         (including their suggested/user markers); on first visit the category's
-        library suggestions are loaded. Rows from another category are never
-        carried over.
+        library suggestions are loaded. A direct add or clear before page
+        entry starts with an empty table for a previously unseen category.
         """
         self._loading_rows = True
         try:
             self._loaded_case_type = case_type
             self.table.setRowCount(0)
-            self._suggested_count = 0
             self._set_case_description(case_type)
             stashed = self._stashed_rows.pop(case_type, None)
             saved_state = self._stashed_states.pop(case_type, None)
@@ -371,13 +381,15 @@ class EvidencePage(_TitledPage):
                     self.add_row(name, target, suggested=suggested, auto_edit=False)
                 self._case_state[case_type] = saved_state
                 return
-            for name, target in self._default_evidence_for_case(case_type):
-                self.add_row(name, target, suggested=True, auto_edit=False)
+            if suggest_if_new:
+                for name, target in self._default_evidence_for_case(case_type):
+                    self.add_row(name, target, suggested=True, auto_edit=False)
             self._case_state[case_type] = (
                 self.INITIALIZED_WITH_SUGGESTIONS if self.table.rowCount() else self.NOT_INITIALIZED
             )
         finally:
             self._loading_rows = False
+            self._sync_table_metrics()
 
     def _is_suggested_row(self, row):
         item = self.table.item(row, 0)
@@ -394,6 +406,8 @@ class EvidencePage(_TitledPage):
         rather than a bare row total: a list of untouched suggestions otherwise
         looks complete while exporting nothing.
         """
+        if self._loading_rows:
+            return
         rows = self.table.rowCount()
         header = self.table.horizontalHeader().sizeHint().height()
         row_height = self.table.verticalHeader().defaultSectionSize()
@@ -404,8 +418,23 @@ class EvidencePage(_TitledPage):
         # "Confirmed" must mean "will be written into the evidence list", so use
         # the same non-empty, non-suggestion filter as the exporter. A freshly
         # added blank row or a cleared confirmed row is not exportable yet.
-        confirmed = len(self.get_exportable_evidence_items())
-        pending = sum(1 for row in range(rows) if self._is_suggested_row(row))
+        confirmed = pending = 0
+        for row in range(rows):
+            if self._is_suggested_row(row):
+                pending += 1
+                state = "待确认"
+            elif self._row_content(row):
+                confirmed += 1
+                state = "已确认"
+            else:
+                state = "空白"
+            caption = f"{row + 1} · {state}"
+            header_item = self.table.verticalHeaderItem(row)
+            if header_item is None:
+                self.table.setVerticalHeaderItem(row, QTableWidgetItem(caption))
+            elif header_item.text() != caption:
+                header_item.setText(caption)
+        self._suggested_count = pending
         if rows == 0:
             text = (
                 "当前清单为空；可点击“添加证据”自行录入，"
@@ -427,10 +456,13 @@ class EvidencePage(_TitledPage):
         self.remove_row_btn.setEnabled(bool(selected_rows))
         self.move_up_btn.setEnabled(single_row > 0)
         self.move_down_btn.setEnabled(0 <= single_row < row_count - 1)
+        self.confirm_selected_btn.setEnabled(any(self._is_suggested_row(row) for row in selected_rows))
         self.confirm_suggested_btn.setEnabled(self._suggested_count > 0)
 
     def move_selected_row(self, delta):
         """Move the single selected evidence row up (``-1``) or down (``+1``)."""
+        if self._activate_selected_case():
+            return False
         selection = self.table.selectionModel()
         selected_rows = sorted({idx.row() for idx in selection.selectedRows()}) if selection else []
         if len(selected_rows) != 1:
@@ -483,20 +515,28 @@ class EvidencePage(_TitledPage):
             if item is not None:
                 item.setData(Qt.ItemDataRole.UserRole, None)
                 item.setData(Qt.ItemDataRole.BackgroundRole, None)
-        self._suggested_count = max(0, self._suggested_count - 1)
+
+    def _confirm_suggestions(self, rows):
+        if self._activate_selected_case():
+            return
+        pending = [row for row in rows if self._is_suggested_row(row)]
+        if not pending:
+            return
+        # Updating each item role emits itemChanged. Recompute the summary
+        # and linked candidates once, after the entire selection is settled.
+        with QSignalBlocker(self.table):
+            for row in pending:
+                self._confirm_row(row)
+        self._refresh_state_after_edit()
+        self._sync_table_metrics()
+
+    def confirm_selected_suggestions(self):
+        """Confirm just the selected suggestions, keeping the table order."""
+        self._confirm_suggestions(idx.row() for idx in self.table.selectionModel().selectedRows())
 
     def confirm_all_suggestions(self):
         """Promote every suggested row so it is included in the export."""
-        if self._suggested_count <= 0:
-            return
-        for row in range(self.table.rowCount()):
-            self._confirm_row(row)
-        if self._loaded_case_type is not None:
-            self._case_state[self._loaded_case_type] = self.USER_MODIFIED
-        # The last _confirm_row() decrements _suggested_count after its
-        # itemChanged signals have already refreshed the UI; re-sync once more
-        # so the "确认建议证据" button does not stay enabled at count 0.
-        self._sync_row_action_buttons()
+        self._confirm_suggestions(range(self.table.rowCount()))
 
     def _collect_rows(self):
         """Snapshot the table as ``(name, target, suggested)`` tuples."""
@@ -526,12 +566,12 @@ class EvidencePage(_TitledPage):
 
     def get_case_state(self, case_type=None):
         """Return the recorded evidence state for a category (tests/introspection)."""
-        return self._case_state.get(case_type or self._loaded_case_type)
+        return self._case_state.get(case_type or self._selected_case())
 
     def clear_all_rows(self):
         """Remove every row (new-case/demo entry) and record the cleared state."""
+        self._activate_selected_case(suggest_if_new=False)
         self.table.setRowCount(0)
-        self._suggested_count = 0
         if self._loaded_case_type is not None:
             self._case_state[self._loaded_case_type] = self.USER_EXPLICITLY_CLEARED
         self._sync_linked_candidate_states()
@@ -540,6 +580,7 @@ class EvidencePage(_TitledPage):
         """Add an empty row from the UI button while respecting the draft row limit."""
         from views import dialogs
 
+        self._activate_selected_case(suggest_if_new=False)
         if self.table.rowCount() >= MAX_EVIDENCE_ROWS:
             dialogs.warning(
                 self,
@@ -617,6 +658,8 @@ class EvidencePage(_TitledPage):
         """Add checked linked-evidence candidates as confirmed rows within the row limit."""
         from views import dialogs
 
+        if self._activate_selected_case():
+            return 0
         selected = [
             (name, target)
             for checkbox, name, target in self._linked_candidate_checks
@@ -672,6 +715,7 @@ class EvidencePage(_TitledPage):
         ``auto_edit=True`` puts the cursor straight into the first cell so the
         user can type without a second click.
         """
+        self._activate_selected_case(suggest_if_new=False)
         row = self.table.rowCount()
         self.table.insertRow(row)
         name_item = QTableWidgetItem(str(name))
@@ -680,7 +724,6 @@ class EvidencePage(_TitledPage):
             name_item.setData(Qt.ItemDataRole.UserRole, True)
             name_item.setBackground(self._SUGGESTED_TINT)
             target_item.setBackground(self._SUGGESTED_TINT)
-            self._suggested_count += 1
         self.table.setItem(row, 0, name_item)
         self.table.setItem(row, 1, target_item)
         if auto_edit and not suggested:
@@ -693,6 +736,8 @@ class EvidencePage(_TitledPage):
         """Remove selected rows, confirming only when content would be lost."""
         from views import dialogs
 
+        if self._activate_selected_case():
+            return
         rows = sorted({idx.row() for idx in self.table.selectionModel().selectedRows()}, reverse=True)
         if not rows:
             return
@@ -716,39 +761,44 @@ class EvidencePage(_TitledPage):
             ):
                 return
 
-        removed_suggested = 0
-        for r in rows:
-            if self._is_suggested_row(r):
-                removed_suggested += 1
-            self.table.removeRow(r)
-        self._suggested_count = max(0, self._suggested_count - removed_suggested)
-        if not self._loading_rows:
-            self._refresh_state_after_edit()
+        self._loading_rows = True
+        try:
+            for row in rows:
+                self.table.removeRow(row)
+        finally:
+            self._loading_rows = False
+            self._sync_table_metrics()
+        self._refresh_state_after_edit()
+
+    def _row_content(self, row):
+        name = self.table.item(row, 0)
+        target = self.table.item(row, 1)
+        pair = (name.text().strip() if name else "", target.text().strip() if target else "")
+        return pair if any(pair) else None
+
+    def _rows_for_case(self, case_type):
+        """Read the requested case without changing the visible table or its cache."""
+        if case_type == self._loaded_case_type:
+            return self._collect_rows()
+        return self._stashed_rows.get(case_type, ())
+
+    def _selected_items(self, *, include_suggestions):
+        items = []
+        for name, target, suggested in self._rows_for_case(self._selected_case()):
+            if suggested and not include_suggestions:
+                continue
+            pair = name.strip(), target.strip()
+            if any(pair):
+                items.append(pair)
+        return items
 
     def get_evidence_items(self):
-        items = []
-        for r in range(self.table.rowCount()):
-            name_item = self.table.item(r, 0)
-            target_item = self.table.item(r, 1)
-            name = name_item.text().strip() if name_item else ""
-            target = target_item.text().strip() if target_item else ""
-            if name or target:
-                items.append((name, target))
-        return items
+        """Return nonempty rows for the selected case, including suggestions."""
+        return self._selected_items(include_suggestions=True)
 
     def get_exportable_evidence_items(self):
-        """Return only user-confirmed rows; untouched suggestions stay out."""
-        items = []
-        for r in range(self.table.rowCount()):
-            if self._is_suggested_row(r):
-                continue
-            name_item = self.table.item(r, 0)
-            target_item = self.table.item(r, 1)
-            name = name_item.text().strip() if name_item else ""
-            target = target_item.text().strip() if target_item else ""
-            if name or target:
-                items.append((name, target))
-        return items
+        """Return confirmed evidence for the selected case, even before page entry."""
+        return self._selected_items(include_suggestions=False)
 
     # ------------------------------------------------------------------ #
     # Draft snapshot / restore
@@ -787,11 +837,10 @@ class EvidencePage(_TitledPage):
         that category's stashed rows and state. Unvisited categories still
         report ``NOT_INITIALIZED`` so rows never leak across categories.
         """
+        raw_rows = self._rows_for_case(case_type)
         if self._loaded_case_type == case_type:
-            raw_rows = self._collect_rows()
             state = self._case_state.get(case_type, self.NOT_INITIALIZED)
         elif case_type in self._stashed_rows:
-            raw_rows = self._stashed_rows[case_type]
             state = self._stashed_states.get(
                 case_type, self._case_state.get(case_type, self.NOT_INITIALIZED)
             )
@@ -824,7 +873,6 @@ class EvidencePage(_TitledPage):
             self._stashed_rows = {}
             self._stashed_states = {}
             self.table.setRowCount(0)
-            self._suggested_count = 0
             self._set_case_description(case_type)
             if state == self.NOT_INITIALIZED and not rows:
                 self._loaded_case_type = None
@@ -838,4 +886,5 @@ class EvidencePage(_TitledPage):
             self._case_state[case_type] = state
         finally:
             self._loading_rows = False
+            self._sync_table_metrics()
             self.refresh_linked_candidates(case_type)

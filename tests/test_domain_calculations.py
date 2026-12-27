@@ -318,6 +318,26 @@ def build_property_model(wizard):
     return build_case_model(wizard)
 
 
+def test_explicit_property_total_equal_to_previous_estimate_remains_manual(qapp):
+    from helpers import make_wizard, prepare_case
+    from models.court_fee import build_court_fee_hint
+    from utils.security_check import SecurityGuard
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "property")
+    model = build_property_model(wizard)
+    prior = model._resolved_principal()
+    assert not model.manual_principal
+    model.total_principal = prior
+    model.period_start = "2024-02-15"
+    assert model._resolved_principal() == prior
+    assert model.manual_principal == prior
+    assert "上述金额按整月计费估算" not in model.render_facts()
+    assert build_court_fee_hint(model).base_amount == Decimal(prior)
+    SecurityGuard.wipe_memory(model)
+    assert prior not in vars(model).values()
+
+
 # --- C-05: extreme operands and quantization precision -----------------------
 
 
@@ -486,3 +506,37 @@ def test_month_range_validation_malformed_and_reversed(raw):
     result = validate_month_range_text(raw)
     assert result.status == ValidationStatus.INVALID_FORMAT
     assert result.is_valid is False
+
+
+@pytest.mark.parametrize("raw", [
+    "12月至2月", "约3个月", "2024-01 至 ", "至2024年2月",
+    "2024年1月至2024年3月至2024年4月", "2024年1月、3月",
+    "2024-02-31", "2024-10-21至2024-10-05", "2024年1月1日至2月30日",
+    "1899年6月", "2101-02", "2024123", "2024-11月额外内容",
+])
+def test_unreliable_wage_period_never_yields_an_invented_wage(raw):
+    from models.labor import LaborCaseModel
+
+    result = validate_month_range_text(raw)
+    assert result.code == "MONTH_RANGE_UNPARSEABLE"
+    model = LaborCaseModel()
+    model.unpaid_months = raw
+    model.monthly_salary = "8765"
+    assert "人工确认" in model.render_claims()[0]
+    assert "8765" not in model.render_arbitration_claims()[0]
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("2024年2月29日", (1, True)),
+    ("2024年2月15日至2024年2月", (1, True)),
+    ("2024年2月15日至2月", (1, True)),
+    ("2023年12月15日至2月29日", (3, True)),
+    ("2024年 1 月 — 2024年 5 月", (5, False)),
+    ("2023/12/31 至 2024/2/29", (3, True)),
+    ("2023.12 - 2024.02", (3, False)),
+    ("202312～202402", (3, False)),
+])
+def test_supported_wage_period_notation_retains_partial_flag(raw, expected):
+    from models.calculations import parse_month_range
+
+    assert parse_month_range(raw) == expected

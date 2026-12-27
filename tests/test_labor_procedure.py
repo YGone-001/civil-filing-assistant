@@ -906,12 +906,18 @@ def test_unconfirmed_role_blocks_the_real_export_path(qapp, monkeypatch, tmp_pat
     assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
     assert not (desktop.exists() and list(desktop.rglob("*.docx")))
 
-    # Confirming the role on the restored wizard resolves the procedural
-    # block; the complaint path still needs a court, which the draft never
-    # carried. Once both are supplied the ordinary export path is restored.
+    # Confirming the role and supplying the court resolves the procedural
+    # block. A direct Finish must still enforce the claim page requirements.
     restored_page._role_buttons[ROLE_EMPLOYEE].setChecked(True)
     restored_page.court_name.setText("示例人民法院")
     assert restored_page._conditional_issue() == ""
+    assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+    restored_page.unpaid_months.setText("2023年12月")
+    assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+    restored_page.emp_join_date.setText("2023-01-15")
+    restored_page.job_title.setText("示例岗位")
+    restored_page.monthly_salary.setText("6000")
+    assert restored_page.isComplete()
     assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
     assert len(list(desktop.rglob("*.docx"))) == 3
 

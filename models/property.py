@@ -3,13 +3,62 @@
 # Encoding: UTF-8
 """Property-service fee dispute model (:class:`PropertyCaseModel`)."""
 
+from dataclasses import dataclass
+from decimal import Decimal
+import re
+
 from models.base import CaseTemplate
 from models.calculations import (
+    DECIMAL_INPUT_TOKEN,
+    PropertyFeeEstimate,
     calculate_property_fee,
     inclusive_month_count,
     is_whole_month_span,
 )
 from models.validation import DateStatus, parse_full_date
+
+
+@dataclass(frozen=True)
+class PropertyClaimReview:
+    """One result for page guidance, draft resumption and the final export gate."""
+
+    estimate: PropertyFeeEstimate
+    field: str = ""
+    issue: str = ""
+    mismatch: bool = False
+
+
+def review_property_claim(*, property_addr, house_area, fee_rate, period_start, period_end,
+                          total_principal, court_name):
+    estimate = calculate_property_fee(house_area, fee_rate, period_start, period_end)
+    if estimate.total is None:
+        if estimate.reason == "PERIOD_MISSING":
+            field = "period_start" if not (period_start or "").strip() else "period_end"
+            return PropertyClaimReview(estimate, field, "请填写欠费起始日期和截止日期。")
+        if estimate.reason == "PERIOD_START_INVALID":
+            return PropertyClaimReview(estimate, "period_start", "欠费起始日期无效，请核对年月日。")
+        if estimate.reason == "PERIOD_END_INVALID":
+            return PropertyClaimReview(estimate, "period_end", "欠费截止日期无效，请核对年月日。")
+        if estimate.reason == "PERIOD_REVERSED":
+            return PropertyClaimReview(estimate, "period_end", "欠费截止日期不能早于起始日期。")
+
+    for key, label, raw in (("house_area", "房屋面积", house_area), ("fee_rate", "计费标准", fee_rate)):
+        if not re.fullmatch(DECIMAL_INPUT_TOKEN, (raw or "").strip()):
+            return PropertyClaimReview(estimate, key, f"请填写有效的{label}，最多保留两位小数。")
+    if estimate.total is None:
+        return PropertyClaimReview(estimate, "house_area", "请核对房屋面积和计费标准。")
+
+    if not (property_addr or "").strip():
+        return PropertyClaimReview(estimate, "property_addr", "请填写物业地址或房号。")
+    manual = (total_principal or "").strip()
+    if manual and not re.fullmatch(DECIMAL_INPUT_TOKEN, manual):
+        return PropertyClaimReview(estimate, "total_principal", "自填总金额格式有误，请修正后再比对。")
+    if not (court_name or "").strip():
+        return PropertyClaimReview(estimate, "court_name", "请填写建议管辖法院。")
+
+    total = Decimal(manual) if manual else None
+    mismatch = bool(total and abs(total - estimate.total) > total * Decimal("0.01"))
+    return PropertyClaimReview(estimate, mismatch=mismatch)
 
 
 class PropertyCaseModel(CaseTemplate):
@@ -27,6 +76,29 @@ class PropertyCaseModel(CaseTemplate):
         self.total_principal = ""
         self.months = 0
         self.is_partial_billing = False
+
+    def review_claim(self):
+        return review_property_claim(
+            property_addr=self.property_addr, house_area=self.house_area, fee_rate=self.fee_rate,
+            period_start=self.period_start, period_end=self.period_end,
+            total_principal=self.manual_principal, court_name=self.court_name,
+        )
+
+    @property
+    def total_principal(self):
+        """The last printed amount, or the amount supplied by the user."""
+        return self._total_principal
+
+    @total_principal.setter
+    def total_principal(self, value):
+        # An explicit entry can equal a previous estimate down to the cent.
+        # Remember its origin rather than guessing from string equality.
+        self._total_principal = "" if value is None else str(value)
+        self._principal_is_estimate = False
+
+    @property
+    def manual_principal(self):
+        return "" if self._principal_is_estimate else self.total_principal.strip()
 
     def _calc_months_detail(self):
         """Return ``(months, is_partial)`` for the billing period.
@@ -58,17 +130,17 @@ class PropertyCaseModel(CaseTemplate):
 
     def _resolved_principal(self):
         """Return the principal string to print without discarding user input."""
-        months, partial = self._calc_months_detail()
-        self.months = months
-        self.is_partial_billing = partial
-        computed = self._calc_total() if months else None
-        user_total = (self.total_principal or "").strip()
+        estimate = calculate_property_fee(
+            self.house_area, self.fee_rate, self.period_start, self.period_end
+        )
+        self.months = estimate.months
+        self.is_partial_billing = estimate.is_partial
+        user_total = self.manual_principal
         if user_total:
             # Never silently overwrite a user-entered total.
             return user_total
-        if computed is not None:
-            self.total_principal = f"{computed}"
-            return self.total_principal
+        self._total_principal = str(estimate.total) if estimate.total is not None else ""
+        self._principal_is_estimate = True
         return self.total_principal
 
     def render_claims(self):
@@ -103,7 +175,8 @@ class PropertyCaseModel(CaseTemplate):
         )
 
         if self.is_partial_billing:
-            fact_str += "（上述金额按整月计费估算，欠费期间存在不足整月或分段计费的情形，具体金额以双方核对及缴费记录为准。）"
+            source = "" if self.manual_principal else "上述金额按整月计费估算，"
+            fact_str += f"（{source}欠费期间存在不足整月或分段计费的情形，具体金额以双方核对及缴费记录为准。）"
 
         demand = (self.demand_record or "").strip()
         if demand:

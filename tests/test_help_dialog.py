@@ -27,6 +27,8 @@ def test_help_content_covers_the_required_sections(qapp):
     assert "劳务合同纠纷" in text
     assert "财产保全申请费" in text
     assert "劳动仲裁申请书" in text
+    assert "确认选中建议" in text and "确认全部建议" in text
+    assert "勾选被保全人" in text
 
 
 def test_help_dialog_never_exceeds_the_available_screen(qapp):

@@ -20,6 +20,9 @@ from utils.evidence_library import EvidenceLibrary
         ("", "Unknown"),
         ("   ", "Unknown"),
         ("...", "Unknown"),
+        ("虚构单位\x01甲", "虚构单位_甲"),
+        ("CON.测试", "_CON.测试"),
+        ("示" * 79 + ".乙", "示" * 79),
     ],
 )
 def test_sanitize_component(raw, expected):

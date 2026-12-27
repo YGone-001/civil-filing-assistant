@@ -8,11 +8,12 @@ from docx.shared import Pt, Cm
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT, WD_LINE_SPACING
 from docx.oxml.ns import qn
 
-from models.case_model import SERVICE_ADDRESS_SOURCE_LABELS
 from models.document_ir import (
     birth_text,
+    build_address_document,
     build_arbitration_document,
     build_complaint_document,
+    build_evidence_document,
     build_preservation_document,
     ethnicity_text,
     format_agent_text,
@@ -388,31 +389,20 @@ class DocumentGenerator:
         self.add_body(f"附：{copy_label}副本{defendant_count}份。")
 
     def export_evidence_list(self, model, file_path):
+        ir = build_evidence_document(model)
         self.reset()
-        self.add_title("证 据 清 单")
+        self.add_title(ir.title)
         self.doc.add_paragraph()
-        evidences = getattr(model, "evidences", ()) or ()
-        if not evidences:
-            self.add_body("本清单暂无证据条目。可核对后在下表补充。")
+        if ir.empty_note:
+            self.add_body(ir.empty_note)
 
-        table = self.doc.add_table(rows=1, cols=4)
+        table = self.doc.add_table(rows=1, cols=len(ir.headers))
         table.style = "Table Grid"
-
-        hdr = table.rows[0].cells
-        self._set_cell_text(hdr[0], "序号", "SimHei", 16, True)
-        self._set_cell_text(hdr[1], "证据名称", "SimHei", 16, True)
-        self._set_cell_text(hdr[2], "证明对象/目的", "SimHei", 16, True)
-        self._set_cell_text(hdr[3], "备注", "SimHei", 16, True)
-
-        for idx, ev in enumerate(evidences, 1):
-            row = table.add_row().cells
-            self._set_cell_text(row[0], str(idx), "FangSong_GB2312", 16, False)
-            self._set_cell_text(row[1], str(ev.name or ""), "FangSong_GB2312", 16, False)
-            self._set_cell_text(row[2], str(ev.target or ""), "FangSong_GB2312", 16, False)
-
-            self._set_cell_text(
-                row[3], str(getattr(ev, "note", "") or ""), "FangSong_GB2312", 16, False
-            )
+        for cell, heading in zip(table.rows[0].cells, ir.headers, strict=True):
+            self._set_cell_text(cell, heading, "SimHei", 16, True)
+        for values in ir.rows:
+            for cell, text in zip(table.add_row().cells, values, strict=True):
+                self._set_cell_text(cell, text, "FangSong_GB2312", 16, False)
 
         # Fixed widths keep the long "证明对象/目的" header on one line and
         # leave the remark column readable without inventing content.
@@ -431,125 +421,35 @@ class DocumentGenerator:
         table_font_size = 14
         table_line_spacing = 18
         self.reset()
-        self.add_title("送 达 地 址 确 认 书")
+        ir = build_address_document(model)
+        self.add_title(ir.title)
+        self._add_gap(compact=True)
+        self.add_body(ir.introduction, align=WD_PARAGRAPH_ALIGNMENT.JUSTIFY, first_line_indent=32)
         self._add_gap(compact=True)
 
-        self.add_body(
-            "为便于人民法院依法送达诉讼文书，当事人现确认以下送达地址信息真实、准确。"
-            "下列表格逐一列示向导中已填写的当事人；每一名当事人应分别确认自己的送达地址，"
-            "不能以其中一名当事人的地址代表其他当事人。送达地址来源栏区分当事人确认、"
-            "他人提供线索和未确认；他人提供线索不等于当事人确认。",
-            align=WD_PARAGRAPH_ALIGNMENT.JUSTIFY, first_line_indent=32,
-        )
-        self._add_gap(compact=True)
-
-        entries = []
-        rep_by_plaintiff = {}
-        for rep in getattr(model, "statutory_representatives", ()) or ():
-            if not (getattr(rep, "name", "") or "").strip():
-                continue
-            indices = getattr(rep, "plaintiff_indices", None) or (getattr(rep, "plaintiff_index", 0),)
-            for p_idx in indices:
-                rep_by_plaintiff[p_idx] = rep
-        for role, members in (
-            ("原告", model.party_manager.plaintiffs),
-            ("被告", model.party_manager.defendants),
-            ("第三人", getattr(model.party_manager, "third_parties", ())),
-        ):
-            for idx, party in enumerate(members, 1):
-                label = role if len(members) == 1 else f"{role}{idx}"
-                rep = rep_by_plaintiff.get(idx - 1) if role == "原告" else None
-                entries.append((label, party, rep))
-
-        labels = [
-            "当事人",
-            "姓名/名称",
-            "证件号码/统一社会信用代码",
-            "联系电话",
-            "送达地址",
-            "送达地址来源",
-            "备注",
-        ]
-
-        if not entries:
-            entries = [("（未填写当事人）", None, None)]
-
-        for label, party, rep in entries:
-            note_text = "如地址、电话变更，应及时书面告知人民法院。"
-            confirm_text = "确认人（本人或有权代收人）："
-            if party is None:
-                name = id_number = phone = addr = ""
-                role_text = label
-                source_text = SERVICE_ADDRESS_SOURCE_LABELS["unconfirmed"]
-            else:
-                name = getattr(party, "name", "") or ""
-                if getattr(party, "is_company", False):
-                    id_number = getattr(party, "credit_code", "") or ""
-                else:
-                    id_number = getattr(party, "id_number", "") or ""
-                phone = getattr(party, "phone", "") or ""
-                addr = getattr(party, "address", "") or ""
-                role_text = label
-                source_key = getattr(party, "service_address_source", "unconfirmed")
-                if rep is not None:
-                    rep_name = (getattr(rep, "name", "") or "").strip()
-                    rep_rel = (getattr(rep, "relation", "") or "").strip()
-                    if not phone and (getattr(rep, "phone", "") or "").strip():
-                        phone = (getattr(rep, "phone", "") or "").strip()
-                    if not addr and (getattr(rep, "address", "") or "").strip():
-                        addr = (getattr(rep, "address", "") or "").strip()
-                        source_key = getattr(rep, "service_address_source", source_key)
-                    rel_part = f"（{rep_rel}）" if rep_rel else ""
-                    rep_indices = getattr(rep, "plaintiff_indices", None) or (getattr(rep, "plaintiff_index", 0),)
-                    is_shared_multi = len(rep_indices) > 1 and len(model.party_manager.plaintiffs) > 1
-                    rep_title = "共同法定代理人" if is_shared_multi else "法定代理人"
-                    note_text = (
-                        f"未成年原告由{rep_title}{rep_name}{rel_part}代为接收并确认送达地址；"
-                        "如地址、电话变更，应及时书面告知人民法院。"
-                    )
-                    if is_shared_multi:
-                        confirm_text = f"确认人（各未成年原告之共同法定代理人{rep_name}代为确认）："
-                    else:
-                        confirm_text = f"确认人（未成年原告之法定代理人{rep_name}代为确认）："
-                source_text = SERVICE_ADDRESS_SOURCE_LABELS.get(
-                    source_key,
-                    SERVICE_ADDRESS_SOURCE_LABELS["unconfirmed"],
-                )
-
-            table = self.doc.add_table(rows=7, cols=2)
+        for block in ir.blocks:
+            table = self.doc.add_table(rows=len(block.rows), cols=2)
             table.style = "Table Grid"
             self._set_table_widths(table, (Cm(7.2), Cm(8.4)))
 
-            values = [
-                role_text,
-                name,
-                id_number,
-                phone,
-                addr,
-                source_text,
-                note_text,
-            ]
-
-            for i in range(7):
+            for row, (label, value) in zip(table.rows, block.rows, strict=True):
                 self._set_cell_text(
-                    table.rows[i].cells[0], labels[i], "SimHei", table_font_size, True,
-                    table_line_spacing,
+                    row.cells[0], label, "SimHei", table_font_size, True, table_line_spacing,
                 )
                 self._set_cell_text(
-                    table.rows[i].cells[1], values[i], "FangSong_GB2312", table_font_size, False,
-                    table_line_spacing,
+                    row.cells[1], value, "FangSong_GB2312", table_font_size, False, table_line_spacing,
                 )
 
             self._keep_table_together(table)
             confirmation = self._add_text(
-                confirm_text, "FangSong_GB2312", 16, False,
+                block.confirmation, "FangSong_GB2312", 16, False,
                 WD_PARAGRAPH_ALIGNMENT.LEFT, 0,
             )
             confirmation.paragraph_format.keep_with_next = True
             confirmation.paragraph_format.line_spacing = Pt(22)
             confirmation.paragraph_format.space_after = Pt(0)
             date_line = self._add_text(
-                "日期：", "FangSong_GB2312", 16, False,
+                block.date_label, "FangSong_GB2312", 16, False,
                 WD_PARAGRAPH_ALIGNMENT.LEFT, 0,
             )
             # Small gap after each signature block; the next party's table

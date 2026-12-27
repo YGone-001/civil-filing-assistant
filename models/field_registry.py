@@ -729,6 +729,7 @@ INITIAL_FLAG_VALUES = {
 #: Derived, structured or shared attributes cleared during best-effort wipe
 #: that are not 1:1 text/flag specs.
 EXTRA_WIPE_MODEL_ATTRS = (
+    "_total_principal",
     "collection_process",
     "penalty_calc_method",
     "penalty_calc_cutoff",

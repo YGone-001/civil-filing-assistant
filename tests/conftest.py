@@ -19,6 +19,7 @@ TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
+from PySide6.QtCore import QCoreApplication, QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox  # noqa: E402
 
 from views import dialogs  # noqa: E402
@@ -41,6 +42,18 @@ def qapp():
         app = QApplication([])
     install_proxy_style(app)
     return app
+
+
+@pytest.fixture(autouse=True)
+def dispose_test_dialogs(qapp):
+    """Release per-test wizards/dialogs even when no Qt event loop is running."""
+    existing = set(qapp.topLevelWidgets())
+    yield
+    for window in qapp.topLevelWidgets():
+        if isinstance(window, QDialog) and window not in existing:
+            window.deleteLater()
+    # Drain only deferred deletions, never unrelated timers or user events.
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.fixture(autouse=True)

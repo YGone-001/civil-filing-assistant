@@ -36,6 +36,12 @@ flowchart LR
 
 [views/draft_io.py](../views/draft_io.py) 在向导控件与草稿之间转换。[DraftPresenter](../presenters/draft_presenter.py) 编排快照、校验与还原。存储层在写盘前使用当前 Windows 用户的 DPAPI 加密，加密失败时保留当前填写内容。打开草稿时先在独立向导中还原并校验，成功后才替换当前窗口。
 
+### 跨案由证据与预览
+
+切换案由后，隐藏的证据表可能仍显示上一个案由的内容。草稿快照和模型构建都通过 [EvidencePage](../views/pages/evidence.py) 的 `_rows_for_case` 读取所选案由。读取时保持页面和缓存不变，写入前由 `_activate_selected_case` 保存原表、加载目标表。新增表格操作时应确认旧选区不会作用于新表，并覆盖“切换后尚未进入证据页”的路径。
+
+草稿保留建议标记及原始行。导出通过 `get_exportable_evidence_items()` 排除未确认和空白行。[文书内容模型](../models/document_ir.py) 为预览和 Word 生成提供相同的证据行与送达信息。修改取数逻辑时请运行 [证据状态](../tests/test_evidence_state.py)、[预览](../tests/test_document_preview.py) 和 [Word 内容一致性](../tests/test_document_ir_contract.py) 测试。
+
 ## Windows 构建与验证
 
 构建与验收使用 Windows。Python 固定为 3.12.10，其他依赖版本以 [requirements.txt](../requirements.txt) 和 [requirements-dev.txt](../requirements-dev.txt) 为准。

@@ -36,7 +36,6 @@ from helpers import (
     navigate_to_export,
     prepare_case,
     select_case,
-    set_labor_arbitrated,
     set_parties,
 )
 from views.theme import (
@@ -201,23 +200,12 @@ def test_step_indicators_update_through_full_navigation(qapp, case_type):
         assert ind.current() == 2
 
     set_parties(wizard)
-    if case_type == "rental":
-        fill_case_facts(wizard, "rental")
     wizard.next()  # -> claim (step 3)
     qapp.processEvents()
     for ind in _all_indicators(wizard):
         assert ind.current() == 3
-    if case_type == "contract":
-        fill_case_facts(wizard, "contract")
-    if case_type == "labor":
-        set_labor_arbitrated(wizard.labor_claim_page)
-        fill_case_facts(wizard, "labor")
-    if case_type == "loan":
-        wizard.loan_claim_page.repayment_no.setChecked(True)
-    if case_type == "child_support":
-        fill_case_facts(wizard, "child_support")
-    if case_type == "labor_service":
-        fill_case_facts(wizard, "labor_service")
+    fill_case_facts(wizard, case_type)
+    assert wizard.currentPage().isComplete()
 
     wizard.next()  # -> evidence (step 4)
     qapp.processEvents()

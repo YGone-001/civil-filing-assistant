@@ -319,8 +319,8 @@ def _rental_base_and_notes(model: RentalCaseModel):
 
 def _property_base_and_notes(model: PropertyCaseModel):
     # Read without mutating model.total_principal (pure read-only hint).
-    base = _positive_or_none(model.total_principal)
-    if base is None:
+    base = _positive_or_none(model.manual_principal)
+    if not model.manual_principal:
         months, _partial = model._calc_months_detail()
         if months:
             try:
@@ -355,6 +355,21 @@ def _build_progressive_hint(base: Optional[Decimal], notes: tuple, *, extra_note
             simplified_fee=None,
             excluded_notes=all_notes,
             allow_custom_trial=True,
+        )
+
+    # Several individually valid amounts, or a property fee product, may
+    # exceed the trial calculator's input limit. Preserve the exact base
+    # for the separate preservation check without claiming a fee estimate.
+    if base > MAX_MONETARY_OPERAND:
+        summary = (
+            f"固定金额合计 {format_money(base)} 元，超出受理费试算范围，请人工核对。"
+            + _format_excluded_suffix(all_notes)
+        )
+        if extra_note:
+            summary = f"{summary}\n{extra_note}"
+        return CourtFeeHint(
+            mode="property_uncomputed", summary_text=summary, base_amount=base,
+            excluded_notes=all_notes, allow_custom_trial=True,
         )
 
     estimate = estimate_property_case_fee(base)

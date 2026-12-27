@@ -37,7 +37,12 @@ public class MockSignTool {
         encoding="utf-8",
     )
     mock = tmp_path / "mock-sign-tool.exe"
-    env = {**os.environ, "CFA_TEST_CS": str(source), "CFA_TEST_SIGNTOOL": str(mock)}
+    # Windows PowerShell's compiler creates intermediate files even for an
+    # explicit OutputAssembly. Keep them under the test's writable directory.
+    env = {
+        **os.environ, "CFA_TEST_CS": str(source), "CFA_TEST_SIGNTOOL": str(mock),
+        "TEMP": str(tmp_path), "TMP": str(tmp_path),
+    }
     base = [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
     subprocess.run(
         [

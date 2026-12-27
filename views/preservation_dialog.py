@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -45,6 +46,7 @@ from utils.preservation_security import (
     PreservationApplication,
     evaluate_preservation_eligibility,
 )
+from views import dialogs
 from views.pages.common import _decimal_validator, _set_status
 from views.theme import (
     DANGER_BUTTON,
@@ -60,13 +62,39 @@ from views.theme import (
 )
 
 
+def _respondent_checkbox(parent, number, name):
+    """Wrap long names for the narrow dialog without turning '&' into a mnemonic."""
+    box = QCheckBox(parent)
+    caption = f"被申请人 {number}：{name}"
+    box.setAccessibleName(caption)
+    box.ensurePolished()
+    metrics = box.fontMetrics()
+    lines = [""]
+    # QCheckBox does not word-wrap. Reserve space for its indicator, the
+    # group margins and scrollbar in the 447-pixel high-DPI dialog.
+    for char in caption:
+        if metrics.horizontalAdvance(lines[-1] + char) > 300:
+            lines.append("")
+        lines[-1] += char
+    box.setText("\n".join(lines).replace("&", "&&"))
+    return box
+
+
 class PreservationConfigDialog(QDialog):
     """Configure optional litigation-stage property preservation details."""
 
     def __init__(self, wizard, initial_data, parent=None):
         super().__init__(parent or wizard)
+        from presenters.model_builder import build_case_model
+
         self._wizard = wizard
         self.setWindowTitle("配置《诉讼中财产保全申请书》")
+        # The modal window prevents edits to the underlying case. Reuse one
+        # snapshot while the user types, then discard it with the dialog.
+        try:
+            self._case_model = build_case_model(wizard) if wizard is not None else None
+        except Exception:
+            self._case_model = None
 
         initial = PreservationApplication.from_dict(initial_data).to_dict()
 
@@ -89,10 +117,11 @@ class PreservationConfigDialog(QDialog):
         form_root.setSpacing(SPACING_MD)
 
         # 1. Amount & Art. 14(2) read-only fee reference
-        amount_box = QGroupBox("一、请求保全金额与保全费参考（《民诉法》第105条）")
+        amount_box = QGroupBox("一、请求保全金额（《民诉法》第105条）")
         amount_box.setObjectName(SECTION_BOX)
         amount_form = QFormLayout(amount_box)
         amount_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        amount_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         self.amount_edit = QLineEdit()
         self.amount_edit.setMaxLength(PRESERVATION_TEXT_LIMITS["amount"])
@@ -102,23 +131,35 @@ class PreservationConfigDialog(QDialog):
         self.amount_edit.setText(initial["amount"])
         amount_form.addRow("请求保全金额（元）*：", self.amount_edit)
 
+        self.manual_claim_checkbox = QCheckBox("我已核对手填诉请，明确要求被告给付金钱")
+        self.manual_claim_checkbox.setChecked(
+            bool(self._case_model and self._case_model.preservation.manual_claim_confirmed)
+        )
+        self.manual_claim_note = QLabel(
+            "仅有财产描述、交付或解除合同等非金钱诉求时，请勿勾选。"
+            "此确认不随草稿保存，返回上一步后需重新核对。"
+        )
+        self.manual_claim_note.setWordWrap(True)
+        self.manual_claim_note.setObjectName(INFO_LABEL)
+        amount_form.addRow(self.manual_claim_checkbox)
+        amount_form.addRow(self.manual_claim_note)
+
         self.fee_hint_label = QLabel("")
         self.fee_hint_label.setObjectName(INFO_LABEL)
         self.fee_hint_label.setWordWrap(True)
-        amount_form.addRow("保全申请费参考（只读）：", self.fee_hint_label)
+        self.fee_hint_label.setAccessibleName("保全申请费参考（只读）")
+        amount_form.addRow(self.fee_hint_label)
 
         self.exceed_explanation_edit = QLineEdit()
         self.exceed_explanation_edit.setMaxLength(PRESERVATION_TEXT_LIMITS["exceed_explanation"])
-        self.exceed_explanation_edit.setPlaceholderText(
-            "仅当保全金额高于已确认本金/货款基数时填写构成说明，如暂计利息/违约金"
-        )
+        self.exceed_explanation_edit.setPlaceholderText("如暂计利息、违约金")
         self.exceed_explanation_edit.setAccessibleName("超出本金部分构成说明")
         self.exceed_explanation_edit.setText(initial["exceed_explanation"])
         amount_form.addRow("超额部分说明（如需）：", self.exceed_explanation_edit)
         form_root.addWidget(amount_box)
 
         # 2. Target defendants
-        target_box = QGroupBox("二、被保全人（被申请人）")
+        target_box = QGroupBox("二、被保全人（被申请人，至少勾选一名）")
         target_box.setObjectName(SECTION_BOX)
         target_layout = QVBoxLayout(target_box)
         target_layout.setSpacing(SPACING_SM)
@@ -132,11 +173,10 @@ class PreservationConfigDialog(QDialog):
             empty_label.setWordWrap(True)
             target_layout.addWidget(empty_label)
         else:
-            auto_single = len(defendants) == 1 and not selected_indices
             for idx, record in enumerate(defendants):
                 name = str(record.get("name", "") or "").strip() or f"被告 {idx + 1}"
-                cb = QCheckBox(f"被申请人 {idx + 1}：{name}")
-                cb.setChecked(auto_single or (idx in selected_indices))
+                cb = _respondent_checkbox(target_box, idx + 1, name)
+                cb.setChecked(idx in selected_indices)
                 cb.toggled.connect(self._refresh_gate)
                 target_layout.addWidget(cb)
                 self.defendant_checkboxes.append(cb)
@@ -147,13 +187,15 @@ class PreservationConfigDialog(QDialog):
         guarantee_box.setObjectName(SECTION_BOX)
         guarantee_form = QFormLayout(guarantee_box)
         guarantee_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+        guarantee_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         self.guarantee_combo = QComboBox()
         self.guarantee_combo.setAccessibleName("担保方式")
         self.guarantee_combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self.guarantee_combo.setMinimumContentsLength(20)
+        self.guarantee_combo.setMinimumContentsLength(14)
+        self.guarantee_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.guarantee_combo.addItem("请选择担保方式（必填，不得留空）", None)
         for mode in PRESERVATION_GUARANTEE_MODES:
             self.guarantee_combo.addItem(PRESERVATION_GUARANTEE_LABELS[mode], mode)
@@ -190,9 +232,9 @@ class PreservationConfigDialog(QDialog):
         clues_layout = QVBoxLayout(clues_box)
         clues_layout.setSpacing(SPACING_SM)
 
-        self.clues_mode_specific = QRadioButton("提供具体财产线索（推荐：银行账户、房产、车辆等）")
+        self.clues_mode_specific = QRadioButton("提供具体财产线索（如银行账户、房产、车辆）")
         self.clues_mode_network = QRadioButton(
-            "无法提供具体线索，申请法院网络执行查控（第11条）"
+            "无法提供线索，申请法院网络查控（第11条）"
         )
         clues_layout.addWidget(self.clues_mode_specific)
         clues_layout.addWidget(self.clues_mode_network)
@@ -257,7 +299,7 @@ class PreservationConfigDialog(QDialog):
         form_root.addWidget(urgency_box)
 
         # 6. Art. 108 error liability acknowledgment
-        ack_box = QGroupBox("六、申请有错误的法律责任提示（《民事诉讼法》第108条）")
+        ack_box = QGroupBox("六、申请保全有错误的责任提示")
         ack_box.setObjectName(SECTION_BOX)
         ack_layout = QVBoxLayout(ack_box)
         ack_desc = QLabel(
@@ -267,8 +309,9 @@ class PreservationConfigDialog(QDialog):
         ack_desc.setWordWrap(True)
         ack_layout.addWidget(ack_desc)
         self.error_liability_checkbox = QCheckBox(
-            "我已阅读并知悉《民事诉讼法》第108条申请错误保全的赔偿责任提示"
+            "我已阅读并知悉上述错误保全赔偿责任提示"
         )
+        self.error_liability_checkbox.setAccessibleDescription(ack_desc.text())
         self.error_liability_checkbox.setChecked(bool(initial["error_liability_acknowledged"]))
         ack_layout.addWidget(self.error_liability_checkbox)
         form_root.addWidget(ack_box)
@@ -297,6 +340,7 @@ class PreservationConfigDialog(QDialog):
 
         # Connect live signals
         self.amount_edit.textChanged.connect(self._refresh_fee_and_gate)
+        self.manual_claim_checkbox.toggled.connect(self._refresh_gate)
         self.exceed_explanation_edit.textChanged.connect(self._refresh_gate)
         self.guarantee_combo.currentIndexChanged.connect(self._refresh_guarantee_mode)
         self.guarantee_provider_edit.textChanged.connect(self._refresh_gate)
@@ -360,6 +404,7 @@ class PreservationConfigDialog(QDialog):
 
         remove_btn = QPushButton("删除")
         remove_btn.setObjectName(DANGER_BUTTON)
+        remove_btn.setAccessibleName("删除此条财产线索")
 
         entry = {
             "widget": row_widget,
@@ -370,6 +415,11 @@ class PreservationConfigDialog(QDialog):
 
         def _remove():
             if entry in self._clue_row_widgets:
+                if (type_combo.currentData() or ident_edit.text().strip() or detail_edit.text().strip()):
+                    if not dialogs.confirm(
+                        self, "删除财产线索", "确定删除这条已填写的财产线索吗？", positive="确认删除"
+                    ):
+                        return
                 self._clue_row_widgets.remove(entry)
                 self.clue_rows_layout.removeWidget(row_widget)
                 row_widget.setParent(None)
@@ -473,15 +523,22 @@ class PreservationConfigDialog(QDialog):
         self._refresh_gate()
 
     def _refresh_gate(self):
-        if self._wizard is None:
-            return
+        config = PreservationApplication.from_dict(self.get_data())
+        config.manual_claim_confirmed = self.manual_claim_checkbox.isChecked()
         try:
-            from presenters.model_builder import build_case_model
-
-            model = build_case_model(self._wizard)
-            eligibility = evaluate_preservation_eligibility(model, self.get_data())
+            eligibility = (
+                evaluate_preservation_eligibility(self._case_model, config)
+                if self._case_model is not None else None
+            )
         except Exception:
-            _set_status(self.status_label, "")
+            eligibility = None
+        show_manual = bool(
+            eligibility and (eligibility.needs_monetary_confirmation or config.manual_claim_confirmed)
+        )
+        self.manual_claim_checkbox.setVisible(show_manual)
+        self.manual_claim_note.setVisible(show_manual)
+        if eligibility is None:
+            _set_status(self.status_label, "暂时无法读取案情，请返回核对填写内容后重新打开保全配置。")
             return
 
         if not eligibility.eligible:

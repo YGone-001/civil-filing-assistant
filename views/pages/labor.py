@@ -31,7 +31,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from models.calculations import validate_month_range_text
 from views.theme import (
+    ERROR_LABEL,
     INFO_LABEL,
     REMINDER_LABEL,
     SECTION_BOX,
@@ -335,6 +337,10 @@ class LaborClaimPage(_TitledPage):
         basic.addRow("岗位*:", self.job_title)
         basic.addRow("月工资标准(元)*:", self.monthly_salary)
         basic.addRow("离职/截止日期:", self.emp_term_date)
+        self.employment_hint = QLabel()
+        self.employment_hint.setObjectName(ERROR_LABEL)
+        self.employment_hint.setWordWrap(True)
+        basic.addRow("", self.employment_hint)
         add_facts_examples_button(self, basic)
 
         # --- 三、欠薪与加班 -------------------------------------------------
@@ -352,6 +358,12 @@ class LaborClaimPage(_TitledPage):
         self.overtime_pay.setPlaceholderText("如: 3500（选填）")
 
         unpaid.addRow("欠薪月份/区间(选填):", self.unpaid_months)
+        self.unpaid_period_hint = QLabel()
+        self.unpaid_period_hint.setObjectName(REMINDER_LABEL)
+        self.unpaid_period_hint.setWordWrap(True)
+        unpaid.addRow("", self.unpaid_period_hint)
+        self.unpaid_months.textChanged.connect(self._refresh_unpaid_period)
+        self._refresh_unpaid_period("")
         unpaid.addRow("加班工时(小时，选填):", self.overtime_hours)
         unpaid.addRow("加班费(元，选填):", self.overtime_pay)
 
@@ -518,6 +530,7 @@ class LaborClaimPage(_TitledPage):
             self.arb_acceptance_date,
             self.emp_join_date,
             self.emp_term_date,
+            self.job_title,
             self.monthly_salary,
             self.unpaid_months,
             self.overtime_pay,
@@ -691,6 +704,8 @@ class LaborClaimPage(_TitledPage):
             termination_reason=self.termination_reason.toPlainText(),
             emp_join_date=self.emp_join_date.text(),
             emp_term_date=self.emp_term_date.text(),
+            job_title=self.job_title.text(),
+            monthly_salary=self.monthly_salary.text(),
             avg_monthly_salary=self.avg_monthly_salary.text(),
             service_years=self.service_years.text(),
             severance_amount=self.severance_amount.text(),
@@ -719,6 +734,15 @@ class LaborClaimPage(_TitledPage):
             wizard.party_page.completeChanged.connect(self._refresh_conditional)
         self._refresh_conditional()
 
+    def _refresh_unpaid_period(self, text):
+        message = ""
+        if text.strip():
+            result = validate_month_range_text(text)
+            message = result.message
+            if not result.is_valid:
+                message += "。初稿将保留原文，不自动计算欠薪金额，请人工核对。"
+        _set_status(self.unpaid_period_hint, message)
+
     def _destination_issue(self):
         """A court is required only when the complaint is the target document."""
         if self.get_labor_procedure() == PROCEDURE_NOT_APPLIED:
@@ -742,10 +766,15 @@ class LaborClaimPage(_TitledPage):
         self._update_conditional_rows()
         eligibility = self.evaluate_current()
         issue = eligibility.reason if not eligibility.eligible else self._destination_issue()
-        if not issue and super().isComplete():
+        local_issue = ""
+        if not issue and all(w.text() for w in (self.emp_join_date, self.job_title, self.monthly_salary)):
             full_check = self.evaluate_current(require_substantive_claim=True)
             if not full_check.eligible:
-                issue = full_check.reason
+                if full_check.field:
+                    local_issue = full_check.reason
+                else:
+                    issue = full_check.reason
+        _set_status(self.employment_hint, local_issue)
         if issue:
             _set_status(self.arbitration_hint, issue)
             self.procedure_warning.setVisible(False)
@@ -784,6 +813,10 @@ class LaborClaimPage(_TitledPage):
     def validatePage(self):
         eligibility = self.evaluate_current(require_substantive_claim=True)
         issue = eligibility.reason if not eligibility.eligible else self._destination_issue()
+        if eligibility.field:
+            _set_status(self.employment_hint, eligibility.reason)
+            getattr(self, eligibility.field).setFocus()
+            return False
         if issue:
             _set_status(self.arbitration_hint, issue)
             if eligibility.eligible:

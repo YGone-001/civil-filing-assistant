@@ -79,6 +79,8 @@ class SecurityGuard:
                 preservation.enabled = False
             if hasattr(preservation, "error_liability_acknowledged"):
                 preservation.error_liability_acknowledged = False
+            if hasattr(preservation, "manual_claim_confirmed"):
+                preservation.manual_claim_confirmed = False
 
         # Wipe case fields driven by the single field/flag registry.
         from models.field_registry import WIPE_MODEL_ATTRS, ZERO_WIPE_ATTRS

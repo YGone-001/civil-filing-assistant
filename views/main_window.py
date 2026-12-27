@@ -166,6 +166,9 @@ class LawsuitWizard(QWizard):
         self.setPage(self.PAGE_LABOR_SERVICE_CLAIM, self.labor_service_claim_page)
         self.setPage(self.PAGE_EVIDENCE, self.evidence_page)
         self.setPage(self.PAGE_EXPORT, self.export_page)
+        self.party_page.defendantRemoved.connect(self.export_page.on_defendant_removed)
+        self.case_selection_page.case_combo.currentIndexChanged.connect(self._sync_export_case)
+        self._sync_export_case()
 
         # The five-step indicator maps every wizard page to its step. The
         # welcome page is a landing page and therefore shows no indicator.
@@ -400,6 +403,11 @@ class LawsuitWizard(QWizard):
             layout.insertWidget(insert_at + 1, status_label)
             layout.insertWidget(insert_at + 2, divider)
         return bar
+
+    def _sync_export_case(self):
+        case_type = self.case_selection_page.case_combo.currentData()
+        if is_supported_case_type(case_type):
+            self.export_page.select_case_type(case_type)
 
     def _start_with_case_type(self, case_type):
         """Select *case_type* on CaseSelectionPage and advance from WelcomePage."""

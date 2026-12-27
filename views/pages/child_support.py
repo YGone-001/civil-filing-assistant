@@ -416,7 +416,8 @@ class ChildSupportClaimPage(_TitledPage):
             grounds_layout.addWidget(cb)
             self._increase_ground_checks[code] = cb
 
-        self.increase_grounds_edit = QLineEdit()
+        self.increase_grounds_edit = QLineEdit(self)
+        self.increase_grounds_edit.setAccessibleName("抚养费标准调整事由")
         self.increase_grounds_edit.setVisible(False)
         self.increase_grounds_edit.textChanged.connect(self._on_grounds_text_changed)
 
@@ -500,7 +501,7 @@ class ChildSupportClaimPage(_TitledPage):
             self.increase_grounds_edit,
             self.court_name,
         ):
-            widget.textChanged.connect(lambda *_: self._refresh_conditional())
+            widget.textChanged.connect(self._refresh_conditional)
         self.agreed_payment_rule.textChanged.connect(lambda *_: self._refresh_conditional())
         self.increase_reason_detail.textChanged.connect(lambda *_: self._refresh_conditional())
         self._refresh_conditional()

@@ -2,7 +2,10 @@
 # Purpose: Document-style complaint preview (plain text, HTML, escaping).
 # Encoding: UTF-8
 
-from helpers import make_wizard, prepare_case
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+
+from helpers import make_wizard, navigate_to_export, prepare_case
 from presenters.model_builder import build_case_model
 from utils.document_preview import build_complaint_html, build_complaint_text
 from views.pages.export import _PreviewDialog
@@ -97,3 +100,99 @@ def test_arbitration_application_preview_uses_applicant_terms(qapp):
     assert "示例劳动人事争议仲裁委员会" in text
     assert "诉讼请求：" not in text
     assert "人民法院" not in text
+
+
+def test_keyboard_and_mouse_previews_show_only_confirmed_evidence_and_refresh_on_return(qapp):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        wizard.resize(wizard.minimumSize())
+        navigate_to_export(wizard)
+        wizard.show()
+        qapp.processEvents()
+        page = wizard.export_page
+        suggestion = wizard.evidence_page.table.item(0, 0).text()
+        evidence_card = page._doc_cards[1][0]
+        QTest.keyClick(evidence_card, Qt.Key.Key_Space)
+        assert page._preview_tabs["evidence"].isChecked()
+        assert "证 据 清 单" in page.inline_preview.toPlainText()
+        assert suggestion not in page.inline_preview.toPlainText()
+
+        wizard.back()
+        wizard.evidence_page.add_row("虚构材料 <甲>", "证明目的 & 说明", auto_edit=False)
+        wizard.next()
+        assert wizard.currentId() == wizard.PAGE_EXPORT
+        assert "虚构材料 <甲>" in page.inline_preview.toPlainText()
+        assert suggestion not in page.inline_preview.toPlainText()
+        page.preview_btn.click()
+        assert "证明目的 & 说明" in page._last_preview_text
+        assert "&lt;甲&gt;" in page._last_preview_html
+        assert "虚构材料" not in page._last_preview_html.split("<table")[0]
+
+        QTest.mouseClick(page._preview_tabs["address"], Qt.MouseButton.LeftButton)
+        assert page._doc_cards[2][0].property("tabActive") == "true"
+        assert evidence_card.property("tabActive") == "false"
+        assert "送 达 地 址 确 认 书" in page.inline_preview.toPlainText()
+        page.preview_btn.click()
+        assert "地址来源" in page._last_preview_text
+        assert "虚构材料" not in page._last_preview_text
+    finally:
+        wizard.hide()
+        wizard.deleteLater()
+
+
+def test_arbitration_route_drops_active_address_preview_but_keeps_evidence(qapp):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "labor")
+        navigate_to_export(wizard)
+        page = wizard.export_page
+        page._preview_tabs["address"].click()
+        wizard.back()
+        wizard.back()
+        proc = wizard.labor_claim_page.procedure_combo
+        proc.setCurrentIndex(proc.findData("not_applied"))
+        wizard.next()
+        wizard.next()
+        assert wizard.currentId() == wizard.PAGE_EXPORT
+        assert page.preview_main_tab.isChecked()
+        assert "劳 动 仲 裁 申 请 书" in page.inline_preview.toPlainText()
+        for key in ("address", "preservation"):
+            assert page._preview_tabs[key].isHidden()
+            page._switch_preview_tab(key)
+            assert page._active_preview_tab == "main"
+        page._preview_tabs["evidence"].click()
+        assert "证 据 清 单" in page.inline_preview.toPlainText()
+    finally:
+        wizard.deleteLater()
+
+
+def test_failed_export_snapshot_is_never_shown_as_ready_and_can_be_retried(qapp, monkeypatch):
+    from presenters import model_builder
+
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        page = wizard.export_page
+        page.preservation_checkbox.setChecked(True)
+        original = model_builder.build_case_model
+        attempts = []
+
+        def build_once_per_visit(view):
+            attempts.append(view)
+            if len(attempts) == 1:
+                raise ValueError("虚构案情片段")
+            return original(view)
+
+        monkeypatch.setattr(model_builder, "build_case_model", build_once_per_visit)
+        page.initializePage()
+        assert len(attempts) == 1
+        assert "无法" in page.preservation_status_label.text()
+        assert "无法" in page.inline_preview.toPlainText()
+        assert "虚构案情片段" not in page.inline_preview.toPlainText()
+        page.initializePage()
+        assert len(attempts) == 2
+        assert "民 事 起 诉 状" in page.inline_preview.toPlainText()
+        assert "待完善" in page.preservation_status_label.text()
+    finally:
+        wizard.deleteLater()

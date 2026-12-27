@@ -5,10 +5,9 @@
 the on-screen label and the model; insufficient input shows a neutral
 message instead of a fabricated zero."""
 
-from decimal import Decimal
 from PySide6.QtWidgets import QLabel, QLineEdit, QPushButton, QTextEdit, QVBoxLayout
-from models.calculations import CalculationError, calculate_property_fee, parse_decimal
-from views.theme import DEMO_BADGE, INFO_LABEL, PRIMARY_BUTTON, REMINDER_LABEL
+from models.property import review_property_claim
+from views.theme import DEMO_BADGE, ERROR_LABEL, INFO_LABEL, PRIMARY_BUTTON, REMINDER_LABEL
 from views.pages.base import _TitledPage
 from views.pages.common import (
     _decimal_validator,
@@ -65,6 +64,11 @@ class PropertyClaimPage(_TitledPage):
         basic.addRow("计费标准(元/m²/月)*:", self.fee_rate)
         basic.addRow("欠费起始日期*:", self.period_start)
         basic.addRow("欠费截止日期*:", self.period_end)
+        self.billing_hint = QLabel()
+        self.billing_hint.setObjectName(ERROR_LABEL)
+        self.billing_hint.setWordWrap(True)
+        self.billing_hint.hide()
+        basic.addRow("", self.billing_hint)
 
         # --- 二、违约金与催缴 -----------------------------------------------
         demand = _section(root, "二、违约金与催缴")
@@ -85,7 +89,7 @@ class PropertyClaimPage(_TitledPage):
 
         self.total_input = QLineEdit()
         _decimal_validator(self.total_input)
-        self.total_input.setPlaceholderText("可选：用户自填总金额，用于与系统计算比对")
+        self.total_input.setPlaceholderText("选填，填写后初稿采用此金额，留空则采用系统估算")
 
         self.calc_label = QLabel("")
         self.calc_label.setObjectName(INFO_LABEL)
@@ -112,7 +116,8 @@ class PropertyClaimPage(_TitledPage):
         self.setLayout(_wrap_in_scroll(root))
         _set_page_form_accessibility(self)
 
-        for w in [self.house_area, self.fee_rate, self.period_start, self.period_end, self.total_input]:
+        for w in (self.house_area, self.fee_rate, self.period_start, self.period_end,
+                  self.total_input, self.property_addr, self.court_name):
             w.textChanged.connect(self.update_calc)
 
         self.registerField("p_property_addr*", self.property_addr)
@@ -129,47 +134,49 @@ class PropertyClaimPage(_TitledPage):
         super().initializePage()
         self.update_calc()
 
-    def update_calc(self):
-        """Refresh the on-screen estimate via the shared property-fee calculation.
-
-        The exact same pure function feeds ``PropertyCaseModel``, so the label,
-        the preview and the exported document can never disagree. Insufficient
-        or invalid input shows a neutral message instead of a fabricated
-        valid-looking zero total.
-        """
-        estimate = calculate_property_fee(
-            self.house_area.text(),
-            self.fee_rate.text(),
-            self.period_start.text(),
-            self.period_end.text(),
+    def _review(self):
+        return review_property_claim(
+            property_addr=self.property_addr.text(), house_area=self.house_area.text(),
+            fee_rate=self.fee_rate.text(), period_start=self.period_start.text(),
+            period_end=self.period_end.text(), total_principal=self.total_input.text(),
+            court_name=self.court_name.text(),
         )
+
+    def isComplete(self):
+        return super().isComplete() and not self._review().issue
+
+    def validatePage(self):
+        review = self._review()
+        if review.issue:
+            self.update_calc()
+            field = "total_input" if review.field == "total_principal" else review.field
+            getattr(self, field).setFocus()
+            return False
+        return self.isComplete()
+
+    def update_calc(self):
+        """Explain the result, keeping the entered amount separate from the estimate."""
+        review = self._review()
+        estimate = review.estimate
+        # Keep entered-value errors next to the billing fields even when the
+        # totals section is outside the viewport. Leave untouched fields quiet.
+        billing_fields = {"house_area", "fee_rate", "period_start", "period_end", "property_addr"}
+        local_issue = review.field in billing_fields and bool(getattr(self, review.field).text())
+        _set_status(self.billing_hint, review.issue if local_issue else "")
         if estimate.total is None:
-            self.calc_label.setText("尚无法计算，请检查面积、计费标准及起止日期。")
+            reason = "请核对上方计费信息。" if local_issue else review.issue
+            self.calc_label.setText("尚无法计算。" + reason)
             _set_status(self.warn_label, "")
-            return
-
-        self.calc_label.setText(f"月数={estimate.months}，总本金={estimate.total} 元")
-
-        user_total_text = (self.total_input.text() or "").strip()
-        if not user_total_text:
-            _set_status(self.warn_label, "")
-            return
-        try:
-            user_total = parse_decimal(user_total_text, "自填总金额")
-        except CalculationError:
-            # The optional comparison amount is malformed (programmatic setText
-            # bypasses the input validator): the valid system estimate stays on
-            # screen and the label asks for a correctable value. Never zero.
-            _set_status(self.warn_label, "自填总金额格式有误，请修正后再比对。")
-            return
-        if user_total is None or user_total == 0:
-            _set_status(self.warn_label, "")
-            return
-        deviation = abs(user_total - estimate.total) / user_total
-        if deviation > Decimal("0.01"):
-            _set_status(self.warn_label, "提示：自填总金额与系统计算误差超过 1%，建议核对。")
         else:
-            _set_status(self.warn_label, "")
+            text = f"月数={estimate.months}，总本金={estimate.total} 元"
+            if estimate.is_partial:
+                text += "。期间包含不足整月的日期，系统按整月估算，请核对。"
+            self.calc_label.setText(text)
+            warning = "" if local_issue else review.issue
+            if review.mismatch:
+                warning = "自填总金额与估算相差超过 1%，初稿采用自填金额，请核对。"
+            _set_status(self.warn_label, warning)
+        self.completeChanged.emit()
 
     def fill_test_data(self, notify=True):
         """Populate the property form with fictional data for demo mode."""

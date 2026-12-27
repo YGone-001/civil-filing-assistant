@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+/pytest-of-*/
 .mypy_cache/
 .ruff_cache/
 .coverage
@@ -36,7 +37,7 @@ Desktop.ini
 
 # Generated legal documents and local test artifacts
 /test_samples/
-/*.docx
+*.docx
 /*_vs_*/
 
 # Local encrypted case drafts and their same-directory write artifacts.

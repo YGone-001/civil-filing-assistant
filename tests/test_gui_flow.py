@@ -14,7 +14,6 @@ from helpers import (
     navigate_to_export,
     prepare_case,
     select_case,
-    set_labor_arbitrated,
     set_parties,
 )
 from utils.doc_generator import DocumentGenerator
@@ -113,24 +112,13 @@ def test_wizard_routes_and_initializes(qapp, case_type):
     wizard.next()  # -> party
     assert wizard.currentId() == wizard.PAGE_PARTY
     set_parties(wizard)
-    if case_type == "rental":
-        fill_case_facts(wizard, "rental")
 
     claim_page_id = getattr(wizard, EXPECTED_ROUTE_PAGE[case_type])
     assert wizard.nextId() == claim_page_id
     wizard.next()
     assert wizard.currentId() == claim_page_id
-    if case_type == "contract":
-        fill_case_facts(wizard, "contract")
-    if case_type == "labor":
-        set_labor_arbitrated(wizard.labor_claim_page)
-        fill_case_facts(wizard, "labor")
-    if case_type == "loan":
-        wizard.loan_claim_page.repayment_no.setChecked(True)
-    if case_type == "child_support":
-        fill_case_facts(wizard, "child_support")
-    if case_type == "labor_service":
-        fill_case_facts(wizard, "labor_service")
+    fill_case_facts(wizard, case_type)
+    assert wizard.currentPage().isComplete()
 
     wizard.next()  # -> evidence
     assert wizard.currentId() == wizard.PAGE_EVIDENCE
@@ -192,11 +180,32 @@ def test_export_failure_does_not_exit_and_can_retry(qapp, monkeypatch, tmp_path,
     # First attempt fails but must return normally (no SystemExit) and leave no files.
     presenter.on_wizard_accepted()
     assert any(entry["kind"] == "critical" for entry in dialog_recorder)
+    assert "模拟磁盘写入失败" not in dialog_recorder[-1]["args"][2]
     assert not (desktop.exists() and list(desktop.rglob("*.docx")))
 
     # Second attempt succeeds after the transient failure.
     presenter.on_wizard_accepted()
     assert len(list(desktop.rglob("*.docx"))) == 3
+
+
+def test_overlong_save_path_reports_actionable_recovery_without_echo(qapp, monkeypatch, tmp_path, dialog_recorder):
+    import errno
+
+    def too_long(self, model, file_path):
+        raise OSError(errno.ENAMETOOLONG, "虚构敏感路径", file_path)
+
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan")
+    wizard.export_page.output_dir = str(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(DocumentGenerator, "export_complaint", too_long)
+        assert presenter.attempt_finish() == presenter.FINISH_EXPORT_FAILED
+    notice = next(item for item in dialog_recorder if item["kind"] == "critical")["args"][2]
+    assert "路径过长" in notice and "保存位置" in notice
+    assert "虚构敏感路径" not in notice and str(tmp_path) not in notice
+    assert not list(tmp_path.rglob("*.docx"))
+    assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
+    assert len(list(tmp_path.rglob("*.docx"))) == 3
 
 
 def test_export_directory_failure_is_recoverable(qapp, monkeypatch, tmp_path, dialog_recorder):
@@ -290,6 +299,9 @@ def test_finish_button_success_exports_and_stays_open(qapp, monkeypatch, tmp_pat
     assert not page.result_group.isHidden()
     assert page.last_export_dir == str(docs[0].parent)
     assert docs[0].parent.name in page.result_label.text()
+    qapp.processEvents()
+    viewport = page.workbench_splitter.widget(0).viewport()
+    assert viewport.rect().contains(page.open_result_btn.mapTo(viewport, page.open_result_btn.rect().center()))
 
 
 def test_finish_button_can_regenerate_without_overwriting(qapp, monkeypatch, tmp_path, dialog_recorder):
@@ -504,14 +516,14 @@ def test_t07_evidence_delete_skips_confirm_for_empty_rows(qapp, dialog_recorder)
 
 
 def test_t08_export_page_lists_three_documents(qapp):
-    from PySide6.QtWidgets import QGroupBox
+    from PySide6.QtWidgets import QGroupBox, QLabel
 
     wizard, _ = make_wizard()
     page = wizard.export_page
     groups = page.findChildren(QGroupBox)
     doc_group = next((g for g in groups if "将生成的文书" in g.title()), None)
     assert doc_group is not None, "should have a document group"
-    text = " ".join(label.text() for label in doc_group.findChildren(type(wizard.export_page.dir_label)))
+    text = " ".join(label.text() for label in doc_group.findChildren(QLabel))
     for name in ("民事起诉状", "证据清单", "送达地址确认书"):
         assert name in text, f"document list missing {name}: {text}"
     assert "可编辑" in text

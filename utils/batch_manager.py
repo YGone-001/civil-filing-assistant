@@ -3,11 +3,34 @@
 # Encoding: UTF-8
 
 import datetime
+import errno
 import os
+import re
 import shutil
 import tempfile
 import uuid
 import zipfile
+from pathlib import PureWindowsPath
+
+
+# Keep both staging and published files usable with short-path Windows
+# configurations. A long-path-enabled host may still accept the shortest form.
+_PREFERRED_PATH_UNITS = 259
+
+
+def _path_units(path):
+    return len(os.path.abspath(path).encode("utf-16-le")) // 2
+
+
+def export_path_too_long(error):
+    """Classify an actual I/O failure without exposing the underlying path."""
+    if getattr(error, "winerror", None) == 206 or error.errno == errno.ENAMETOOLONG:
+        return True
+    # Some Windows file APIs report an overlong name as a missing file.
+    return isinstance(error, FileNotFoundError) and any(
+        path and _path_units(os.fsdecode(path)) > _PREFERRED_PATH_UNITS
+        for path in (error.filename, error.filename2)
+    )
 
 
 def _rename_dir(src, dst):
@@ -25,24 +48,47 @@ class BatchExportManager:
         text = (s or "").strip()
         if not text:
             return "Unknown"
-        for ch in '\\/:*?"<>|\r\n\t':
-            text = text.replace(ch, "_")
+        text = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", text)
         # Windows rejects trailing dots/spaces and very long names.
         text = text.strip(" .")
         if not text:
             return "Unknown"
-        return text[:80]
+        if PureWindowsPath(text).is_reserved():
+            text = "_" + text
+        return text[:80].rstrip(" .")
 
     @staticmethod
-    def _unique_path(directory, filename):
+    def _unique_path(directory, filename, *, folder=False):
         """Return a path that does not overwrite an existing file."""
-        base, ext = os.path.splitext(filename)
+        base, ext = (filename, "") if folder else os.path.splitext(filename)
         candidate = os.path.join(directory, filename)
         counter = 1
-        while os.path.exists(candidate):
+        while os.path.lexists(candidate):
             candidate = os.path.join(directory, f"{base}_{counter}{ext}")
             counter += 1
         return candidate
+
+    @classmethod
+    def _output_names(cls, base, staging, parties, relation, case_label, date_str, specs):
+        """Shorten only filesystem labels, never the parties in the documents."""
+        caption = relation.join(parties)
+        short_caption = relation.join(name[:12] for name in parties)
+        # Drop duplicated party names from the filenames before abbreviating
+        # the parent directory. Always retain the date and document type.
+        for folder, prefix in (
+            (caption, caption + case_label),
+            (caption, case_label),
+            (short_caption, case_label),
+            ("文书", "初稿"),
+        ):
+            target = cls._unique_path(base, f"{folder}_{date_str}", folder=True)
+            filenames = [f"{prefix}_{title}.docx" for _, title in specs]
+            if all(
+                _path_units(os.path.join(directory, name)) <= _PREFERRED_PATH_UNITS
+                for name in filenames for directory in (staging, target)
+            ):
+                break
+        return target, filenames
 
     @staticmethod
     def _verify_docx(path):
@@ -98,37 +144,22 @@ class BatchExportManager:
         # An arbitration application is filed by the applicant against the
         # respondent; "诉" would misstate the proceeding.
         relation = "与" if arbitration_mode else "诉"
-        folder_name = f"{p_safe}{relation}{d_safe}_{date_str}"
         os.makedirs(base_path, exist_ok=True)
 
-        # Resolve a unique final directory up front; a numeric suffix is used
-        # only when a previous export already occupies the name.
-        target_dir = self._unique_path(base_path, folder_name)
-
-        prefix = f"{p_safe}{relation}{d_safe}{case_label}"
         if arbitration_mode:
             specs = [
-                (
-                    self.generator.export_arbitration_application,
-                    f"{prefix}_劳动仲裁申请书.docx",
-                ),
-                (self.generator.export_evidence_list, f"{prefix}_证据清单.docx"),
+                (self.generator.export_arbitration_application, "劳动仲裁申请书"),
+                (self.generator.export_evidence_list, "证据清单"),
             ]
         else:
             specs = [
-                (self.generator.export_complaint, f"{prefix}_民事起诉状.docx"),
-                (self.generator.export_evidence_list, f"{prefix}_证据清单.docx"),
-                (self.generator.export_address_form, f"{prefix}_送达地址确认书.docx"),
+                (self.generator.export_complaint, "民事起诉状"),
+                (self.generator.export_evidence_list, "证据清单"),
+                (self.generator.export_address_form, "送达地址确认书"),
             ]
             preservation = getattr(model, "preservation", None)
             if preservation is not None and bool(getattr(preservation, "enabled", False)):
-                specs.append(
-                    (
-                        self.generator.export_preservation_application,
-                        f"{prefix}_财产保全申请书.docx",
-                    )
-                )
-        filenames = [filename for _export_fn, filename in specs]
+                specs.append((self.generator.export_preservation_application, "财产保全申请书"))
 
         # Stage in a private directory on the destination filesystem so the
         # final publish is a single atomic rename, not three separate ones.
@@ -136,7 +167,10 @@ class BatchExportManager:
             prefix=".cfa_staging_", suffix=f"_{uuid.uuid4().hex[:8]}", dir=base_path
         )
         try:
-            for export_fn, filename in specs:
+            target_dir, filenames = self._output_names(
+                base_path, staging_dir, (p_safe, d_safe), relation, case_label, date_str, specs
+            )
+            for (export_fn, _), filename in zip(specs, filenames, strict=True):
                 path = os.path.join(staging_dir, filename)
                 export_fn(model, path)
                 self._verify_docx(path)

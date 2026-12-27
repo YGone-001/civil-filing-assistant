@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+from docx import Document
 
 from helpers import docx_all_text, make_wizard, prepare_case
 from models import document_ir
@@ -22,10 +23,14 @@ from utils.child_support_security import (
 )
 from utils.doc_generator import DocumentGenerator
 from utils.document_preview import (
+    build_address_html,
+    build_address_text,
     build_arbitration_html,
     build_arbitration_text,
     build_complaint_html,
     build_complaint_text,
+    build_evidence_html,
+    build_evidence_text,
     build_preservation_html,
     build_preservation_text,
 )
@@ -52,6 +57,75 @@ def test_document_ir_and_preview_import_without_docx_or_qt():
     )
     proc = subprocess.run([sys.executable, "-c", probe], check=True, capture_output=True, text=True)
     assert proc.returncode == 0
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_evidence_ir_matches_all_word_cells_and_escaped_previews(qapp, tmp_path, empty):
+    from models.base import EvidenceItem
+
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        model = build_case_model(wizard)
+        assert not model.evidences  # Suggestions alone are never documents.
+        if not empty:
+            model.evidences.extend([
+                EvidenceItem("虚构材料 <甲>", "目的 & 说明", "虚构备注"),
+                EvidenceItem("示例材料乙", "多行\n说明"),
+            ])
+        path = tmp_path / "evidence.docx"
+        ir = document_ir.build_evidence_document(model)
+        DocumentGenerator().export_evidence_list(model, path)
+        table = Document(path).tables[0]
+        assert tuple(tuple(cell.text for cell in row.cells) for row in table.rows) == (
+            ir.headers, *ir.rows
+        )
+        text, markup = build_evidence_text(model), build_evidence_html(model)
+        if empty:
+            assert ir.empty_note and ir.empty_note in text and ir.empty_note in markup
+            assert ir.empty_note in docx_all_text(path)
+        else:
+            assert not ir.empty_note
+            assert "<甲>" in text and "<甲>" not in markup and "&lt;甲&gt;" in markup
+            assert "目的 &amp; 说明" in markup and "多行<br/>说明" in markup
+            assert "虚构备注" in text and "虚构备注" in markup
+    finally:
+        wizard.deleteLater()
+
+
+def test_address_ir_matches_word_and_previews_for_representative_company_and_third_party(qapp, tmp_path):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "child_support")
+        wizard.party_page.add_party_ui(2)
+        wizard.party_page.third_party_widgets[0]["name"].setText("第三人（虚构）")
+        model = build_case_model(wizard)
+        model.party_manager.plaintiffs[0].address = ""
+        rep = model.statutory_representatives[0]
+        rep.address = "虚构地址 <代理人> & 测试"
+        rep.service_address_source = "party_confirmed"
+        defendant = model.party_manager.defendants[0]
+        defendant.is_company = True
+        defendant.credit_code = "虚构企业代码"
+        defendant.id_number = "不应写入的测试证件号"
+        path = tmp_path / "address.docx"
+        DocumentGenerator().export_address_form(model, path)
+        doc = Document(path)
+        ir = document_ir.build_address_document(model)
+        text = build_address_text(model)
+        markup = build_address_html(model)
+        assert len(doc.tables) == len(ir.blocks) == 3
+        for table, block in zip(doc.tables, ir.blocks, strict=True):
+            assert tuple(tuple(cell.text for cell in row.cells) for row in table.rows) == block.rows
+            for label, value in block.rows:
+                assert f"{label}：{value}" in text
+                assert html.escape(value) in markup
+            assert block.confirmation in text and block.confirmation in markup
+        assert "虚构企业代码" in text and "不应写入的测试证件号" not in text
+        assert "<代理人>" not in markup and "&lt;代理人&gt;" in markup
+        assert rep.address in text and "当事人确认" in text
+    finally:
+        wizard.deleteLater()
 
 
 def test_doc_generator_legacy_formatters_delegate_to_document_ir(qapp):

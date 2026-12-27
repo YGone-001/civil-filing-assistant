@@ -297,8 +297,10 @@ class LoanClaimPage(_TitledPage):
         repayment_buttons.addStretch(1)
         repayment_panel_layout.addLayout(repayment_buttons)
 
-        self.repayment_panel.setVisible(False)
-        amounts.addRow("还款明细*:", self.repayment_panel)
+        self._repayment_label = required_label("还款明细*:")
+        amounts.addFullRow(self._repayment_label, self.repayment_panel)
+        self._repayment_label.hide()
+        self.repayment_panel.hide()
 
         # --- 三、保证人信息（如有） -----------------------------------------
         guarantor = _section(root, "三、保证人信息（如有）")
@@ -833,7 +835,9 @@ class LoanClaimPage(_TitledPage):
 
     def _sync_all_hints(self):
         self._update_disbursement_panel_ui()
-        self.repayment_panel.setVisible(self.get_has_repayment() is True)
+        has_repayment = self.get_has_repayment() is True
+        self._repayment_label.setVisible(has_repayment)
+        self.repayment_panel.setVisible(has_repayment)
 
         disb_issue = self._disbursement_issue()
         rep_issue = self._repayment_issue()

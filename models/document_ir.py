@@ -2,7 +2,7 @@
 # Purpose: Layout-independent intermediate representation for pleadings shared by
 #          Word export and HTML/text preview.
 # Encoding: UTF-8
-"""Unified pleading intermediate representation (pure Python, no Qt, no python-docx)."""
+"""Shared document content for previews and Word (pure Python, no Qt or python-docx)."""
 
 from dataclasses import dataclass
 
@@ -16,6 +16,7 @@ from models.constants import (
     PRESERVATION_GUARANTEE_INSURANCE,
     PRESERVATION_GUARANTEE_OWN_PROPERTY,
     PRESERVATION_GUARANTEE_THIRD_PARTY,
+    SERVICE_ADDRESS_SOURCE_LABELS,
 )
 from models.preservation import PreservationApplication, resolve_target_defendants
 from models.rental import RentalCaseModel
@@ -405,9 +406,9 @@ def build_preservation_document(model):
     )
     all_defendants = list(model.party_manager.defendants)
     indices, err = resolve_target_defendants(model, config.target_defendant_indices)
-    target_defendants = (
-        [all_defendants[i] for i in indices] if not err and indices else all_defendants
-    )
+    if err:
+        raise ValueError(err)
+    target_defendants = [all_defendants[i] for i in indices]
     target_names = "、".join(
         (getattr(d, "name", "") or "").strip()
         for d in target_defendants
@@ -479,7 +480,133 @@ def build_preservation_document(model):
     )
 
 
+@dataclass(frozen=True)
+class EvidenceDocument:
+    title: str
+    headers: tuple[str, ...]
+    rows: tuple[tuple[str, ...], ...]
+    empty_note: str
+
+
+def build_evidence_document(model):
+    """Use only the confirmed rows already collected by the model builder."""
+    rows = tuple(
+        (str(index), str(item.name or ""), str(item.target or ""), str(getattr(item, "note", "") or ""))
+        for index, item in enumerate(getattr(model, "evidences", ()) or (), 1)
+    )
+    return EvidenceDocument(
+        title="证 据 清 单",
+        headers=("序号", "证据名称", "证明对象/目的", "备注"),
+        rows=rows,
+        empty_note="" if rows else "本清单暂无证据条目。可核对后在下表补充。",
+    )
+
+
+@dataclass(frozen=True)
+class AddressBlock:
+    rows: tuple[tuple[str, str], ...]
+    confirmation: str
+    date_label: str = "日期："
+
+
+@dataclass(frozen=True)
+class AddressDocument:
+    title: str
+    introduction: str
+    blocks: tuple[AddressBlock, ...]
+
+
+def build_address_document(model):
+    """Resolve service contacts and the source of each address once for both renderers."""
+    introduction = (
+        "为便于人民法院依法送达诉讼文书，当事人现确认以下送达地址信息真实、准确。"
+        "下列表格逐一列示向导中已填写的当事人；每一名当事人应分别确认自己的送达地址，"
+        "不能以其中一名当事人的地址代表其他当事人。送达地址来源栏区分当事人确认、"
+        "他人提供线索和未确认；他人提供线索不等于当事人确认。"
+    )
+    entries = []
+    rep_by_plaintiff = {}
+    for rep in getattr(model, "statutory_representatives", ()) or ():
+        if not (getattr(rep, "name", "") or "").strip():
+            continue
+        indices = getattr(rep, "plaintiff_indices", None) or (getattr(rep, "plaintiff_index", 0),)
+        for p_idx in indices:
+            rep_by_plaintiff[p_idx] = rep
+    for role, members in (
+        ("原告", model.party_manager.plaintiffs),
+        ("被告", model.party_manager.defendants),
+        ("第三人", getattr(model.party_manager, "third_parties", ())),
+    ):
+        for idx, party in enumerate(members, 1):
+            label = role if len(members) == 1 else f"{role}{idx}"
+            rep = rep_by_plaintiff.get(idx - 1) if role == "原告" else None
+            entries.append((label, party, rep))
+
+    labels = (
+        "当事人",
+        "姓名/名称",
+        "证件号码/统一社会信用代码",
+        "联系电话",
+        "送达地址",
+        "送达地址来源",
+        "备注",
+    )
+
+    if not entries:
+        entries = [("（未填写当事人）", None, None)]
+
+    blocks = []
+    for label, party, rep in entries:
+        note_text = "如地址、电话变更，应及时书面告知人民法院。"
+        confirm_text = "确认人（本人或有权代收人）："
+        if party is None:
+            name = id_number = phone = addr = ""
+            source_text = SERVICE_ADDRESS_SOURCE_LABELS["unconfirmed"]
+        else:
+            name = getattr(party, "name", "") or ""
+            if getattr(party, "is_company", False):
+                id_number = getattr(party, "credit_code", "") or ""
+            else:
+                id_number = getattr(party, "id_number", "") or ""
+            phone = getattr(party, "phone", "") or ""
+            addr = getattr(party, "address", "") or ""
+            source_key = getattr(party, "service_address_source", "unconfirmed")
+            if rep is not None:
+                rep_name = (getattr(rep, "name", "") or "").strip()
+                rep_rel = (getattr(rep, "relation", "") or "").strip()
+                if not phone and (getattr(rep, "phone", "") or "").strip():
+                    phone = (getattr(rep, "phone", "") or "").strip()
+                if not addr and (getattr(rep, "address", "") or "").strip():
+                    addr = (getattr(rep, "address", "") or "").strip()
+                    source_key = getattr(rep, "service_address_source", source_key)
+                rel_part = f"（{rep_rel}）" if rep_rel else ""
+                rep_indices = getattr(rep, "plaintiff_indices", None) or (getattr(rep, "plaintiff_index", 0),)
+                is_shared_multi = len(rep_indices) > 1 and len(model.party_manager.plaintiffs) > 1
+                rep_title = "共同法定代理人" if is_shared_multi else "法定代理人"
+                note_text = (
+                    f"未成年原告由{rep_title}{rep_name}{rel_part}代为接收并确认送达地址；"
+                    "如地址、电话变更，应及时书面告知人民法院。"
+                )
+                if is_shared_multi:
+                    confirm_text = f"确认人（各未成年原告之共同法定代理人{rep_name}代为确认）："
+                else:
+                    confirm_text = f"确认人（未成年原告之法定代理人{rep_name}代为确认）："
+            source_text = SERVICE_ADDRESS_SOURCE_LABELS.get(
+                source_key,
+                SERVICE_ADDRESS_SOURCE_LABELS["unconfirmed"],
+            )
+        values = (label, name, id_number, phone, addr, source_text, note_text)
+        blocks.append(AddressBlock(tuple(zip(labels, values, strict=True)), confirm_text))
+
+    return AddressDocument("送 达 地 址 确 认 书", introduction, tuple(blocks))
+
+
 __all__ = [
+    "AddressBlock",
+    "AddressDocument",
+    "EvidenceDocument",
+    "build_address_document",
+    "build_evidence_document",
     "PartyLine",
     "PleadingDocument",
     "birth_text",

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog
 
-from helpers import make_wizard
+from helpers import make_wizard, navigate_to_export, prepare_case
 from utils.preferences import (
     clear_preferred_output_dir,
     default_output_directory,
@@ -17,6 +17,72 @@ from utils.preferences import (
     resolve_initial_output_dir,
     save_preferred_output_dir,
 )
+
+
+def test_opening_moved_export_does_not_create_a_misleading_empty_directory(
+    qapp, tmp_path, dialog_recorder, monkeypatch,
+):
+    wizard, _ = make_wizard()
+    try:
+        page = wizard.export_page
+        missing = tmp_path / "moved-results"
+        page.last_export_dir = str(missing)
+        opened = []
+        monkeypatch.setattr(os, "startfile", opened.append, raising=False)
+        page.open_last_export_directory()
+        assert not missing.exists() and not opened
+        assert dialog_recorder[-1]["kind"] == "warning"
+        assert "移动" in dialog_recorder[-1]["args"][2]
+    finally:
+        wizard.deleteLater()
+
+
+def test_output_directory_creation_failure_explains_how_to_recover(qapp, tmp_path, dialog_recorder):
+    wizard, _ = make_wizard()
+    try:
+        blocked = tmp_path / "ordinary-file"
+        blocked.write_text("虚构", encoding="utf-8")
+        wizard.export_page.output_dir = str(blocked)
+        wizard.export_page.open_output_directory()
+        assert blocked.read_text(encoding="utf-8") == "虚构"
+        assert dialog_recorder[-1]["kind"] == "warning"
+        assert "权限" in dialog_recorder[-1]["args"][2]
+    finally:
+        wizard.deleteLater()
+
+
+def test_long_output_paths_wrap_without_altering_copyable_text_or_hiding_result(qapp):
+    from PySide6.QtGui import QTextCursor
+
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        navigate_to_export(wizard)
+        wizard.resize(wizard.minimumSize())
+        wizard.show()
+        page = wizard.export_page
+        path = "C:/虚构示例/" + "LongFolder" * 14 + "&A"
+        page.dir_label.setText(path)
+        page.show_export_result(path, ["虚构文书.docx"])
+        for _ in range(4):
+            qapp.processEvents()
+        assert page.workbench_splitter.widget(0).horizontalScrollBar().maximum() == 0
+        for text in (page.dir_label, page.result_label):
+            cursor = text.textCursor()
+            cursor.select(QTextCursor.SelectionType.Document)
+            assert path in cursor.selectedText()
+            assert text.isReadOnly() and text.accessibleName()
+            assert text.horizontalScrollBar().maximum() == 0
+            assert text.verticalScrollBar().maximum() == 0
+            assert text.document().size().height() <= text.viewport().height()
+        narrow_height = page.dir_label.height()
+        wizard.resize(1560, 900)
+        for _ in range(4):
+            qapp.processEvents()
+        assert page.dir_label.height() < narrow_height
+    finally:
+        wizard.hide()
+        wizard.deleteLater()
 
 
 def test_default_output_dir_without_preferences(qapp):

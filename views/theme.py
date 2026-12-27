@@ -593,7 +593,7 @@ QPushButton#{INLINE_LINK_BTN}:focus, QPushButton#{PARTY_COLLAPSE_BTN}:focus {{
 
 /* ---- Status labels (calm info/reminder vs sharp warning/error) ---- */
 QLabel#{INFO_LABEL}, QLabel#{REMINDER_LABEL}, QLabel#{WARNING_LABEL},
-QLabel#{ERROR_LABEL}, QLabel#{SUCCESS_LABEL} {{
+QLabel#{ERROR_LABEL}, QLabel#{SUCCESS_LABEL}, QTextEdit#{SUCCESS_LABEL} {{
     border-radius: {RADIUS_SM}px;
     padding: {SPACING_MD}px 14px;
 }}
@@ -626,7 +626,7 @@ QLabel#{ERROR_LABEL} {{
     border-left: 4px solid {COLOR_ERROR};
 }}
 
-QLabel#{SUCCESS_LABEL} {{
+QLabel#{SUCCESS_LABEL}, QTextEdit#{SUCCESS_LABEL} {{
     color: {COLOR_SUCCESS};
     background-color: {COLOR_SUCCESS_BG};
     border: 1px solid #BEE0CB;
@@ -644,7 +644,7 @@ QLabel#{HINT_LABEL} {{
 
 /* Reference content that already sits inside its own group box: readable
    secondary text without a second filled panel around it. */
-QLabel#{REFERENCE_LABEL} {{
+QLabel#{REFERENCE_LABEL}, QTextEdit#{REFERENCE_LABEL} {{
     color: {COLOR_TEXT_SECONDARY};
     background: transparent;
     border: none;
@@ -786,6 +786,19 @@ QWidget#{DOC_CARD} {{
     border-left: 3px solid {COLOR_PRIMARY};
     border-radius: {RADIUS_MD}px;
     padding: {SPACING_MD}px;
+}}
+
+QWidget#{DOC_CARD}[tabActive="false"] {{
+    border-left-color: {COLOR_BORDER};
+}}
+
+QWidget#{DOC_CARD}[tabActive="true"], QWidget#{DOC_CARD}[tabActive="false"]:hover {{
+    background-color: {COLOR_PRIMARY_SOFT};
+    border-color: {COLOR_PRIMARY};
+}}
+
+QWidget#{DOC_CARD}[tabActive]:focus {{
+    border: {FOCUS_BORDER_WIDTH}px solid {COLOR_FOCUS};
 }}
 
 QLabel#{DOC_CARD_ICON} {{
@@ -992,7 +1005,7 @@ QPushButton#{PREVIEW_TAB_BTN} {{
     background-color: {COLOR_SECONDARY_BG};
     border: 1px solid {COLOR_BORDER};
     border-radius: {RADIUS_SM}px;
-    padding: 5px 12px;
+    padding: 5px 8px;
     min-height: 18px;
     font-size: 13px;
     color: {COLOR_TEXT_SECONDARY};
@@ -1011,11 +1024,16 @@ QPushButton#{PREVIEW_TAB_BTN}[tabActive="true"] {{
     font-weight: 600;
 }}
 
+QPushButton#{PREVIEW_TAB_BTN}:focus {{
+    border: {FOCUS_BORDER_WIDTH}px solid {COLOR_FOCUS};
+    padding: 4px 7px;
+}}
+
 QTextBrowser#{PREVIEW_BROWSER} {{
     border: 1px solid {COLOR_BORDER};
     border-radius: {RADIUS_SM}px;
-    background-color: #E5E9EF;
-    padding: 0;
+    background-color: {COLOR_WHITE};
+    padding: 6px 12px;
 }}
 
 QSplitter::handle {{

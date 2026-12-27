@@ -40,7 +40,7 @@ class CaseSelectionPage(_TitledPage):
         "loan": "适用于个人之间或自然人向他人出借资金的借款纠纷。",
         "contract": "适用于动产买卖双方就货款、交付、验收与质量等发生的合同纠纷。",
         "property": "适用于业主与物业公司之间的物业费、服务合同纠纷。",
-        "labor": "适用于工资、加班费、补偿/赔偿金等劳动报酬追索（注意仲裁前置）。",
+        "labor": "追索工资、加班费、补偿金或赔偿金（注意仲裁前置）。",
         "divorce": "适用于离婚、子女抚养与财产分割等婚姻家庭纠纷。",
         "rental": "适用于出租人追租腾退，或承租人退押金、退预付租金及解约交房。",
         "child_support": "适用于离婚后1–5名未成年或高中在校成年子女追索、调增抚养费。",
@@ -111,7 +111,7 @@ class CaseSelectionPage(_TitledPage):
 
         # Hidden backing store for the wizard field: keeps original combo order
         # intact for index-based tests and registerField binding.
-        self.case_combo = QComboBox()
+        self.case_combo = QComboBox(self)
         self.case_combo.setAccessibleName("案由选择")
         self.case_combo.setAccessibleDescription("选择案件类型")
         self.case_combo.addItem("民间借贷纠纷", "loan")

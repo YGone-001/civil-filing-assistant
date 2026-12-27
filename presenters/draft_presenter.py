@@ -288,9 +288,14 @@ class DraftPresenter:
         """
         demo_mode = bool(getattr(self.wizard, "demo_mode", False))
         new_wizard = self._wizard_factory(demo_mode=demo_mode)
-        # A wizard only accepts setCurrentId() once it has started.
-        new_wizard.restart()
-        result = apply_draft(new_wizard, document)
+        try:
+            # A wizard only accepts setCurrentId() once it has started.
+            new_wizard.restart()
+            result = apply_draft(new_wizard, document)
+        except Exception:
+            # Never retain a partially populated hidden window on failure.
+            new_wizard.deleteLater()
+            raise
         return new_wizard, result
 
     def _swap_wizard(self, new_wizard):
@@ -307,6 +312,9 @@ class DraftPresenter:
         # The old session was explicitly replaced (the user already confirmed),
         # so retiring its window must not ask a second time.
         old_wizard.close_without_prompt()
+        # close() only hides a QWizard. Defer ownership cleanup until the
+        # originating button's signal has returned to the Qt event loop.
+        old_wizard.deleteLater()
 
     def _has_unsaved_session(self):
         """Return whether the current session holds state worth protecting.

@@ -49,6 +49,8 @@ def _base_a3_kwargs(**overrides):
         "receipt_date": "2026-12-01",
         "today": TODAY,
         "emp_join_date": "2022-03-01",
+        "job_title": "示例岗位",
+        "monthly_salary": "8000",
         "emp_term_date": "2026-11-15",
         "unpaid_months": "",
         "overtime_pay": "",
@@ -70,6 +72,61 @@ def test_a3_requires_at_least_one_substantive_claim_when_flag_set():
     blocked = evaluate_labor_eligibility(PROCEDURE_NON_FINAL_AWARD, **_base_a3_kwargs())
     assert not blocked.eligible
     assert "至少填写或勾选一项实质劳动争议请求" in blocked.reason
+
+
+def test_wage_period_guidance_and_finish_use_same_claim_state(qapp, tmp_path):
+    wizard, presenter = make_wizard()
+    try:
+        prepare_case(wizard, "labor")
+        wizard.export_page.output_dir = str(tmp_path)
+        page = wizard.labor_claim_page
+        page.overtime_pay.clear()
+        page.unpaid_months.clear()
+        assert not page.isComplete()
+        assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+        assert not list(tmp_path.rglob("*.docx"))
+        page.unpaid_months.setText("12月至2月")
+        assert "人工核对" in page.unpaid_period_hint.text()
+        assert "人工确认" in build_complaint_text(build_case_model(wizard))
+        page.unpaid_months.setText("2023年12月至2月")
+        assert "推断" in page.unpaid_period_hint.text()
+        page.unpaid_months.setText("2023年12月至2024年2月")
+        assert "3个月" in page.unpaid_period_hint.text()
+        assert page.isComplete()
+    finally:
+        wizard.deleteLater()
+
+
+@pytest.mark.parametrize("procedure", [PROCEDURE_NON_FINAL_AWARD, PROCEDURE_NOT_APPLIED])
+@pytest.mark.parametrize("field, value, expected", [
+    ("emp_join_date", "2024-02-31", "入职日期"),
+    ("emp_term_date", "2021-12-30", "早于入职日期"),
+    ("job_title", "　 ", "岗位"),
+    ("monthly_salary", "0", "月工资标准"),
+    ("monthly_salary", "1e6", "月工资标准"),
+    ("overtime_pay", "0.00", "加班费"),
+])
+def test_invalid_employment_data_blocks_page_and_finish(
+    qapp, tmp_path, dialog_recorder, procedure, field, value, expected,
+):
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "labor")
+    wizard.export_page.output_dir = str(tmp_path)
+    page = wizard.labor_claim_page
+    page.procedure_combo.setCurrentIndex(page.procedure_combo.findData(procedure))
+    if field == "overtime_pay":
+        page.unpaid_months.clear()
+    entry = getattr(page, field)
+    original = entry.text()
+    entry.setText(value)
+    assert not page.isComplete()
+    assert expected in page.employment_hint.text()
+    assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+    assert page.employment_hint.text() in dialog_recorder[-1]["args"][2]
+    assert not list(tmp_path.rglob("*.docx"))
+    entry.setText(original)
+    assert page.isComplete()
+    assert not page.employment_hint.text()
 
 
 def test_a3_allows_n_only_without_unpaid_months_and_validates_all_gates():

@@ -28,6 +28,19 @@ from views.theme import (
 from helpers import CASE_TYPES, fill_case_facts, make_wizard, prepare_case, select_case
 
 
+def test_capture_variants_include_real_states_and_narrow_native_previews(monkeypatch):
+    """A declared variant must never silently produce an empty review."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
+    import ui_capture
+    import ui_states
+
+    for variant in ui_capture.VARIANTS:
+        assert ui_states.select(variant), variant
+    native_min = set(ui_states.select("native-min"))
+    assert {"evidence-selection-confirmed", "export-evidence-preview", "export-address-preview"} <= native_min
+    assert native_min <= set(ui_states.select("native")) & set(ui_states.select("min"))
+
+
 def test_focus_ring_contract_is_defined_for_critical_inputs():
     """Keyboard focus must draw a 2px primary ring on inputs and buttons."""
     assert "QLineEdit:focus, QComboBox:focus, QTextEdit:focus, QPlainTextEdit:focus" in APP_STYLESHEET

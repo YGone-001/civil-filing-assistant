@@ -19,6 +19,7 @@ from helpers import (
     make_wizard,
     navigate_to_export,
     prepare_case,
+    select_case,
     verify_docx_package,
 )
 from models.calculations import CalculationError, MAX_MONETARY_OPERAND
@@ -572,6 +573,13 @@ def test_v19_export_page_and_preservation_dialog_responsive_layout(qapp):
             assert "5,000" in PRESERVATION_FEE_DISCLAIMER
             assert "520.00 元" in dialog.fee_hint_label.text()
             assert dialog.scroll_area.horizontalScrollBar().maximum() == 0
+            assert not dialog.manual_claim_checkbox.isVisible()
+            dialog.resize(447, 458)
+            for _ in range(3):
+                qapp.processEvents()
+            assert dialog.scroll_area.horizontalScrollBar().maximum() == 0
+            fee = dialog.fee_hint_label
+            assert fee.height() >= fee.heightForWidth(fee.width())
             saved = dialog.get_data()
             assert saved["enabled"] is True
             assert saved["amount"] == "50000"
@@ -605,4 +613,282 @@ def test_v19_trailing_punctuation_normalized_without_double_periods(qapp):
         assert "保全必要性与事实理由：存在转移财产风险。" in text
     finally:
         wizard.hide()
+        wizard.deleteLater()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_preservation_targets_follow_defendant_cards_through_delete_and_restore(qapp, enabled):
+    wizard, _ = make_wizard()
+    restored, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan", defendants=[
+            {"name": f"被告{tag}（虚构）"} for tag in "甲乙丙"
+        ])
+        wizard.export_page.set_preservation_data(
+            _valid_loan_preservation(enabled=enabled, target_defendant_indices=[1])
+        )
+        wizard.party_page.remove_party_ui(1, 0)
+        payload = capture_draft(wizard, "party")
+        assert payload["preservation"]["enabled"] is enabled
+        assert payload["preservation"]["target_defendant_indices"] == [0]
+        restored.restart()
+        apply_draft(restored, schema.validate_document(payload))
+        restored.export_page.preservation_checkbox.setChecked(True)
+        model = build_case_model(restored)
+        assert evaluate_preservation_eligibility(model).eligible
+        text = build_preservation_text(model)
+        assert "被告乙（虚构）" in text and "被告丙（虚构）" not in text
+    finally:
+        wizard.deleteLater()
+        restored.deleteLater()
+
+
+def test_preservation_switching_category_isolates_targets_and_drafts(qapp):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan", defendants=[
+            {"name": "被告甲（虚构）"}, {"name": "被告乙（虚构）"},
+        ])
+        page = wizard.export_page
+        page.set_preservation_data(_valid_loan_preservation(target_defendant_indices=[1]))
+        select_case(wizard, "contract")
+        assert not page.preservation_checkbox.isChecked()
+        assert page.has_preservation_input()
+        assert build_case_model(wizard).preservation.is_default_empty()
+        assert capture_draft(wizard, "party")["preservation"] == default_preservation_dict()
+
+        page.set_preservation_data(_valid_loan_preservation(
+            enabled=False, amount="2100", target_defendant_indices=[0],
+        ))
+        wizard.party_page.remove_party_ui(1, 0)
+        select_case(wizard, "loan")
+        assert page.preservation_checkbox.isChecked()
+        assert page.get_preservation_data() == _valid_loan_preservation(target_defendant_indices=[0])
+        select_case(wizard, "contract")
+        saved = capture_draft(wizard, "party")["preservation"]
+        assert saved["amount"] == "2100" and not saved["enabled"]
+        assert saved["target_defendant_indices"] == []
+    finally:
+        wizard.deleteLater()
+
+
+def test_unstructured_claims_do_not_automatically_qualify_for_preservation(qapp):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "rental")
+        page = wizard.rental_claim_page
+        page.set_rental_role(RENTAL_ROLE_LESSEE)
+        page.set_lessee_claims([LESSEE_CLAIM_DELIVERY])
+        page.extra_claims.setPlainText("请求被告一并交付钥匙（虚构）")
+        model = build_case_model(wizard)
+        result = evaluate_preservation_eligibility(model, _valid_loan_preservation())
+        assert not result.eligible
+        assert result.needs_monetary_confirmation
+        assert result.known_monetary_base is None
+    finally:
+        wizard.deleteLater()
+
+
+def test_divorce_support_payable_by_plaintiff_cannot_qualify_against_defendant(qapp):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "divorce")
+        page = wizard.divorce_claim_page
+        page.asset_description.clear()
+        page.custody_preference.setText("由被告抚养")
+        model = build_case_model(wizard)
+        assert "原告按月支付" in "".join(model.render_claims())
+        result = evaluate_preservation_eligibility(model, _valid_loan_preservation())
+        assert not result.eligible and not result.needs_monetary_confirmation
+        page.custody_preference.setText("由原告抚养")
+        assert evaluate_preservation_eligibility(build_case_model(wizard), _valid_loan_preservation()).eligible
+    finally:
+        wizard.deleteLater()
+
+
+def test_manual_monetary_claim_confirmation_is_explicit_and_valid_only_for_this_visit(
+    qapp, tmp_path, monkeypatch,
+):
+    wizard, presenter = make_wizard()
+    try:
+        prepare_case(wizard, "divorce")
+        claim = wizard.divorce_claim_page
+        claim.support_monthly.clear()
+        claim.asset_description.setText("虚构财产归被告，被告向原告支付折价款50000元")
+        navigate_to_export(wizard)
+        page = wizard.export_page
+        page.output_dir = str(tmp_path)
+        page.set_preservation_data(_valid_loan_preservation())
+        assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+        assert not list(tmp_path.rglob("*.docx"))
+
+        def confirm(dialog):
+            assert not dialog.manual_claim_checkbox.isHidden()
+            assert not dialog.manual_claim_checkbox.isChecked()
+            dialog.manual_claim_checkbox.click()
+            assert "已满足" in dialog.status_label.text()
+            return dialog.DialogCode.Accepted
+
+        monkeypatch.setattr(PreservationConfigDialog, "exec", confirm)
+        page.open_preservation_dialog()
+        assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
+        assert len(list(tmp_path.rglob("*.docx"))) == 4
+        saved = schema.validate_document(capture_draft(wizard, "export"))
+        assert saved.preservation == _valid_loan_preservation()
+        wizard.back()
+        assert not page.manual_claim_confirmed
+        assert not page.inline_preview.toPlainText()
+        assert page.get_preservation_data() == saved.preservation
+        wizard.next()
+        assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+        assert len(list(tmp_path.rglob("*.docx"))) == 4
+    finally:
+        wizard.deleteLater()
+
+
+@pytest.mark.parametrize("amount", ["1e3", "0.001", "1_000", "1.239"])
+def test_preservation_amount_rejects_unrepresentable_or_non_ui_text(qapp, amount):
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        result = evaluate_preservation_eligibility(
+            build_case_model(wizard), _valid_loan_preservation(amount=amount),
+        )
+        assert not result.eligible and "金额" in result.reason
+    finally:
+        wizard.deleteLater()
+
+
+def test_removing_selected_defendant_never_substitutes_surviving_or_new_party(qapp, tmp_path):
+    wizard, presenter = make_wizard()
+    try:
+        prepare_case(wizard, "loan", defendants=[
+            {"name": "目标甲（虚构）"}, {"name": "其他乙（虚构）"}
+        ])
+        page = wizard.export_page
+        page.output_dir = str(tmp_path)
+        page.set_preservation_data(_valid_loan_preservation())
+        wizard.party_page.defendant_widgets[0]["delete_btn"].click()
+        assert page.get_preservation_data()["target_defendant_indices"] == []
+        assert page.get_preservation_data()["amount"] == "50000"
+        model = build_case_model(wizard)
+        assert not evaluate_preservation_eligibility(model).eligible
+        assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+        assert not list(tmp_path.rglob("*.docx"))
+        with pytest.raises(ValueError, match="被保全人"):
+            build_preservation_text(model)
+        dialog = PreservationConfigDialog(wizard, page.get_preservation_data(), page)
+        assert not dialog.defendant_checkboxes[0].isChecked()
+        dialog.defendant_checkboxes[0].click()
+        assert dialog.get_data()["target_defendant_indices"] == [0]
+        wizard.party_page.add_party_ui(1)
+        wizard.party_page.defendant_widgets[-1]["name"].setText("新增丙（虚构）")
+        assert page.get_preservation_data()["target_defendant_indices"] == []
+    finally:
+        wizard.deleteLater()
+
+
+def test_preservation_long_company_name_is_complete_and_not_a_mnemonic(qapp):
+    wizard, _ = make_wizard()
+    name = "测试单位A&B（虚构）" + "VeryLongName" * 7
+    try:
+        prepare_case(wizard, "loan", defendants=[{"name": name, "is_company": True}])
+        dialog = PreservationConfigDialog(wizard, _valid_loan_preservation())
+        dialog.resize(447, 458)
+        dialog.show()
+        qapp.processEvents()
+        box = dialog.defendant_checkboxes[0]
+        assert box.accessibleName() == f"被申请人 1：{name}"
+        assert box.text().replace("\n", "").replace("&&", "&") == box.accessibleName()
+        assert box.shortcut().isEmpty()
+        assert dialog.scroll_area.horizontalScrollBar().maximum() == 0
+        assert dialog.get_data()["target_defendant_indices"] == [0]
+        box.click()
+        assert dialog.get_data()["target_defendant_indices"] == []
+    finally:
+        wizard.deleteLater()
+
+
+def test_preservation_clue_deletion_requires_consent_only_for_populated_rows(qapp, monkeypatch):
+    from PySide6.QtWidgets import QPushButton
+    from views import dialogs
+
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "loan")
+        config = _valid_loan_preservation()
+        dialog = PreservationConfigDialog(wizard, config)
+        attempts = []
+
+        def confirm(parent, title, text, **options):
+            attempts.append(options["positive"])
+            return len(attempts) == 2
+
+        monkeypatch.setattr(dialogs, "confirm", confirm)
+        empty = dialog.add_clue_row()
+        empty["widget"].findChild(QPushButton).click()
+        assert not attempts
+        remove = dialog._clue_row_widgets[0]["widget"].findChild(QPushButton)
+        remove.click()
+        assert dialog.get_data()["clues"] == config["clues"]
+        remove.click()
+        assert dialog.get_data()["clues"] == []
+        assert attempts == ["确认删除", "确认删除"]
+        assert "线索" in dialog.status_label.text()
+    finally:
+        wizard.deleteLater()
+
+
+def test_arbitration_route_can_uncheck_preservation_and_export_two_files(qapp, tmp_path):
+    wizard, presenter = make_wizard()
+    try:
+        prepare_case(wizard, "labor")
+        navigate_to_export(wizard)
+        page = wizard.export_page
+        page.output_dir = str(tmp_path)
+        page.set_preservation_data(_valid_loan_preservation(amount="5000"))
+        wizard.back()
+        wizard.back()
+        proc = wizard.labor_claim_page.procedure_combo
+        proc.setCurrentIndex(proc.findData(PROCEDURE_NOT_APPLIED))
+        wizard.next()
+        wizard.next()
+        assert wizard.currentId() == wizard.PAGE_EXPORT
+        assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+        page.preservation_checkbox.click()
+        assert not page.preservation_checkbox.isChecked()
+        assert not page.preservation_checkbox.isEnabled()
+        assert page.get_preservation_data()["amount"] == "5000"
+        assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
+        files = list(tmp_path.rglob("*.docx"))
+        assert len(files) == 2
+        assert any("劳动仲裁申请书" in f.name for f in files)
+        assert any("证据清单" in f.name for f in files)
+    finally:
+        wizard.deleteLater()
+
+
+def test_preservation_base_only_counts_active_labor_claims(qapp):
+    from models.constants import LABOR_TERM_ILLEGAL_2N, LABOR_TERM_SEVERANCE_N
+
+    wizard, _ = make_wizard()
+    try:
+        prepare_case(wizard, "labor")
+        model = build_case_model(wizard)
+        model.double_wage_amount = "12500"
+        model.severance_amount = "12000"
+        model.annual_leave_amount = "1100"
+        model.has_unpaid_annual_leave = False
+        config = _valid_loan_preservation(amount="30000")
+        result = evaluate_preservation_eligibility(model, config)
+        assert result.known_monetary_base == Decimal("27500")
+        assert not result.eligible
+        model.is_no_contract = True
+        model.has_unpaid_annual_leave = True
+        for term in (LABOR_TERM_SEVERANCE_N, LABOR_TERM_ILLEGAL_2N):
+            model.labor_termination_claim = term
+            result = evaluate_preservation_eligibility(model, config)
+            assert result.known_monetary_base == Decimal("53100")
+            assert result.eligible
+    finally:
         wizard.deleteLater()

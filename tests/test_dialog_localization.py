@@ -49,6 +49,7 @@ def test_confirmation_dialog_renders_action_specific_chinese_buttons():
     )
     yes = box.button(QMessageBox.StandardButton.Yes)
     no = box.button(QMessageBox.StandardButton.No)
+    assert box.textFormat() == Qt.TextFormat.PlainText
     assert yes.text() == "确认退出"
     assert no.text() == "取消"
     assert box.defaultButton() is no, "destructive confirms must default to 取消"
@@ -78,6 +79,7 @@ def test_notice_dialog_labels_the_acknowledgement_button_in_chinese():
         (dialogs.critical, QMessageBox.Icon.Critical),
     ):
         box = dialogs._notice_box(None, "标题", "正文", icon)
+        assert box.textFormat() == Qt.TextFormat.PlainText
         assert box.button(QMessageBox.StandardButton.Ok).text() == "确定"
         assert box.icon() == icon
 
@@ -171,6 +173,19 @@ def _last_question(recorder):
     questions = [c for c in recorder if c["kind"] == "question"]
     assert questions, "expected a recorded confirmation dialog"
     return questions[-1]
+
+
+def test_closed_notices_and_confirmations_are_released_while_parent_stays_open(qapp):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    wizard, _ = make_wizard()
+    try:
+        _REAL_INFORMATION(wizard, "测试提示", "虚构示例内容")
+        assert not _REAL_CONFIRM(wizard, "测试确认", "虚构示例内容", positive="确认删除")
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not wizard.findChildren(QMessageBox)
+    finally:
+        wizard.deleteLater()
 
 
 def test_exit_confirmation_offers_chinese_actions(qapp, dialog_recorder):

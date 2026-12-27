@@ -17,6 +17,8 @@ focus on the promises a user relies on:
 import os
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWizard
 
 from drafts import save_draft, schema, validate_document
@@ -416,6 +418,54 @@ def test_no_draft_is_written_without_user_action(qapp, tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 # Opening
 # --------------------------------------------------------------------------- #
+
+
+def test_repeated_draft_swaps_release_each_retired_window(qapp):
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan")
+    editor = DraftPresenter(wizard, presenter)
+    document = validate_document(capture_draft(wizard, "party"))
+    for _ in range(3):
+        retired = QSignalSpy(editor.wizard.destroyed)
+        hidden_fields = [
+            QSignalSpy(widget.destroyed) for widget in (
+                editor.wizard.case_selection_page.case_combo,
+                editor.wizard.rental_claim_page.lessee_claims_edit,
+                editor.wizard.contract_claim_page.buyer_claims_edit,
+                editor.wizard.child_support_claim_page.increase_grounds_edit,
+            )
+        ]
+        replacement, _ = editor._build_restored_wizard(document)
+        editor._swap_wizard(replacement)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert retired.count() == 1
+        assert all(field.count() == 1 for field in hidden_fields)
+        assert editor.wizard is presenter.view is replacement
+        assert replacement.isVisible()
+        assert replacement.loan_claim_page.principal.text() == document.fields["principal"]
+
+
+def test_restore_failure_disposes_only_the_candidate_window(qapp, monkeypatch):
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan")
+    wizard.show()
+    editor = DraftPresenter(wizard, presenter)
+    document = validate_document(capture_draft(wizard, "party"))
+    discarded = []
+
+    def fail_after_loading_some_data(candidate, _document):
+        discarded.append(QSignalSpy(candidate.destroyed))
+        candidate.loan_claim_page.principal.setText("123")
+        raise ValueError("虚构的还原异常")
+
+    monkeypatch.setattr("presenters.draft_presenter.apply_draft", fail_after_loading_some_data)
+    with pytest.raises(ValueError, match="虚构的还原异常"):
+        editor._build_restored_wizard(document)
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert discarded[0].count() == 1
+    assert editor.wizard is presenter.view is wizard
+    assert wizard.isVisible()
+    assert wizard.loan_claim_page.principal.text() == document.fields["principal"]
 
 
 def test_open_draft_restores_into_a_new_wizard(qapp, tmp_path, monkeypatch):

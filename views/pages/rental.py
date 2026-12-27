@@ -228,7 +228,8 @@ class RentalClaimPage(_TitledPage):
             claims_layout.addWidget(cb)
             self._lessee_claim_checks[code] = cb
 
-        self.lessee_claims_edit = QLineEdit()
+        self.lessee_claims_edit = QLineEdit(self)
+        self.lessee_claims_edit.setAccessibleName("承租人诉求选项")
         self.lessee_claims_edit.setVisible(False)
         self.lessee_claims_edit.textChanged.connect(self._on_lessee_claims_text_changed)
 
@@ -513,7 +514,7 @@ class RentalClaimPage(_TitledPage):
             self.delivery_date,
             self.court_name,
         ):
-            widget.textChanged.connect(lambda *_: self._refresh_conditional())
+            widget.textChanged.connect(self._refresh_conditional)
         for text_area in (
             self.defendant_obligations,
             self.deposit_deduction_note,

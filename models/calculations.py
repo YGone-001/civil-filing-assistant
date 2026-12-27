@@ -17,13 +17,16 @@ Compatibility: ``models.case_model`` re-exports ``CalculationError``,
 and ``parse_month_range`` so existing callers keep working unchanged.
 """
 
+import calendar
 import datetime
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 
-from models.validation import DateStatus, ValidationStatus, ValidationResult, parse_full_date
+from models.validation import (
+    SUPPORTED_YEAR_RANGE, DateStatus, ValidationStatus, ValidationResult, parse_full_date,
+)
 
 # Two-decimal money presentation (existing application convention).
 MONEY_QUANTUM = Decimal("0.01")
@@ -38,6 +41,8 @@ DAILY_RATE_5_PER_10K = Decimal("0.0005")
 # computational limit of the calculation contract (it keeps every intermediate
 # product exactly quantizable), not a legal cap on any claim.
 MAX_MONETARY_OPERAND = Decimal("999999999999.99")
+# Shared by Qt text validators and model checks for programmatic/draft input.
+DECIMAL_INPUT_TOKEN = r"[0-9]{1,12}(?:\.[0-9]{0,2})?"
 
 
 class CalculationError(ValueError):
@@ -149,8 +154,40 @@ def validate_rate_text(text, field="rate"):
 
 # --- Labor month ranges (distinct from full-date parsing) -------------------
 
-_MONTH_TOKEN = re.compile(r"(\d{4})?\s*[年/\-.]?\s*(\d{1,2})")
+_MONTH_TOKEN = re.compile(r"(\d{4})(?:年(\d{1,2})月?|[/.\-](\d{1,2})|(\d{2}))")
+_SHORT_END = re.compile(r"(\d{1,2})(?:月(?:(\d{1,2})日?)?)?")
 _RANGE_SEPARATOR = re.compile(r"[至到~—–～]|\s-\s")
+
+
+def _wage_period_endpoint(segment, start=None):
+    """Read a whole month or calendar date. Only the end may omit its year."""
+    token = re.sub(r"\s*([年月日])\s*", r"\1", segment.strip())
+    full_date = parse_full_date(token)
+    if full_date.status == DateStatus.VALID:
+        return full_date.value, True
+
+    month_match = _MONTH_TOKEN.fullmatch(token)
+    short_end = _SHORT_END.fullmatch(token) if start is not None else None
+    if month_match:
+        year = int(month_match[1])
+        month = int(month_match[2] or month_match[3] or month_match[4])
+        day = None
+    elif short_end:
+        month = int(short_end[1])
+        year = start.year + (month < start.month)
+        day = int(short_end[2]) if short_end[2] else None
+    else:
+        raise CalculationError("无法解析欠薪月份，请填写完整的起始年月和有效的截止年月")
+    if not SUPPORTED_YEAR_RANGE[0] <= year <= SUPPORTED_YEAR_RANGE[1]:
+        raise CalculationError("欠薪月份的年份超出支持范围")
+    try:
+        # Compare a month-only end using the last day of its month. This
+        # boundary is for counting only and is never written into the claim.
+        if day is None:
+            day = 1 if start is None else calendar.monthrange(year, month)[1]
+        return datetime.date(year, month, day), bool(short_end)
+    except ValueError as exc:
+        raise CalculationError("欠薪月份或日期无效") from exc
 
 
 def parse_month_range(text):
@@ -174,56 +211,16 @@ def parse_month_range(text):
     if not raw:
         raise CalculationError("未填写欠薪月份或时间段")
 
-    # Detect explicit day components (three numeric groups in one segment).
-    has_day = bool(re.search(r"\d{4}\s*[年/\-.]\s*\d{1,2}\s*[月/\-.]\s*\d{1,2}", raw))
-
-    normalised = raw
-    for ch in "年月日":
-        normalised = normalised.replace(ch, "-")
-    segments = [s for s in _RANGE_SEPARATOR.split(normalised) if s.strip()]
-    if not segments:
-        raise CalculationError(f"无法解析欠薪月份：{raw!r}")
-
-    def parse_segment(seg):
-        match = re.search(r"(\d{4})\D*(\d{1,2})", seg)
-        if match:
-            return int(match.group(1)), int(match.group(2))
-        match = re.search(r"(\d{1,2})", seg)
-        if match:
-            return None, int(match.group(1))
-        return None, None
-
-    start_year, start_month = parse_segment(segments[0])
-    if start_month is None or not (1 <= start_month <= 12):
-        raise CalculationError(f"无法解析起始月份：{raw!r}")
-
+    segments = _RANGE_SEPARATOR.split(raw)
+    if len(segments) > 2 or not all(part.strip() for part in segments):
+        raise CalculationError("请填写一个完整的欠薪月份或连续区间")
+    start, start_partial = _wage_period_endpoint(segments[0])
     if len(segments) == 1:
-        if has_day:
-            return 1, True
-        return 1, False
-
-    end_year, end_month = parse_segment(segments[1])
-    if end_month is None or not (1 <= end_month <= 12):
-        raise CalculationError(f"无法解析结束月份：{raw!r}")
-
-    partial = has_day
-    if end_year is None:
-        # The end month omits its year; assume the same year, rolling over when
-        # the end month precedes the start month. This is flagged as partial.
-        partial = True
-        end_year = start_year
-        if end_month < start_month:
-            end_year += 1
-
-    if start_year is None or not (1900 <= start_year <= 2100) or not (1900 <= end_year <= 2100):
-        raise CalculationError(f"年份超出合理范围：{raw!r}")
-
-    start_index = start_year * 12 + start_month
-    end_index = end_year * 12 + end_month
-    if end_index < start_index:
-        raise CalculationError(f"结束月份早于起始月份：{raw!r}")
-
-    return end_index - start_index + 1, partial
+        return 1, start_partial
+    end, end_partial = _wage_period_endpoint(segments[1], start)
+    if end < start:
+        raise CalculationError("欠薪截止日期早于起始日期")
+    return inclusive_month_count(start, end), start_partial or end_partial
 
 
 def validate_month_range_text(text, field="l_unpaid_months"):

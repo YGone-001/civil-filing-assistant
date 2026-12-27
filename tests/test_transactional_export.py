@@ -156,6 +156,45 @@ def test_existing_output_preserved_and_not_overwritten(tmp_path):
     assert len(list(tmp_path.rglob("*.docx"))) == 6
 
 
+def test_period_in_party_name_does_not_move_export_folder_counter(tmp_path):
+    original = tmp_path / "虚构甲.示例诉虚构乙.示例_20261227"
+    original.mkdir()
+    candidate = BatchExportManager._unique_path(str(tmp_path), original.name, folder=True)
+    assert candidate == str(original) + "_1"
+
+
+@pytest.mark.parametrize("unit", ["示例单位", "\U00020000"])
+def test_long_party_names_fit_staging_and_published_files_and_keep_full_text(tmp_path, unit):
+    from helpers import docx_all_text
+    from models.base import PartyInfo
+    from models.loan import LoanCaseModel
+    from utils.doc_generator import DocumentGenerator
+
+    model = LoanCaseModel()
+    model.has_repayment = False
+    model.principal_amount = "1000"
+    model.loan_date = "2024-01-01"
+    model.loan_reason = "虚构样本"
+    model.payment_method = "示例转账"
+    company = "示例企业（虚构）" + unit * (80 // len(unit))
+    plaintiff, defendant = company + "甲", company + "乙"
+    for kind, name in enumerate((plaintiff, defendant)):
+        model.party_manager.add_party(kind, PartyInfo(name=name, is_company=True))
+    model.court_name = "示例法院（虚构）"
+    manager = BatchExportManager(DocumentGenerator())
+    first_dir, first = manager.run_batch_export(model, tmp_path)
+    second_dir, second = manager.run_batch_export(model, tmp_path)
+    assert second_dir != first_dir
+    assert len(first) == len(second) == 3
+    for path in first + second:
+        _assert_valid_docx(path)
+        assert len(os.path.abspath(path).encode("utf-16-le")) // 2 <= 259
+    complaint = next(path for path in first if path.endswith("_民事起诉状.docx"))
+    text = docx_all_text(complaint)
+    assert plaintiff in text and defendant in text
+    _no_staging_left(tmp_path)
+
+
 def test_retry_after_failure_produces_complete_set(tmp_path):
     gen = _generator()
     calls = {"n": 0}

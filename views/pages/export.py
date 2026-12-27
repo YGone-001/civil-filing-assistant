@@ -6,10 +6,11 @@ optional litigation property preservation, read-only court fee reference,
 output directory, latest export result) paired with a live embedded A4-style
 document preview pane on the right (plus modal full-view fallback)."""
 
-import html as _html
+import math
 import os
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
+from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSplitter,
     QTextBrowser,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -65,6 +67,40 @@ from views.theme import (
     WARNING_LABEL,
 )
 from views.widgets import _repolish, content_column
+
+# An explicit None means this visit failed to read the case. Do not retry
+# individual panes independently and present conflicting snapshots.
+_NO_SNAPSHOT = object()
+
+
+class _WrappingOutputText(QTextEdit):
+    """Keep long file paths selectable and intact, including unbroken names."""
+
+    def __init__(self, name, style):
+        super().__init__()
+        self.setObjectName(style)
+        self.setAccessibleName(name)
+        self.setReadOnly(True)
+        self.setTabChangesFocus(True)
+        self.setAcceptRichText(False)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.document().setDocumentMargin(0)
+        self.document().documentLayout().documentSizeChanged.connect(self._fit_height)
+
+    def _fit_height(self, size):
+        # The surrounding pane owns the scrollbar. Add the actual style
+        # padding/borders so neither the last line nor the path gets clipped.
+        padding = self.height() - self.viewport().height()
+        self.setFixedHeight(math.ceil(size.height()) + padding)
+
+    def setText(self, text):
+        self.setPlainText(text)
+
+    def text(self):
+        return self.toPlainText()
 
 
 class _ClickableDocCard(QWidget):
@@ -166,7 +202,7 @@ class _PreviewDialog(QDialog):
         close_btn = QPushButton("关闭")
         close_btn.setObjectName(SECONDARY_BUTTON)
         close_btn.clicked.connect(self.accept)
-        layout.addWidget(close_btn)
+        layout.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
         # Cap the dialog to the available screen area so long previews stay
         # fully visible (including the close button) on small or high-DPI
@@ -242,10 +278,11 @@ class ExportPage(_TitledPage):
         )
         doc_outer.addWidget(self._preservation_card)
 
-        self._doc_cards[0][0].set_interactive(
-            True, "点击或按 Enter 在右侧切换预览", "预览民事起诉状"
-        )
-        self._doc_cards[0][0].clicked.connect(lambda: self._switch_preview_tab("main"))
+        for key, (card, _, title_label, _) in zip(("main", "evidence", "address"), self._doc_cards):
+            card.set_interactive(
+                True, "点击或按 Enter 在右侧切换预览", "预览" + title_label.text()
+            )
+            card.clicked.connect(lambda tab=key: self._switch_preview_tab(tab))
 
         self.evidence_hint = QLabel()
         self.evidence_hint.setObjectName(INFO_LABEL)
@@ -253,7 +290,7 @@ class ExportPage(_TitledPage):
         self.evidence_hint.setVisible(False)
         doc_outer.addWidget(self.evidence_hint)
 
-        doc_note = QLabel("以上文书均为辅助生成的可编辑初稿，请人工核对后再行使用。")
+        doc_note = QLabel("选择文书可预览。以上均为辅助生成的可编辑初稿，请人工核对。")
         doc_note.setObjectName(HINT_LABEL)
         doc_note.setWordWrap(True)
         doc_outer.addWidget(doc_note)
@@ -261,8 +298,11 @@ class ExportPage(_TitledPage):
         layout.addWidget(doc_group)
 
         # --- Optional 4th document: litigation property preservation -------
+        self._preservation_case = None
+        self._preservation_by_case = {}
         self._preservation_data = default_preservation_dict()
-        self.preservation_group = QGroupBox("可选第 4 文书：诉讼中《财产保全申请书》（默认关闭）")
+        self.manual_claim_confirmed = False
+        self.preservation_group = QGroupBox("可选第 4 文书（默认关闭）")
         pres_layout = QVBoxLayout()
         pres_layout.setSpacing(SPACING_SM + 2)
 
@@ -365,8 +405,8 @@ class ExportPage(_TitledPage):
         dir_group = QGroupBox("保存位置")
         dir_layout = QVBoxLayout()
         dir_layout.setSpacing(SPACING_SM + 2)
-        self.dir_label = QLabel(self.output_dir)
-        self.dir_label.setWordWrap(True)
+        self.dir_label = _WrappingOutputText("当前保存目录", REFERENCE_LABEL)
+        self.dir_label.setText(self.output_dir)
         dir_layout.addWidget(self.dir_label)
 
         dir_btn_row1 = QHBoxLayout()
@@ -400,12 +440,9 @@ class ExportPage(_TitledPage):
         layout.addWidget(dir_group)
 
         # --- Latest export result (hidden until a successful export) ------
-        self.result_group = QGroupBox("本次生成结果")
+        self.result_group = QGroupBox("最近一次成功生成的文件")
         result_layout = QVBoxLayout()
-        self.result_label = QLabel("")
-        self.result_label.setObjectName(SUCCESS_LABEL)
-        self.result_label.setWordWrap(True)
-        self.result_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.result_label = _WrappingOutputText("最近生成的文件名与保存位置", SUCCESS_LABEL)
         result_layout.addWidget(self.result_label)
 
         result_btn_layout = QHBoxLayout()
@@ -437,42 +474,43 @@ class ExportPage(_TitledPage):
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
 
-        self.preview_main_tab = QPushButton("民事起诉状")
-        self.preview_main_tab.setObjectName(PREVIEW_TAB_BTN)
-        self.preview_main_tab.setCheckable(True)
-        self.preview_main_tab.setProperty("tabActive", "true")
-        self.preview_main_tab.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.preview_main_tab.clicked.connect(lambda: self._switch_preview_tab("main"))
-        toolbar.addWidget(self.preview_main_tab)
-
-        self.preview_pres_tab = QPushButton("财产保全申请书")
-        self.preview_pres_tab.setObjectName(PREVIEW_TAB_BTN)
-        self.preview_pres_tab.setCheckable(True)
-        self.preview_pres_tab.setProperty("tabActive", "false")
-        self.preview_pres_tab.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.preview_pres_tab.setVisible(False)
-        self.preview_pres_tab.clicked.connect(lambda: self._switch_preview_tab("preservation"))
-        toolbar.addWidget(self.preview_pres_tab)
-        # Checkable + auto-exclusive makes the current preview tab an
-        # accessible checked state, not merely a colour difference.
-        self.preview_main_tab.setAutoExclusive(True)
-        self.preview_pres_tab.setAutoExclusive(True)
+        self._preview_tabs = {}
+        for key, caption, title in (
+            ("main", "起诉状", "民事起诉状"),
+            ("evidence", "证据清单", "证据清单"),
+            ("address", "送达地址", "送达地址确认书"),
+            ("preservation", "财产保全", "财产保全申请书"),
+        ):
+            tab = QPushButton(caption)
+            tab.setObjectName(PREVIEW_TAB_BTN)
+            tab.setCheckable(True)
+            tab.setAutoExclusive(True)
+            tab.setAccessibleName(title)
+            tab.setProperty("tabActive", "true" if key == "main" else "false")
+            tab.setCursor(Qt.CursorShape.PointingHandCursor)
+            tab.clicked.connect(lambda _checked=False, name=key: self._switch_preview_tab(name))
+            toolbar.addWidget(tab)
+            self._preview_tabs[key] = tab
+        self.preview_main_tab = self._preview_tabs["main"]
+        self.preview_pres_tab = self._preview_tabs["preservation"]
+        self.preview_pres_tab.hide()
         self.preview_main_tab.setChecked(True)
-
         toolbar.addStretch(1)
+        preview_layout.addLayout(toolbar)
+
+        detail_row = QHBoxLayout()
+        self.intro_label = QLabel()
+        self.intro_label.setObjectName(HINT_LABEL)
+        self.intro_label.setWordWrap(True)
+        detail_row.addWidget(self.intro_label, 1)
 
         self.preview_btn = QPushButton("预览起诉状")
         self.preview_btn.setObjectName(SECONDARY_BUTTON)
         self.preview_btn.setAccessibleName("预览起诉状")
         self.preview_btn.setToolTip("在独立窗口中放大查看完整文书预览")
         self.preview_btn.clicked.connect(self.show_preview)
-        toolbar.addWidget(self.preview_btn)
-        preview_layout.addLayout(toolbar)
-
-        self.intro_label = QLabel("信息收集完毕，可在右侧核对文书初稿后再生成 Word 文件。")
-        self.intro_label.setObjectName(HINT_LABEL)
-        self.intro_label.setWordWrap(True)
-        preview_layout.addWidget(self.intro_label)
+        detail_row.addWidget(self.preview_btn)
+        preview_layout.addLayout(detail_row)
 
         self.inline_preview = QTextBrowser()
         self.inline_preview.setObjectName(PREVIEW_BROWSER)
@@ -555,22 +593,15 @@ class ExportPage(_TitledPage):
         self._doc_cards[0][0].setAccessibleName(
             "预览劳动仲裁申请书" if arbitration_mode else "预览民事起诉状"
         )
-        if arbitration_mode:
-            self.intro_label.setText(
-                "信息收集完毕，可在右侧核对劳动仲裁申请书初稿后再生成 Word 文件。"
-            )
-            self.preview_main_tab.setText("劳动仲裁申请书")
-            self.preview_btn.setText("预览仲裁申请书")
-            self.preview_btn.setAccessibleName("预览劳动仲裁申请书")
-        else:
-            self.intro_label.setText(
-                "信息收集完毕，可在右侧核对民事起诉状初稿后再生成 Word 文件。"
-            )
-            self.preview_main_tab.setText("民事起诉状")
-            self.preview_btn.setText("预览起诉状")
-            self.preview_btn.setAccessibleName("预览起诉状")
+        self.preview_main_tab.setText("仲裁申请书" if arbitration_mode else "起诉状")
+        self.preview_main_tab.setAccessibleName(specs[1])
+        self._preview_tabs["address"].setVisible(not arbitration_mode)
+        if arbitration_mode and self._active_preview_tab == "address":
+            self._active_preview_tab = "main"
 
     def initializePage(self):
+        # The complaint text may have changed since the previous visit.
+        self.manual_claim_confirmed = False
         arbitration_mode = self._arbitration_mode()
         self._configure_document_cards(arbitration_mode)
         wizard = self.wizard()
@@ -581,15 +612,55 @@ class ExportPage(_TitledPage):
             if arbitration_mode and wizard.party_page.third_party_widgets:
                 messages.append("已填写的第三人信息会保留在草稿中，仅用于民事文书。")
         _set_status(self.evidence_hint, "\n".join(messages))
-        self.refresh_court_fee_hint()
-        # refresh_preservation_ui() ends by calling refresh_inline_preview() in
-        # every branch, so building the preview again here would do the same
-        # work twice on every entry to the export page.
-        self.refresh_preservation_ui()
+        # One short-lived snapshot feeds the fee hint, gate and preview. Do
+        # not keep it across navigation, edits, or a later export.
+        model = self._preview_model()
+        self.refresh_court_fee_hint(model)
+        self.refresh_preservation_ui(model)
+
+    def cleanupPage(self):
+        """End this review without resetting editable fields on Back."""
+        self.manual_claim_confirmed = False
+        self.inline_preview.clear()
+        self._last_preview_text = self._last_preview_html = ""
+
+    def _preview_model(self):
+        from presenters.model_builder import build_case_model
+
+        try:
+            return build_case_model(self.wizard())
+        except Exception:
+            return None
 
     def _on_preservation_toggled(self, checked):
         self._preservation_data["enabled"] = bool(checked)
+        self.manual_claim_confirmed = False
         self.refresh_preservation_ui()
+
+    def select_case_type(self, case_type):
+        """Keep inactive case settings in this window only, never in another draft."""
+        if self._preservation_case == case_type:
+            return
+        self.cleanupPage()
+        self._preservation_case = case_type
+        self._preservation_data = self._preservation_by_case.setdefault(
+            case_type, default_preservation_dict()
+        )
+        with QSignalBlocker(self.preservation_checkbox):
+            self.preservation_checkbox.setChecked(self._preservation_data["enabled"])
+        self._active_preview_tab = "main"
+        self.result_group.hide()
+        self.result_label.clear()
+        self.last_export_dir = None
+
+    def on_defendant_removed(self, removed_index):
+        """Keep the v19 positional selection attached to surviving cards, even when off."""
+        # Party cards are shared by all case types, including inactive ones.
+        for data in self._preservation_by_case.values():
+            data["target_defendant_indices"] = [
+                idx - 1 if idx > removed_index else idx
+                for idx in data["target_defendant_indices"] if idx != removed_index
+            ]
 
     def get_preservation_data(self) -> dict:
         """Return a clean copy of the preservation config bounded by current defendants."""
@@ -597,39 +668,36 @@ class ExportPage(_TitledPage):
         data["enabled"] = bool(self.preservation_checkbox.isChecked())
         wizard = self.wizard()
         if wizard is not None and hasattr(wizard, "party_page"):
-            def_count = len(wizard.party_page.get_party_data().get("defendants", []))
+            def_count = len(wizard.party_page.defendant_widgets)
             data["target_defendant_indices"] = [
                 idx for idx in data["target_defendant_indices"] if 0 <= idx < def_count
             ]
         return data
 
-    def set_preservation_data(self, data):
-        """Restore preservation config from a draft without triggering dialogs."""
+    def set_preservation_data(self, data, *, manual_claim_confirmed=False):
+        """Use a saved configuration. Only the live dialog can confirm free text."""
         normalized = PreservationApplication.from_dict(data).to_dict()
-        self._preservation_data = normalized
-        was_blocked = self.preservation_checkbox.blockSignals(True)
-        try:
-            self.preservation_checkbox.setChecked(bool(normalized["enabled"]))
-        finally:
-            self.preservation_checkbox.blockSignals(was_blocked)
+        self.manual_claim_confirmed = manual_claim_confirmed
+        self._preservation_data.update(normalized)
+        with QSignalBlocker(self.preservation_checkbox):
+            self.preservation_checkbox.setChecked(normalized["enabled"])
         self.refresh_preservation_ui()
 
     def has_preservation_input(self) -> bool:
         """True when the user toggled or entered any preservation configuration."""
-        return not PreservationApplication.from_dict(self.get_preservation_data()).is_default_empty()
+        return any(data != default_preservation_dict() for data in self._preservation_by_case.values())
 
-    def refresh_preservation_ui(self):
+    def refresh_preservation_ui(self, model=_NO_SNAPSHOT):
         """Synchronize preservation card, action buttons, preview tabs and live gate status."""
         arbitration_mode = self._arbitration_mode()
         enabled = bool(self.preservation_checkbox.isChecked())
-        self.preservation_checkbox.setEnabled(not arbitration_mode)
-        self.preservation_config_btn.setVisible(enabled)
-        self.preservation_preview_btn.setVisible(enabled)
-        self.preservation_config_btn.setEnabled(enabled and not arbitration_mode)
-        self.preservation_preview_btn.setEnabled(enabled and not arbitration_mode)
-        self._preservation_card.setVisible(enabled and not arbitration_mode)
-
+        # A prior civil selection (including a restored draft) must be removable.
+        # Once unchecked the arbitration route cannot turn it back on.
+        self.preservation_checkbox.setEnabled(not arbitration_mode or enabled)
         show_pres_tab = enabled and not arbitration_mode
+        self.preservation_config_btn.setVisible(show_pres_tab)
+        self.preservation_preview_btn.setVisible(show_pres_tab)
+        self._preservation_card.setVisible(show_pres_tab)
         self.preview_pres_tab.setVisible(show_pres_tab)
         if not show_pres_tab and self._active_preview_tab == "preservation":
             self._active_preview_tab = "main"
@@ -644,28 +712,24 @@ class ExportPage(_TitledPage):
                 )
             else:
                 _set_status(self.preservation_status_label, "")
-            self.refresh_inline_preview()
+            self.refresh_inline_preview(model)
             return
 
         if not enabled:
             _set_status(self.preservation_status_label, "")
-            self.refresh_inline_preview()
+            self.refresh_inline_preview(model)
             return
 
-        wizard = self.wizard()
-        if wizard is None:
-            return
+        if model is _NO_SNAPSHOT:
+            model = self._preview_model()
         try:
-            from presenters.model_builder import build_case_model
-
-            model = build_case_model(wizard)
-            elig = evaluate_preservation_eligibility(model, self.get_preservation_data())
+            elig = evaluate_preservation_eligibility(model) if model is not None else None
         except Exception:
-            self._set_preservation_status(INFO_LABEL, "请点击“配置保全信息…”完善保全申请要素。")
-            self.refresh_inline_preview()
-            return
+            elig = None
 
-        if not elig.eligible:
+        if elig is None:
+            self._set_preservation_status(ERROR_LABEL, "暂时无法核对保全信息，请返回检查填写内容后重试。")
+        elif not elig.eligible:
             self._set_preservation_status(
                 ERROR_LABEL, f"待完善后方可导出保全申请书：{elig.reason}"
             )
@@ -679,7 +743,7 @@ class ExportPage(_TitledPage):
                 SUCCESS_LABEL,
                 f"已配置诉讼中财产保全（请求金额：{data['amount']} 元），导出时将同步生成第 4 份文书。",
             )
-        self.refresh_inline_preview()
+        self.refresh_inline_preview(model)
 
     def _set_preservation_status(self, object_name, text):
         if self.preservation_status_label.objectName() != object_name:
@@ -688,61 +752,85 @@ class ExportPage(_TitledPage):
         _set_status(self.preservation_status_label, text)
 
     def _switch_preview_tab(self, tab_name):
-        if tab_name not in ("main", "preservation"):
+        if tab_name not in self._preview_tabs:
+            return
+        if self._arbitration_mode() and tab_name in ("address", "preservation"):
             return
         self._active_preview_tab = tab_name
         self._sync_preview_tab_styles()
         self.refresh_inline_preview()
 
     def _sync_preview_tab_styles(self):
-        for btn, active in (
-            (self.preview_main_tab, self._active_preview_tab == "main"),
-            (self.preview_pres_tab, self._active_preview_tab == "preservation"),
-        ):
-            prop = "true" if active else "false"
-            if btn.property("tabActive") != prop:
-                btn.setProperty("tabActive", prop)
-                _repolish(btn)
-            if btn.isChecked() != active:
-                btn.setChecked(active)
+        active = self._active_preview_tab
+        cards = [entry[0] for entry in self._doc_cards] + [self._preservation_card]
+        for (key, btn), card in zip(self._preview_tabs.items(), cards, strict=True):
+            prop = "true" if key == active else "false"
+            for widget in (btn, card):
+                if widget.property("tabActive") != prop:
+                    widget.setProperty("tabActive", prop)
+                    _repolish(widget)
+            if key == active:
+                btn.setChecked(True)
 
-    def refresh_inline_preview(self):
-        """Render the embedded A4 preview safely without raising."""
-        wizard = self.wizard()
-        if wizard is None:
+        arbitration = self._arbitration_mode()
+        title = self._preview_tabs[active].accessibleName()
+        if active == "main":
+            self.preview_btn.setText("预览仲裁申请书" if arbitration else "预览起诉状")
+            self.preview_btn.setAccessibleName("预览劳动仲裁申请书" if arbitration else "预览起诉状")
+        else:
+            self.preview_btn.setText("预览" + title)
+            self.preview_btn.setAccessibleName("预览" + title)
+        self.intro_label.setText({
+            "main": "核对当事人、仲裁请求与理由" if arbitration else "核对当事人、诉讼请求与理由",
+            "evidence": "仅列出已确认的证据，顺序与证据页一致",
+            "address": "逐一核对地址、联系方式和地址来源",
+            "preservation": "核对被申请人、保全金额和财产线索",
+        }[active])
+
+    def _preview_renderers(self, tab):
+        """Use the same document route for inline and enlarged previews."""
+        from utils import document_preview as preview
+
+        if tab == "evidence":
+            return "证据清单", preview.build_evidence_text, preview.build_evidence_html
+        if tab == "address":
+            return "送达地址确认书", preview.build_address_text, preview.build_address_html
+        if tab == "preservation":
+            return "财产保全申请书", preview.build_preservation_text, preview.build_preservation_html
+        if self._arbitration_mode():
+            return "劳动仲裁申请书", preview.build_arbitration_text, preview.build_arbitration_html
+        return "民事起诉状", preview.build_complaint_text, preview.build_complaint_html
+
+    def _preview_issue(self, tab, model):
+        if self._arbitration_mode() and tab in ("address", "preservation"):
+            return "当前阶段仅生成劳动仲裁申请书和证据清单。"
+        if tab == "preservation":
+            if not model.preservation.enabled:
+                return "请先勾选并配置财产保全申请书。"
+            eligibility = evaluate_preservation_eligibility(model)
+            if not eligibility.eligible:
+                return eligibility.reason
+        return ""
+
+    def refresh_inline_preview(self, model=_NO_SNAPSHOT):
+        """Render a fresh snapshot without retaining a second copy of case data."""
+        if self.wizard() is None:
+            return
+        if model is _NO_SNAPSHOT:
+            model = self._preview_model()
+        if model is None:
+            self.inline_preview.setPlainText("暂无法读取案情，请返回核对案情和当事人信息后重试。")
             return
         try:
-            from presenters.model_builder import build_case_model
-
-            model = build_case_model(wizard)
-            if self._active_preview_tab == "preservation":
-                elig = evaluate_preservation_eligibility(model, self.get_preservation_data())
-                if not elig.eligible:
-                    msg = _html.escape(elig.reason or "请先点击“配置保全信息…”完善要素。")
-                    self.inline_preview.setHtml(
-                        f"<div style='padding:24px;color:#4B5563;font-size:13px;'>"
-                        f"<b>财产保全申请书预览暂不可用</b><p>{msg}</p></div>"
-                    )
-                    return
-                from utils.document_preview import build_preservation_html
-
-                self.inline_preview.setHtml(build_preservation_html(model))
+            tab = self._active_preview_tab
+            title, _, render_html = self._preview_renderers(tab)
+            issue = self._preview_issue(tab, model)
+            if issue:
+                self.inline_preview.setPlainText(f"{title}预览暂不可用\n\n{issue}")
                 return
-
-            if self._arbitration_mode():
-                from utils.document_preview import build_arbitration_html
-
-                self.inline_preview.setHtml(build_arbitration_html(model))
-            else:
-                from utils.document_preview import build_complaint_html
-
-                self.inline_preview.setHtml(build_complaint_html(model))
-        except Exception as exc:
-            err = _html.escape(str(exc))
-            self.inline_preview.setHtml(
-                f"<div style='padding:24px;color:#4B5563;font-size:13px;'>"
-                f"<b>暂无法生成实时预览</b><p>{err}</p></div>"
-            )
+            self.inline_preview.setHtml(render_html(model))
+        except Exception:
+            self.inline_preview.setPlainText("暂无法生成实时预览，请返回核对案情和当事人信息后重试。")
 
     def open_preservation_dialog(self):
         """Open the structured preservation configuration modal."""
@@ -750,47 +838,15 @@ class ExportPage(_TitledPage):
 
         dialog = PreservationConfigDialog(self.wizard(), self.get_preservation_data(), self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self._preservation_data = dialog.get_data()
-            was_blocked = self.preservation_checkbox.blockSignals(True)
-            try:
-                self.preservation_checkbox.setChecked(True)
-            finally:
-                self.preservation_checkbox.blockSignals(was_blocked)
-            self.refresh_preservation_ui()
+            self.set_preservation_data(
+                dialog.get_data(), manual_claim_confirmed=dialog.manual_claim_checkbox.isChecked()
+            )
         dialog.deleteLater()
 
     def show_preservation_preview(self):
-        """Show the read-only preview of the optional property preservation application."""
-        from views import dialogs
+        self._show_full_preview("preservation")
 
-        wizard = self.wizard()
-        if wizard is None:
-            return
-        try:
-            from presenters.model_builder import build_case_model
-            from utils.document_preview import (
-                build_preservation_html,
-                build_preservation_text,
-            )
-
-            model = build_case_model(wizard)
-            elig = evaluate_preservation_eligibility(model)
-            if not elig.eligible:
-                dialogs.warning(self, "财产保全预览不可用", elig.reason)
-                return
-            preview_text = build_preservation_text(model)
-            preview_html = build_preservation_html(model)
-        except Exception as exc:
-            dialogs.warning(self, "预览不可用", f"暂时无法生成《财产保全申请书》预览：\n{exc}")
-            return
-
-        self._last_preservation_preview_text = preview_text
-        self._last_preservation_preview_html = preview_html
-        dialog = _PreviewDialog("财产保全申请书预览", preview_text, self, html=preview_html)
-        dialog.exec()
-        dialog.deleteLater()
-
-    def refresh_court_fee_hint(self):
+    def refresh_court_fee_hint(self, model=_NO_SNAPSHOT):
         """Recompute the read-only court fee reference from the active wizard."""
         self.court_fee_custom_input.clear()
         self.court_fee_custom_result.clear()
@@ -800,10 +856,10 @@ class ExportPage(_TitledPage):
         hint = None
         if wizard is not None:
             try:
-                from presenters.model_builder import build_case_model
-
-                model = build_case_model(wizard)
-                hint = build_court_fee_hint(model)
+                if model is _NO_SNAPSHOT:
+                    model = self._preview_model()
+                if model is not None:
+                    hint = build_court_fee_hint(model)
             except Exception:
                 hint = None
 
@@ -877,78 +933,69 @@ class ExportPage(_TitledPage):
             "如需修改，可返回前面的步骤调整后再次生成；新结果另存为新文件夹，不覆盖本次文件。"
         )
         self.result_group.setVisible(True)
+        # Let Qt recalculate the scroll range after the result becomes visible.
+        QTimer.singleShot(0, self, self._reveal_export_result)
+
+    def _reveal_export_result(self):
+        if self.result_group.isVisible():
+            self.workbench_splitter.widget(0).ensureWidgetVisible(self.open_result_btn)
 
     def open_last_export_directory(self):
         """Open the folder of the latest successful export."""
         if self.last_export_dir:
-            self._open_folder(self.last_export_dir)
+            self._open_folder(self.last_export_dir, create=False)
 
     def open_output_directory(self):
         """Open the configured output directory in the system file explorer."""
-        self._open_folder(self.output_dir)
+        self._open_folder(self.output_dir, create=True)
 
-    @staticmethod
-    def _open_folder(path):
-        if not os.path.isdir(path):
-            try:
-                os.makedirs(path, exist_ok=True)
-            except OSError:
-                pass
+    def _open_folder(self, path, *, create):
+        from views import dialogs
+
         try:
+            if create:
+                os.makedirs(path, exist_ok=True)
+            elif not os.path.isdir(path):
+                dialogs.warning(self, "找不到生成结果", "文件夹可能已移动、删除或暂时无法访问，请核对上次生成的位置。")
+                return
             if os.name == "nt":
                 os.startfile(path)  # type: ignore[attr-defined]
             else:
                 import subprocess
                 subprocess.Popen(["xdg-open", path])
-        except Exception:
-            pass
+        except (OSError, ValueError):
+            dialogs.warning(self, "无法打开文件夹", "请检查文件夹位置和访问权限，或在资源管理器中打开该路径。")
 
     # ------------------------------------------------------------------ #
     # Preview
     # ------------------------------------------------------------------ #
 
     def show_preview(self):
-        """Show the complete complaint in a document-style preview dialog."""
+        """Enlarge the document the user is currently reviewing."""
+        self._show_full_preview(self._active_preview_tab)
+
+    def _show_full_preview(self, tab):
+        from presenters.model_builder import build_case_model
         from views import dialogs
-        from views.widgets import CASE_TYPE_LABELS
 
         wizard = self.wizard()
-        case_type = wizard.field("case_type")
-        label = (
-            CASE_TYPE_LABELS.get(case_type, "未知案由")
-            if isinstance(case_type, str) else "未知案由"
-        )
-
-        arbitration_mode = self._arbitration_mode()
+        if wizard is None:
+            return
         try:
-            from presenters.model_builder import build_case_model
-
             model = build_case_model(wizard)
-            if arbitration_mode:
-                from utils.document_preview import (
-                    build_arbitration_html,
-                    build_arbitration_text,
-                )
-
-                preview_text = build_arbitration_text(model)
-                preview_html = build_arbitration_html(model)
-            else:
-                from utils.document_preview import (
-                    build_complaint_html,
-                    build_complaint_text,
-                )
-
-                preview_text = build_complaint_text(model)
-                preview_html = build_complaint_html(model)
-        except Exception as exc:  # a preview failure must never crash the wizard
-            dialogs.warning(self, "预览不可用", f"暂时无法生成“{label}”预览：\n{exc}")
+            title, render_text, render_html = self._preview_renderers(tab)
+            issue = self._preview_issue(tab, model)
+            if issue:
+                dialogs.warning(self, "预览不可用", issue)
+                return
+            preview_text = render_text(model)
+            preview_html = render_html(model)
+        except Exception:
+            dialogs.warning(self, "预览不可用", "暂时无法生成预览，请核对当前案由和填写内容。")
             return
 
-        # Stash the text so tests can inspect it without a modal dialog.
         self._last_preview_text = preview_text
         self._last_preview_html = preview_html
-
-        dialog_title = "劳动仲裁申请书预览" if arbitration_mode else "民事起诉状预览"
-        dialog = _PreviewDialog(dialog_title, preview_text, self, html=preview_html)
+        dialog = _PreviewDialog(f"{title}预览", preview_text, self, html=preview_html)
         dialog.exec()
         dialog.deleteLater()

@@ -25,6 +25,7 @@ No global Qt translation is installed, no dialog styling system is introduced,
 and no data persistence or document-generation logic runs here.
 """
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 #: The safe negative action every destructive confirmation offers.
@@ -49,8 +50,11 @@ def confirm(parent, title, text, *, positive, negative=CANCEL, destructive=True,
     """
     box = _confirmation_box(parent, title, text, positive=positive, negative=negative,
                             destructive=destructive, informative=informative)
-    box.exec()
-    return box.standardButton(box.clickedButton()) == QMessageBox.StandardButton.Yes
+    try:
+        box.exec()
+        return box.standardButton(box.clickedButton()) == QMessageBox.StandardButton.Yes
+    finally:
+        box.deleteLater()
 
 
 def _confirmation_box(parent, title, text, *, positive, negative=CANCEL,
@@ -62,6 +66,7 @@ def _confirmation_box(parent, title, text, *, positive, negative=CANCEL,
     """
     box = QMessageBox(parent)
     box.setWindowTitle(title)
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setText(text)
     if informative:
         box.setInformativeText(informative)
@@ -86,6 +91,7 @@ def _notice_box(parent, title, text, icon):
     """Build a configured (not yet executed) 确定-labelled notice box."""
     box = QMessageBox(parent)
     box.setWindowTitle(title)
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setText(text)
     box.setIcon(icon)
     box.setStandardButtons(QMessageBox.StandardButton.Ok)
@@ -95,7 +101,11 @@ def _notice_box(parent, title, text, icon):
 
 def _notice(parent, title, text, icon):
     """Show a single-acknowledgement dialog whose button reads 确定."""
-    _notice_box(parent, title, text, icon).exec()
+    box = _notice_box(parent, title, text, icon)
+    try:
+        box.exec()
+    finally:
+        box.deleteLater()
 
 
 def information(parent, title, text):

@@ -656,7 +656,7 @@ class Session:
             pixmap = widget.grab()
             position = widget.mapToGlobal(QPoint(0, 0)) - origin
             layers.append((position, pixmap))
-            bounds = bounds.united(QRect(position, pixmap.size()))
+            bounds = bounds.united(QRect(position, pixmap.deviceIndependentSize().toSize()))
         dpr = layers[0][1].devicePixelRatio()
         canvas = QPixmap(QSize(round(bounds.width() * dpr), round(bounds.height() * dpr)))
         canvas.setDevicePixelRatio(dpr)
@@ -668,7 +668,8 @@ class Session:
                 # The native window frame is not part of grab(); mark the
                 # overlay's client-area bounds instead.
                 painter.setPen(QPen(QColor("#4B5563"), 1))
-                painter.drawRect(QRect(position - bounds.topLeft(), pixmap.size()).adjusted(0, 0, -1, -1))
+                logical_size = pixmap.deviceIndependentSize().toSize()
+                painter.drawRect(QRect(position - bounds.topLeft(), logical_size).adjusted(0, 0, -1, -1))
         painter.end()
         image = canvas.toImage()
         path = self._write(canvas, state_id)
@@ -701,9 +702,13 @@ class Session:
 
     def _show_hidden(self, dialog, over) -> None:
         """Show *dialog* without mapping it, centred over the widget *over*."""
-        from PySide6.QtCore import QPoint
+        from PySide6.QtCore import QPoint, Qt
 
         if self.native:
+            # There is no modal event loop during capture. A hidden modal
+            # QMessageBox on Windows can crash the next wizard.show() after
+            # teardown. Only change the captured instance, never the app.
+            dialog.setWindowModality(Qt.WindowModality.NonModal)
             self._keep_off_desktop(dialog)
         dialog.show()
         self.settle()
@@ -1097,6 +1102,9 @@ def cmd_capture(args) -> int:
     session = Session(app, out_dir, qpa=qpa, variant=args.variant, viewport=viewport, scratch=scratch)
     session.install_guards()
     wanted = ui_states.select(args.variant, filters=args.filter)
+    if not wanted:
+        print(f"No states match variant {args.variant!r} and filters {args.filter!r}.", file=sys.stderr)
+        return 2
     print(f"[{args.variant}] qpa={qpa} scale={scale:g} viewport={viewport} -> {out_dir} ({len(wanted)} states)")
     started = time.time()
     for index, state_id in enumerate(wanted, start=1):
@@ -1108,7 +1116,6 @@ def cmd_capture(args) -> int:
             print(f"  FAIL {state_id}: {type(exc).__name__}: {exc}")
         print(f"  [{index}/{len(wanted)}] {state_id} ({time.time() - before:.1f}s)")
     session.close()
-    wizard_size = None
     manifest_path = session.write_manifest(started, _git_meta())
     print(f"wrote {len(session.entries)} entries, {len(session.failures)} failures -> {manifest_path}")
     return 1 if session.failures else 0

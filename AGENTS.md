@@ -84,6 +84,7 @@
 - 提交前必须执行 `git status --short`、`git diff --check`，并逐项核对暂存文件；不得用未经审查的全目录盲目提交带入本地材料。
 - 首选按文件白名单暂存。允许提交的常规内容包括源码、测试源码、`requirements.txt`、构建脚本、`.gitignore`、`.gitattributes`、README 和项目维护文档。
 - 不提交 `.idea/`、`__pycache__/`、`.venv/`、`build/`、`dist/`、`*.spec`、本地 `.docx`、案件输出目录、日志或秘密配置。
+- 项目评估、审查、测试复验和优化建议等一次性报告统一放在仓库根目录的 `reports/` 下，仅保留在本地，不暂存、不提交。README 和其他入库文档不得链接本地报告。
 - 推送前核对 `origin` URL、当前分支、提交 SHA 和待推送范围；推送后再次核对本地 `HEAD`、`origin/main` 与远端引用。
 - 禁止未经明确授权执行强制推送、重写公开历史、删除远端分支或提交真实案件材料。
 - 提交信息（commit message）的主题与正文（含 trailer）不得包含任何开发生命周期或阶段标识，例如 `phase1`、`Phase 2`、`phase-3`、`PHASE_4`、`stage1`、`Stage 2`、`stage-3`、`phasexxx`、`phaseAlpha`、`P1`、`p 1`、`P2-1`、`p 2 - 1` 等，以及其大小写、空格、下划线和连字符的任意组合；以 `phase`/`stage` 作为阶段关键词且后接数字、分隔符或非普通英文词后缀（如 `phasexxx`、`phaseAlpha`）的变体同样被禁止，而 `phases`、`staged` 这类普通英文单词不作为阶段标识处理。该限制作用于整条提交信息，而不只是首行。

@@ -101,6 +101,157 @@ def test_confirm_hint_explains_edited_suggestions_stay_suggested(qapp):
     hint = wizard.evidence_page.confirm_hint.text()
     assert "直接修改文字后仍为建议状态" in hint
     assert "确认建议证据" in hint
+    assert "确认选中建议" in hint and "确认全部建议" in hint
+
+
+def test_selective_confirmation_survives_case_switch_draft_preview_and_export(qapp, tmp_path):
+    from docx import Document
+    from PySide6.QtWidgets import QTableWidgetSelectionRange
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.evidence_page
+    names = _names(page)
+    assert not page.confirm_selected_btn.isEnabled()
+    page.table.selectRow(2)
+    page.table.setRangeSelected(QTableWidgetSelectionRange(0, 0, 0, 1), True)
+    assert page.confirm_selected_btn.isEnabled()
+    page.confirm_selected_btn.click()
+    assert not page.confirm_selected_btn.isEnabled()
+    assert page.confirm_suggested_btn.isEnabled()
+    assert page._suggested_count == 1
+    assert "已确认 2 项" in page.summary_label.text()
+    assert "待确认" in page.table.verticalHeaderItem(1).text()
+    assert "已确认" in page.table.verticalHeaderItem(2).text()
+    selected_names = [names[0], names[2]]
+    _init(wizard, "divorce")
+    assert not page.get_exportable_evidence_items()
+    _init(wizard, "loan")
+    assert [name for name, _ in page.get_exportable_evidence_items()] == selected_names
+    draft = schema.validate_document(capture_draft(wizard, resume_page="evidence"))
+    restored, presenter = make_wizard()
+    restored.restart()
+    apply_draft(restored, draft)
+    assert restored.currentId() == restored.PAGE_EVIDENCE
+    assert restored.evidence_page._suggested_count == 1
+    assert [ev.name for ev in build_case_model(restored).evidences] == selected_names
+    restored.next()
+    assert restored.currentId() == restored.PAGE_EXPORT
+    page = restored.export_page
+    page._preview_tabs["evidence"].click()
+    text = page.inline_preview.toPlainText()
+    assert text.index(names[0]) < text.index(names[2])
+    assert names[1] not in text
+    page.output_dir = str(tmp_path)
+    assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
+    table = Document(next(tmp_path.rglob("*证据清单.docx"))).tables[0]
+    assert [row.cells[1].text for row in table.rows[1:]] == selected_names
+
+
+def test_evidence_action_state_after_move_delete_clear_and_mixed_selection(qapp):
+    wizard, _ = make_wizard()
+    page = _init(wizard, "loan")
+    page.table.selectRow(1)
+    page.confirm_selected_btn.click()
+    page.move_selected_row(-1)
+    assert "已确认" in page.table.verticalHeaderItem(0).text()
+    assert "待确认" in page.table.verticalHeaderItem(1).text()
+    assert not page.confirm_selected_btn.isEnabled()
+    page.table.selectRow(1)
+    page.remove_selected_rows()
+    assert page._suggested_count == 1
+    page.add_row(auto_edit=False)
+    assert "空白" in page.table.verticalHeaderItem(2).text()
+    page.table.selectAll()
+    page.confirm_selected_btn.click()
+    assert page._suggested_count == 0
+    assert "已确认 2 项" in page.summary_label.text()
+    assert not page.confirm_suggested_btn.isEnabled()
+    assert not page.confirm_selected_btn.isEnabled()
+    page.clear_all_rows()
+    assert not page.confirm_suggested_btn.isEnabled()
+    assert not page.confirm_selected_btn.isEnabled()
+    assert page.get_case_state() == page.USER_EXPLICITLY_CLEARED
+
+
+def test_case_switch_before_evidence_visit_isolates_draft_model_preview_and_word(qapp, tmp_path):
+    from docx import Document
+    from helpers import fill_case_facts
+
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.evidence_page
+    loan = "借贷专用（虚构）"
+    divorce = "离婚专用（虚构）"
+    page.add_row(" " + loan + " ", " 证明甲 ", auto_edit=False)
+    page.add_row(" ", "", auto_edit=False)
+    loan_snapshot = page.snapshot_evidence("loan")
+    select_case(wizard, "divorce")
+    fill_case_facts(wizard, "divorce")
+    # The hidden table still belongs to the previous category.
+    assert capture_draft(wizard, "divorce_claim")["evidence"]["rows"] == []
+    assert page.get_case_state() is None
+    assert page.get_evidence_items() == []
+    assert build_case_model(wizard).evidences == []
+    assert page.snapshot_evidence("loan") == loan_snapshot
+
+    page.initializePage()
+    page.add_row(divorce, "证明乙", auto_edit=False)
+    select_case(wizard, "loan")
+    assert capture_draft(wizard, "loan_claim")["evidence"] == loan_snapshot
+    assert page.get_case_state() == page.USER_MODIFIED
+    assert [name for name, _ in page.get_evidence_items()] == [*EXPECTED_SUGGESTIONS["loan"], loan]
+    assert page.get_exportable_evidence_items() == [(loan, "证明甲")]
+    assert [item.name for item in build_case_model(wizard).evidences] == [loan]
+    export = wizard.export_page
+    export.initializePage()
+    export._preview_tabs["evidence"].click()
+    preview = export.inline_preview.toPlainText()
+    assert loan in preview and divorce not in preview
+    export.output_dir = str(tmp_path)
+    assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
+    table = Document(next(tmp_path.rglob("*证据清单.docx"))).tables[0]
+    assert [row.cells[1].text for row in table.rows[1:]] == [loan]
+    assert page._loaded_case_type == "divorce"
+    assert divorce in _names(page)
+
+
+def test_demo_clear_and_direct_add_after_switch_never_edit_previous_category(qapp):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.evidence_page
+    page.add_row("借贷记录（虚构）", "证明甲", auto_edit=False)
+    before = page.snapshot_evidence("loan")
+    select_case(wizard, "divorce")
+    wizard.fill_template_data(notify=False)
+    assert page.snapshot_evidence("loan") == before
+    assert page.snapshot_evidence("divorce") == {
+        "state": page.USER_EXPLICITLY_CLEARED, "rows": [],
+    }
+
+    select_case(wizard, "property")
+    page.add_row("物业记录（虚构）", "证明乙", auto_edit=False)
+    assert _names(page) == ["物业记录（虚构）"]
+    page.initializePage()
+    assert _names(page) == ["物业记录（虚构）"]
+    assert page.get_exportable_evidence_items() == [("物业记录（虚构）", "证明乙")]
+    assert page.snapshot_evidence("divorce")["rows"] == []
+    assert _init(wizard, "loan").snapshot_evidence("loan") == before
+
+
+def test_selection_actions_cannot_apply_a_hidden_cases_selection(qapp):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.evidence_page
+    before = page.snapshot_evidence("loan")
+    for action in (page.confirm_selected_suggestions, page.confirm_all_suggestions,
+                   page.remove_selected_rows, lambda: page.move_selected_row(1)):
+        page.table.selectRow(0)
+        select_case(wizard, "divorce")
+        action()
+        assert not page.get_exportable_evidence_items()
+        assert tuple(_names(page)) == EXPECTED_SUGGESTIONS["divorce"]
+        assert _init(wizard, "loan").snapshot_evidence("loan") == before
 
 
 def test_case_switch_does_not_leak_suggestions_across_categories(qapp):

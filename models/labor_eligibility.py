@@ -10,11 +10,13 @@ from decimal import Decimal
 
 from models.calculations import (
     CalculationError,
+    DECIMAL_INPUT_TOKEN,
     MAX_MONETARY_OPERAND,
     format_money,
     parse_decimal,
     quantize_money,
 )
+from models.validation import parse_full_date
 from models.constants import (
     ACCEPTANCE_DECISION_DAYS,
     ARBITRATION_NOTICE_BASIS,
@@ -159,6 +161,7 @@ class LaborEligibility:
     eligible: bool
     reason: str = ""
     warning: str = ""
+    field: str = ""
 
     def __bool__(self):
         return self.eligible
@@ -277,6 +280,35 @@ def _validate_positive_bounded(raw_text, label, upper_bound):
     return value, ""
 
 
+def _employment_issue(join_text, end_text, job_title, salary, overtime, today):
+    """Validate the facts printed by both employee templates at final review."""
+    joined = parse_full_date(join_text).value
+    if joined is None or joined > today:
+        return LaborEligibility(False, "请填写有效的入职日期，不能晚于今天。", field="emp_join_date")
+    if (end_text or "").strip():
+        ended = parse_full_date(end_text).value
+        if ended is None or ended > today:
+            return LaborEligibility(False, "请核对离职/截止日期，仍在职可留空。", field="emp_term_date")
+        if ended < joined:
+            return LaborEligibility(False, "离职/截止日期早于入职日期，请核对后修正。", field="emp_term_date")
+    if not (job_title or "").strip():
+        return LaborEligibility(False, "请填写岗位名称，不能只输入空格。", field="job_title")
+    for field, label, raw in (
+        ("monthly_salary", "月工资标准", salary), ("overtime_pay", "加班费", overtime),
+    ):
+        text = (raw or "").strip()
+        if field == "overtime_pay" and not text:
+            continue
+        _, issue = _validate_positive_money(text, label)
+        if not issue and not re.fullmatch(DECIMAL_INPUT_TOKEN, text):
+            issue = f"{label}请用普通数字填写，最多保留两位小数。"
+        if issue:
+            if field == "overtime_pay":
+                issue += "不主张加班费时请留空。"
+            return LaborEligibility(False, issue, field=field)
+    return None
+
+
 def evaluate_labor_eligibility(
     procedure,
     *,
@@ -294,6 +326,8 @@ def evaluate_labor_eligibility(
     termination_reason="",
     emp_join_date="",
     emp_term_date="",
+    job_title="",
+    monthly_salary="",
     avg_monthly_salary="",
     service_years="",
     severance_amount="",
@@ -339,7 +373,7 @@ def evaluate_labor_eligibility(
     if not base.eligible:
         return base
 
-    return _evaluate_substantive_extensions(
+    result = _evaluate_substantive_extensions(
         base,
         today=today,
         termination_claim=termination_claim,
@@ -360,6 +394,13 @@ def evaluate_labor_eligibility(
         overtime_pay=overtime_pay,
         require_substantive_claim=require_substantive_claim,
     )
+    if result.eligible and require_substantive_claim:
+        issue = _employment_issue(
+            emp_join_date, emp_term_date, job_title, monthly_salary, overtime_pay, today
+        )
+        if issue is not None:
+            return issue
+    return result
 
 
 def _evaluate_procedure_stage(

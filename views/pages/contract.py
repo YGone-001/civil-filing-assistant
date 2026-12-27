@@ -331,7 +331,8 @@ class ContractClaimPage(_TitledPage):
         buyer_claims = _section(root, "三、买受人诉讼请求与金额核对（买受人填写）")
         self.buyer_claims_box = buyer_claims.grid.parentWidget()
 
-        self.buyer_claims_edit = QLineEdit()
+        self.buyer_claims_edit = QLineEdit(self)
+        self.buyer_claims_edit.setAccessibleName("买受人诉求选项")
         self.buyer_claims_edit.setVisible(False)
         self._syncing_buyer_claims = False
         self._buyer_claim_checks = {}

@@ -39,6 +39,10 @@ class DivorceCaseModel(CaseTemplate):
                 return role
         return ""
 
+    def requests_support_from_defendant(self):
+        """The plaintiff's offer to pay is not a claim against the defendant."""
+        return bool(self.child_name.strip() and self.support_monthly.strip() and self._custodian() != "被告")
+
     def render_claims(self):
         claims = []
 
@@ -65,7 +69,7 @@ class DivorceCaseModel(CaseTemplate):
             # A child-support claim requires an identified child: an amount
             # entered without a child identity is not a supportable claim and
             # must not be turned into one.
-            if support and child:
+            if self.requests_support_from_defendant():
                 claims.append(f"判令被告按月支付抚养费人民币{support}元，至子女年满18周岁止；")
 
         if self.asset_description.strip():

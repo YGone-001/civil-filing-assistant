@@ -302,5 +302,8 @@ def build_case_model(view):
         model.preservation = PreservationApplication.from_dict(
             export_page.get_preservation_data()
         )
+        model.preservation.manual_claim_confirmed = (
+            getattr(export_page, "manual_claim_confirmed", False) is True
+        )
 
     return model
