@@ -25,7 +25,8 @@ def test_minimum_size_fits_small_desktops(qapp):
     wizard, _ = make_wizard()
     minimum = wizard.minimumSize()
     assert 680 <= minimum.width() <= MIN_WIDTH_BOUND, minimum
-    assert 560 <= minimum.height() <= MIN_HEIGHT_BOUND, minimum
+    # Compact logical work areas at high DPI may use a smaller client height.
+    assert 420 <= minimum.height() <= MIN_HEIGHT_BOUND, minimum
 
 
 def test_default_size_respects_available_geometry(qapp):

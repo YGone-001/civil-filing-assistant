@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QFrame, QScrollArea, QSplitter, QVBoxLayout, QWidget
 
 from models.base import CaseTemplate
@@ -28,6 +28,26 @@ class _Snapshot:
     pending_evidence: int
 
 
+class _ExportPanelScrollArea(QScrollArea):
+    """Reserve the content minimum plus the vertical scrollbar in the splitter."""
+
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        content = self.widget()
+        if content is not None:
+            width = (content.minimumSizeHint().width()
+                     + self.verticalScrollBar().sizeHint().width()
+                     + 2 * self.frameWidth())
+            hint.setWidth(max(340, width, hint.width()))
+        return hint
+
+    def eventFilter(self, watched, event):
+        if watched is self.widget() and event.type() == QEvent.Type.LayoutRequest:
+            # Optional panels change the content minimum as they are revealed.
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
+
+
 class ExportPage(_TitledPage):
     def __init__(self):
         super().__init__()
@@ -38,10 +58,9 @@ class ExportPage(_TitledPage):
         self.workbench_splitter.setChildrenCollapsible(False)
         self.workbench_splitter.setHandleWidth(8)
 
-        left_scroll = QScrollArea()
+        left_scroll = _ExportPanelScrollArea()
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        left_scroll.setMinimumWidth(340)
 
         left_content = QWidget()
         layout = QVBoxLayout(left_content)

@@ -47,6 +47,20 @@ from views.wizard_pages import (
 )
 
 
+def _wizard_window_sizes(available):
+    """Return logical client sizes, allowing room for native frame decorations."""
+    minimum_width, minimum_height = 960, 620
+    default_width, default_height = 1180, 800
+    if available is not None and available.isValid():
+        # At 200% a 1920x1080 desktop has only about 960x520 logical
+        # work-area pixels. Reserve window decorations before sizing the
+        # client area; keep practical layout floors for still smaller screens.
+        minimum_width = min(minimum_width, max(900, available.width() - 16))
+        minimum_height = min(minimum_height, max(420, available.height() - 48))
+        default_width = max(minimum_width, min(default_width, int(available.width() * 0.92)))
+        default_height = max(minimum_height, min(default_height, int(available.height() * 0.9)))
+    return QSize(default_width, default_height), QSize(minimum_width, minimum_height)
+
 class LawsuitWizard(QWizard):
     BASE_WINDOW_TITLE = "民事立案文书助手"
 
@@ -78,12 +92,9 @@ class LawsuitWizard(QWizard):
         # scroll vertically, so a smaller window stays fully usable.
         screen = self.screen() or QApplication.primaryScreen()
         available = screen.availableGeometry() if screen is not None else None
-        default_width, default_height = 1180, 800
-        if available is not None and available.isValid():
-            default_width = min(default_width, int(available.width() * 0.92))
-            default_height = min(default_height, int(available.height() * 0.9))
-        self.resize(default_width, default_height)
-        self.setMinimumSize(960, 620)
+        default_size, minimum_size = _wizard_window_sizes(available)
+        self.setMinimumSize(minimum_size)
+        self.resize(default_size)
         self.setWizardStyle(QWizard.ModernStyle)
 
         # Replace the stock English navigation labels with Chinese text. The
@@ -553,6 +564,24 @@ class LawsuitWizard(QWizard):
     def set_finish_handler(self, handler):
         """Register the pre-accept export step supplied by the presenter."""
         self.finish_handler = handler
+
+    def keyPressEvent(self, event):
+        # On the export page, Return from a non-action control must never
+        # reach QDialog's implicit default Finish action. Child controls
+        # receive the event first, so native editing and modal dialogs retain
+        # their normal keyboard behavior.
+        if self.currentPage() is self.export_page and event.key() in (
+            Qt.Key.Key_Return, Qt.Key.Key_Enter,
+        ):
+            focus = self.focusWidget()
+            event.accept()
+            # A focused push button that did not consume Return itself is
+            # still an intentional action, unlike a fee edit or preview.
+            if isinstance(focus, QPushButton) and focus.isVisible() and focus.isEnabled():
+                if not event.isAutoRepeat():
+                    focus.click()
+            return
+        super().keyPressEvent(event)
 
     def accept(self):
         """Run the export from the real Finish button without closing the window.
