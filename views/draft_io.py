@@ -457,19 +457,47 @@ def _session_fingerprints(wizard):
     return shared, case_digests, meaningful_parties or agent is not None
 
 
+def active_table_editor(table):
+    """Resolve the actual transient Qt delegate and its backing item.
+
+    Row selection can move currentIndex to column zero independently of the
+    edited cell. indexWidget is the model-index/editor association maintained
+    by Qt itself, unlike currentItem or viewport geometry.
+    """
+    if table.state() != QAbstractItemView.State.EditingState:
+        return None
+    editors = [editor for editor in table.viewport().findChildren(QLineEdit)
+               if editor.parentWidget() is table.viewport() and not editor.isHidden()]
+    if len(editors) == 1:
+        editor = editors[0]
+        model = table.model()
+        current = table.currentIndex()
+        if current.isValid() and table.indexWidget(current) is editor:
+            item = table.item(current.row(), current.column())
+            if item is not None:
+                return editor, item
+        for row in range(table.rowCount()):
+            for column in range(table.columnCount()):
+                index = model.index(row, column)
+                if table.indexWidget(index) is editor and table.item(row, column) is not None:
+                    return editor, table.item(row, column)
+    raise DraftValidationError("当前表格单元格仍在编辑，请先完成输入后重试。")
+
+
 def _pending_table_edits(wizard):
     """Observe default Qt text delegates before their model item is committed."""
     tables = [(wizard.evidence_page._loaded_case_type, wizard.evidence_page.table)]
     for case in CLAIM_PAGE_ATTR_BY_CASE:
         tables.extend((case, table) for table in claim_page(wizard, case).findChildren(QTableWidget))
     for case, table in tables:
-        if not is_supported_case_type(case) or table.state() != QAbstractItemView.State.EditingState:
+        if not is_supported_case_type(case):
             continue
-        item = table.currentItem()
-        for editor in table.viewport().findChildren(QLineEdit):
-            if editor.parentWidget() is table.viewport() and not editor.isHidden():
-                if item is not None and editor.text() != item.text():
-                    yield case, table, editor, item
+        active = active_table_editor(table)
+        if active is None:
+            continue
+        editor, item = active
+        if item is not None and editor.text() != item.text():
+            yield case, table, editor, item
 
 
 def commit_pending_table_edits(wizard):

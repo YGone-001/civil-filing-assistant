@@ -4,7 +4,7 @@
 """The shared "使用说明" dialog.
 
 The guide is intentionally read-only and uses the same restrained visual
-language as the rest of the wizard. It explains the seven supported case
+language as the rest of the wizard. It explains the eight supported case
 categories, the suggested filling order and the points that must be checked
 before filing, without turning any of them into a legal conclusion.
 """
@@ -45,8 +45,8 @@ HELP_HTML = """
     <li>选择案由。</li>
     <li>填写申请人／原告、被申请人／被告及可选的委托代理人。</li>
     <li>填写案情事实、请求和接收机关（法院，或劳动仲裁的仲裁委员会）。</li>
-    <li>自行添加证据，或选中确有材料的行，点击“确认选中建议”。全部适用时可点击“确认全部建议”。只修改建议文字仍需确认，清单只收录“已确认”行。</li>
-    <li>在“核对与导出”页点文书卡片或预览标签，逐份核对当事人、金额、证据和送达地址。预览为近似效果，请打开生成的 Word 文件检查实际排版。</li>
+    <li>系统建议不是已取得的证据。仅将本人确有、愿意列入的材料记录在清单中：可“添加本人证据（列入）”，或选择待确认行后点击“确认选中列入”；全部待确认材料均确有并愿意列入时，才使用“确认全部列入”。修改建议文字不会自动确认。勾选关联候选也不等于列入，需“确认并添加选中关联证据”。可“撤销选中确认”保留内容但不列入，或选中一行“查看全文”。证明目的只是拟证明的内容，不代表事实已证实或法院已采信。</li>
+    <li>在“核对与导出”页先处理阻止生成的必需问题，再人工核对普通提醒、文书件数、当事人、金额、证据、送达地址及保存位置。预览为近似效果，请打开生成的 Word 文件检查实际排版。修改后既有成功结果仍是历史文件，不代表当前修改已生成；失败时请按提示核对保存位置及可能的残余临时文件。</li>
     <li>开启保全时请明确勾选被保全人。若仅在手填内容中提出金钱给付请求，需在保全配置中核对确认。返回上一步或重新打开草稿后需再次确认。</li>
 </ol>
 

@@ -903,6 +903,24 @@ class LoanClaimPage(_TitledPage):
             require_court=True,
         ).eligible
 
+    def _widget_for_focus_key(self, focus_key):
+        """Resolve existing evaluator metadata without running a page validation."""
+        focus_map = {
+            "disbursement_mode": self.disbursement_mode_combo,
+            "disbursement_table": self.disbursement_table,
+            "principal": self.principal,
+            "remaining_principal": self.remaining_principal,
+            "repayment_table": self.repayment_table,
+            "has_repayment": self.repayment_group.checkedButton() or self.repayment_unknown,
+            "guarantor_panel": self.guarantor_mode_combo,
+            "demand_date": self.demand_date,
+            "loan_date": self.loan_date,
+            "loan_reason": self.loan_reason,
+            "payment_method": self.payment_method,
+            "court_name": self.court_name,
+        }
+        return focus_map.get(focus_key)
+
     def validatePage(self):
         self._sync_all_hints()
         cond_elig = self.evaluate_current(
@@ -910,16 +928,6 @@ class LoanClaimPage(_TitledPage):
             require_court=False,
         )
         if not cond_elig.eligible:
-            focus_map = {
-                "disbursement_mode": self.disbursement_mode_combo,
-                "disbursement_table": self.disbursement_table,
-                "principal": self.principal,
-                "remaining_principal": self.remaining_principal,
-                "repayment_table": self.repayment_table,
-                "has_repayment": self.repayment_group.checkedButton() or self.repayment_unknown,
-                "guarantor_panel": self.guarantor_mode_combo,
-                "demand_date": self.demand_date,
-            }
             if cond_elig.focus_key == "disbursement_mode":
                 _set_status(self.mode_hint, cond_elig.reason)
             elif cond_elig.focus_key in ("disbursement_table", "principal"):
@@ -930,7 +938,7 @@ class LoanClaimPage(_TitledPage):
                 _set_status(self.guarantor_hint, cond_elig.reason)
             else:
                 _set_status(self.cond_hint, cond_elig.reason)
-            target = focus_map.get(cond_elig.focus_key)
+            target = self._widget_for_focus_key(cond_elig.focus_key)
             if target is not None:
                 target.setFocus()
             return False

@@ -160,6 +160,7 @@ class PreservationEligibility:
     known_monetary_base: Optional[Decimal] = None
     needs_monetary_confirmation: bool = False
     needs_target_selection: bool = False
+    focus_key: str = ""
 
 
 def _positive_decimal_or_none(raw_text) -> Optional[Decimal]:
@@ -303,6 +304,7 @@ def evaluate_preservation_eligibility(model, preservation=None) -> PreservationE
             eligible=False,
             reason="请先在案情页填写受诉人民法院名称，诉讼中财产保全申请书须向同一受诉法院提交。",
             known_monetary_base=known_base,
+            focus_key="court_name",
         )
 
     # PR1: Amount & Art. 105 scope guard

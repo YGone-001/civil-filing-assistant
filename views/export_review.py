@@ -18,7 +18,7 @@ class _ReviewButton(QPushButton):
 
 
 class ExportReviewPanel(QGroupBox):
-    requested = Signal(str)
+    requested = Signal(object)
 
     def __init__(self):
         super().__init__("生成前核对")
@@ -50,7 +50,7 @@ class ExportReviewPanel(QGroupBox):
             button.setObjectName(SECONDARY_BUTTON)
             button.setAutoDefault(False)
             button.setAccessibleDescription(text)
-            button.clicked.connect(lambda checked=False, target=item.target: self.requested.emit(target))
+            button.clicked.connect(lambda checked=False, selected=item: self.requested.emit(selected))
             row.addWidget(button)
             self._rows.addLayout(row)
         self.setVisible(bool(items))

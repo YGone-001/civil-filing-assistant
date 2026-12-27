@@ -99,9 +99,12 @@ def test_editing_a_suggestion_is_preserved(qapp):
 def test_confirm_hint_explains_edited_suggestions_stay_suggested(qapp):
     wizard, _ = make_wizard()
     hint = wizard.evidence_page.confirm_hint.text()
-    assert "直接修改文字后仍为建议状态" in hint
-    assert "确认建议证据" in hint
-    assert "确认选中建议" in hint and "确认全部建议" in hint
+    assert "系统建议不代表本人确有该证据" in hint
+    assert "修改文字也不会确认" in hint
+    assert "本人确有并选择列入" in hint
+    assert wizard.evidence_page.confirm_selected_btn.text() == "确认选中列入"
+    assert wizard.evidence_page.confirm_suggested_btn.text() == "确认全部列入"
+    assert wizard.evidence_page.revoke_confirmation_btn.text() == "撤销选中确认"
 
 
 def test_selective_confirmation_survives_case_switch_draft_preview_and_export(qapp, tmp_path):

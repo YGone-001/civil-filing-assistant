@@ -91,7 +91,7 @@ def test_demo_mode_propagates_to_welcome_and_property_pages(qapp):
 EXPECTED_BUTTON_TEXTS = {
     "add_p_btn": "添加原告",
     "add_d_btn": "添加被告",
-    "add_row_btn": "添加证据",
+    "add_row_btn": "添加本人证据（列入）",
     "remove_row_btn": "删除选中行",
     "change_dir_btn": "更改目录",
     "open_dir_btn": "打开输出目录",
@@ -109,7 +109,11 @@ def test_party_page_button_texts_are_chinese(qapp):
 def test_evidence_page_button_texts_are_chinese(qapp):
     wizard, _ = make_wizard()
     page = wizard.evidence_page
-    assert page.add_row_btn.text() == "添加证据"
+    assert page.add_row_btn.text() == "添加本人证据（列入）"
+    assert page.confirm_selected_btn.text() == "确认选中列入"
+    assert page.confirm_suggested_btn.text() == "确认全部列入"
+    assert page.revoke_confirmation_btn.text() == "撤销选中确认"
+    assert page.read_row_btn.text() == "查看全文"
     assert page.remove_row_btn.text() == "删除选中行"
 
 
@@ -519,7 +523,11 @@ def test_party_delete_buttons_have_dynamic_accessible_names(qapp):
 def test_evidence_controls_have_accessible_names(qapp):
     wizard, _ = make_wizard()
     page = wizard.evidence_page
-    assert page.add_row_btn.accessibleName() == "添加证据行"
+    assert page.add_row_btn.accessibleName() == "添加本人证据行"
+    assert page.confirm_selected_btn.accessibleName() == "确认所选证据列入清单"
+    assert page.confirm_suggested_btn.accessibleName() == "确认所有待确认非空证据列入清单"
+    assert page.read_row_btn.accessibleName() == "查看选中证据的完整内容"
+    assert "从导出清单排除" in page.revoke_confirmation_btn.accessibleDescription()
     assert page.remove_row_btn.accessibleName() == "删除选中的证据行"
     assert page.table.accessibleName() == "证据清单表格"
     assert "编辑" in page.table.accessibleDescription()

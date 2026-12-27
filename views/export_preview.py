@@ -177,7 +177,7 @@ class ExportPreviewPane(QWidget):
             self.preview_btn.setAccessibleName("预览" + title)
         self.intro_label.setText({
             "main": "核对当事人、仲裁请求与理由" if arbitration else "核对当事人、诉讼请求与理由",
-            "evidence": "仅列出已确认的证据，顺序与证据页一致",
+            "evidence": "仅列入本人已确认的非空证据，顺序与证据页一致；证明目的需本人核对",
             "address": "逐一核对地址、联系方式和地址来源",
             "preservation": "核对被申请人、保全金额和财产线索",
         }[active])

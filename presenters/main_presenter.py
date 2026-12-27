@@ -2,7 +2,10 @@
 # Purpose: Bridge between View (QWizard) and Model/Utils
 # Encoding: UTF-8
 
-from presenters.case_checks import case_notice, preservation_notice
+from presenters.case_checks import (
+    case_notice, incomplete_parties_notice, preservation_notice, unavailable_case_notice,
+    unsupported_case_notice,
+)
 from presenters.model_builder import (
     UnsupportedCaseTypeError,
     build_export_snapshot,
@@ -75,41 +78,67 @@ class MainPresenter:
         # values a frozenset membership test would choke on): no fallback
         # model, no document for a different category, no uncaught exception.
         if not is_supported_case_type(case_type):
-            dialogs.warning(
-                self.view,
-                "案由无效",
-                "当前案由选择无效，无法生成文书。\n"
-                "请返回“选择案件类型”页面重新选择后再试；本次未导出任何文件。",
-            )
-            return self.FINISH_VALIDATION_FAILED
+            return self._precheck_failed(unsupported_case_notice())
 
         # Never silently drop incomplete parties and then produce a document
         # that misrepresents the case; block export instead.
         if not self.view.party_page.parties_complete():
-            dialogs.warning(
-                self.view,
-                "当事人信息不完整",
-                "请至少添加一名原告和一名被告，并填写每张当事人卡片的姓名/名称。\n"
-                "为避免生成与案情不符的文书，本次未导出任何文件。",
-            )
-            return self.FINISH_VALIDATION_FAILED
+            return self._precheck_failed(incomplete_parties_notice())
 
         try:
             model, choices = build_export_snapshot(self.view)
         except UnsupportedCaseTypeError:
-            dialogs.warning(
-                self.view,
-                "案由无效",
-                "当前案由选择无效，无法生成文书。\n"
-                "请返回“选择案件类型”页面重新选择后再试；本次未导出任何文件。",
-            )
-            return self.FINISH_VALIDATION_FAILED
+            return self._precheck_failed(unsupported_case_notice())
+        except Exception:
+            return self._unavailable_failed()
 
-        if self._show_notice(case_notice(case_type, model, choices)):
+        directory = self._directory_panel()
+        try:
+            notice = case_notice(case_type, model, choices)
+        except Exception:
+            return self._unavailable_failed()
+        if self._show_notice(notice):
+            context = directory.sync_context(model, choices) if directory is not None else None
+            self._record_validation_failure(notice, context)
             return self.FINISH_VALIDATION_FAILED
-        if self._show_notice(preservation_notice(model)):
+        try:
+            notice = preservation_notice(model)
+        except Exception:
+            return self._unavailable_failed()
+        if self._show_notice(notice):
+            context = directory.sync_context(model, choices) if directory is not None else None
+            self._record_validation_failure(notice, context)
             return self.FINISH_VALIDATION_FAILED
-        return self._write_documents(model)
+        return self._write_documents(model, choices)
+
+    def _directory_panel(self):
+        return getattr(getattr(self.view, "export_page", None), "directory", None)
+
+    def _record_validation_failure(self, notice, context=None):
+        directory = self._directory_panel()
+        if directory is not None:
+            directory.show_export_failure(
+                f"{notice.title}。请按核对提示修改；本次未导出任何文件。",
+                context=context,
+            )
+
+    def _precheck_failed(self, notice):
+        directory = self._directory_panel()
+        if directory is not None:
+            directory.sync_context(None)
+        self._record_validation_failure(notice)
+        dialogs.warning(self.view, notice.title, notice.message)
+        return self.FINISH_VALIDATION_FAILED
+
+    def _unavailable_failed(self):
+        """Unexpected snapshot/evaluator failure must not open the write path."""
+        directory = self._directory_panel()
+        if directory is not None:
+            directory.sync_context(None)
+        notice = unavailable_case_notice()
+        self._record_validation_failure(notice)
+        self._show_notice(notice)
+        return self.FINISH_VALIDATION_FAILED
 
     def _show_notice(self, notice):
         """Show one assessment and report whether generation must stop."""
@@ -119,12 +148,17 @@ class MainPresenter:
         dialogs.warning(self.view, notice.title, notice.message + suffix)
         return notice.blocking
 
-    def _write_documents(self, model):
+    def _write_documents(self, model, choices=None):
+        directory = self._directory_panel()
+        context = None
         try:
             output_dir = self.view.export_page.get_output_directory()
+            anonymous = self.view.export_page.omit_party_names.isChecked()
+            if directory is not None:
+                context = directory.sync_context(model, choices)
             manager = BatchExportManager(DocumentGenerator())
             target_dir, files = manager.run_batch_export(
-                model, output_dir, omit_party_names=self.view.export_page.omit_party_names.isChecked(),
+                model, output_dir, omit_party_names=anonymous,
             )
         except Exception as exc:
             # A failed export must not be reported as success, must not leave
@@ -144,6 +178,12 @@ class MainPresenter:
                 guidance = "文件写入或校验失败。请检查保存位置和剩余磁盘空间，或更换保存目录。"
             else:
                 guidance = "无法完成文书生成。请核对填写内容，尤其是从其他文档粘贴的文字。"
+
+            if directory is not None:
+                directory.show_export_failure(
+                    guidance, context=context,
+                    residual_path=exc.staging_dir if isinstance(exc, ExportCleanupIncompleteError) else None,
+                )
             dialogs.critical(
                 self.view,
                 "生成失败",
@@ -164,7 +204,10 @@ class MainPresenter:
         # and this does not delete any file already written to disk.
         SecurityGuard.wipe_memory(model)
 
-        self.view.export_page.show_export_result(target_dir, files)
+        if directory is not None:
+            directory.show_export_result(target_dir, files, context=context)
+        else:
+            self.view.export_page.show_export_result(target_dir, files)
         dialogs.information(
             self.view,
             "生成成功",

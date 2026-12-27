@@ -60,6 +60,7 @@ class ChildSupportEligibility:
     eligible: bool
     reason: str = ""
     warning: str = ""
+    focus_key: str = ""
 
     def __bool__(self):
         return self.eligible
@@ -162,11 +163,13 @@ def evaluate_child_support_eligibility(
         return ChildSupportEligibility(
             False,
             "请先选择诉求类型：追索已到期未付抚养费，或请求增加（确定）抚养费标准。",
+                   focus_key="claim_mode_combo",
         )
     if plaintiff_capacity not in PLAINTIFF_CAPACITIES:
         return ChildSupportEligibility(
             False,
             "请先确认原告年龄与学历状态（未满 18 周岁未成年人，或 18 周岁以上高中及以下在校成年子女）。",
+                   focus_key="capacity_combo",
         )
     if plaintiff_capacity == CAPACITY_ADULT_OTHER:
         return ChildSupportEligibility(
@@ -176,6 +179,7 @@ def evaluate_child_support_eligibility(
             "非因主观原因而无法维持正常生活”时方可请求抚养费；普通大学本科／大专阶段一般不在范围内。"
             "若子女已成年并能够独立生活，追索此前欠付抚养费依《婚姻家庭编司法解释（二）》第十七条第二款"
             "应由直接抚养子女的一方主张。请核对后另行准备文书或咨询专业人士。",
+                   focus_key="capacity_combo",
         )
 
     # G1: Divorce dissolution precondition (婚姻家庭编司法解释（一）第69条 / 第55条).
@@ -191,16 +195,16 @@ def evaluate_child_support_eligibility(
                 "请求增加或确定离婚后抚养费标准，须先行确认父母已办理离婚登记或已有法院生效离婚裁判"
                 "（婚内追索抚养费不在本工具支持范围内）。请确认后再继续。"
             )
-        return ChildSupportEligibility(False, msg)
+        return ChildSupportEligibility(False, msg, focus_key="divorce_reg_yes")
 
     reg_parsed = parse_full_date(divorce_reg_date)
     if reg_parsed.status == DateStatus.EMPTY:
         date_label = "离婚登记日期" if claim_mode == CLAIM_MODE_ARREARS else "离婚登记或离婚裁判生效日期"
-        return ChildSupportEligibility(False, f"请填写{date_label}。")
+        return ChildSupportEligibility(False, f"请填写{date_label}。", focus_key="divorce_reg_date")
     if reg_parsed.status != DateStatus.VALID or reg_parsed.value is None:
-        return ChildSupportEligibility(False, "离婚日期格式无法识别，请按 YYYY-MM-DD 填写。")
+        return ChildSupportEligibility(False, "离婚日期格式无法识别，请按 YYYY-MM-DD 填写。", focus_key="divorce_reg_date")
     if reg_parsed.value > today:
-        return ChildSupportEligibility(False, "离婚日期晚于今天，请核对后重新填写。")
+        return ChildSupportEligibility(False, "离婚日期晚于今天，请核对后重新填写。", focus_key="divorce_reg_date")
 
     # G2: Mode-specific prior instrument & enforcement gate.
     if claim_mode == CLAIM_MODE_ARREARS:
@@ -210,12 +214,14 @@ def evaluate_child_support_eligibility(
                 "您已持有可供执行的生效法律文书（法院判决书／调解书或赋予强制执行效力的公证债权文书），"
                 "追索已确定标准的到期欠款一般应核对向人民法院申请强制执行，而非重复提起欠付诉讼。"
                 "如拟主张增加原定抚养费标准，请切换上方的诉求类型；否则本工具停止生成起诉状。",
+                       focus_key="enforcement_basis_combo",
             )
         if enforcement_basis != ENFORCEMENT_DIVORCE_AGREEMENT:
             return ChildSupportEligibility(
                 False,
                 "请先确认并选择文书来源；如不确定是否已有法院判决书、调解书或公证执行文书，"
                 "请先核对相关材料后再继续。无法确认时，本工具停止生成起诉状。",
+                       focus_key="enforcement_basis_combo",
             )
     else:
         if prior_instrument not in (
@@ -227,6 +233,7 @@ def evaluate_child_support_eligibility(
                 False,
                 "请先明确原抚养费标准来源（离婚协议、法院判决／调解书或原未明确约定）；"
                 "无法确认时请先核对已有离婚材料。",
+                       focus_key="prior_instrument_combo",
             )
 
     # G3: Natural-person plaintiff(s) & capacity / education / independence checks.
@@ -234,6 +241,7 @@ def evaluate_child_support_eligibility(
         return ChildSupportEligibility(
             False,
             "当前「抚养费纠纷」仅支持自然人子女作为原告；单位主体不在当前模板范围内，请核对当事人页面或另行准备文书。",
+                   focus_key="party_plaintiff",
         )
 
     if plaintiff_capacity == CAPACITY_MINOR:
@@ -242,6 +250,7 @@ def evaluate_child_support_eligibility(
                 False,
                 f"当前「抚养费纠纷」最多支持 {MAX_MINOR_PLAINTIFFS} 名由同一法定代理人直接抚养的未成年子女合并起诉；"
                 "请核对当事人页面的原告数量或分案起诉。",
+                       focus_key="party_plaintiff",
             )
         if plaintiff_birth_dates is not None:
             birth_list = [str(d or "").strip() for d in plaintiff_birth_dates]
@@ -254,6 +263,7 @@ def evaluate_child_support_eligibility(
             return ChildSupportEligibility(
                 False,
                 "请确保每名未成年原告均已在“当事人”页面填写出生日期。",
+                       focus_key="party_plaintiff",
             )
 
         for idx, raw_birth in enumerate(birth_list, 1):
@@ -263,15 +273,17 @@ def evaluate_child_support_eligibility(
                 return ChildSupportEligibility(
                     False,
                     f"请在“当事人”页面填写{who}的出生日期，以核实其年龄与诉讼行为能力。",
+                           focus_key="party_plaintiff",
                 )
             if birth_parsed.status != DateStatus.VALID or birth_parsed.value is None:
                 return ChildSupportEligibility(
                     False,
                     f"{who}的出生日期格式无效，请在“当事人”页面按 YYYY-MM-DD 修正。",
+                           focus_key="party_plaintiff",
                 )
             birthday = birth_parsed.value
             if birthday > today:
-                return ChildSupportEligibility(False, f"{who}的出生日期晚于今天，请核对后修正。")
+                return ChildSupportEligibility(False, f"{who}的出生日期晚于今天，请核对后修正。", focus_key="party_plaintiff")
             age = today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
             if age >= 18:
                 if plaintiff_count == 1:
@@ -279,28 +291,32 @@ def evaluate_child_support_eligibility(
                         False,
                         "原告按出生日期已年满 18 周岁，不再属于未满 18 周岁未成年人；"
                         "如系尚在校接受高中及其以下学历教育的成年子女，请在上方切换原告状态为“本人起诉”。",
+                               focus_key="capacity_combo",
                     )
                 return ChildSupportEligibility(
                     False,
                     f"第 {idx} 名原告按出生日期已年满 18 周岁。多名子女合并起诉仅支持全部未满 18 周岁且由同一法定代理人代诉的未成年子女；"
                     "已满 18 周岁的高中在校生须由本人另行单独起诉（《民事诉讼法》第六十条）。",
+                           focus_key="party_plaintiff",
                 )
 
         # G4 (minor): Confirmed statutory representative bound to minor plaintiff(s) (民诉法第60条).
         if not str(rep_name or "").strip():
-            return ChildSupportEligibility(False, "请填写法定代理人姓名。")
+            return ChildSupportEligibility(False, "请填写法定代理人姓名。", focus_key="rep_name")
         if not str(rep_relation or "").strip():
-            return ChildSupportEligibility(False, "请填写法定代理人与未成年原告的关系（如母亲／父亲）。")
+            return ChildSupportEligibility(False, "请填写法定代理人与未成年原告的关系（如母亲／父亲）。", focus_key="rep_relation")
         if not str(rep_qualification or "").strip():
             return ChildSupportEligibility(
                 False,
                 "请填写法定代理资格依据（如离婚协议约定由其直接抚养／法定监护人）。",
+                       focus_key="rep_qualification",
             )
         if rep_confirmed is not True:
             return ChildSupportEligibility(
                 False,
                 "未成年原告依法应由法定代理人代为诉讼（《民事诉讼法》第六十条）；"
                 "请勾选确认上述法定代理人具备代理资格后再继续。",
+                       focus_key="rep_confirmed",
             )
     else:
         # C3-B: Adult high-school-or-below student suing in own name without statutory rep.
@@ -309,68 +325,77 @@ def evaluate_child_support_eligibility(
                 False,
                 "已满 18 周岁、尚在校接受高中及其以下学历教育的原告须由本人单独起诉（《民事诉讼法》第六十条），"
                 "不支持与其他成年子女或未成年弟妹合并在同案起诉，请调整当事人页面原告人数或分案提交。",
+                       focus_key="party_plaintiff",
             )
         birth_parsed = parse_full_date(plaintiff_birth_date)
         if birth_parsed.status == DateStatus.EMPTY:
             return ChildSupportEligibility(
                 False,
                 "请在“当事人”页面填写原告的出生日期，以核实其年龄与诉讼行为能力。",
+                       focus_key="party_plaintiff",
             )
         if birth_parsed.status != DateStatus.VALID or birth_parsed.value is None:
             return ChildSupportEligibility(
                 False,
                 "原告的出生日期格式无效，请在“当事人”页面按 YYYY-MM-DD 修正。",
+                       focus_key="party_plaintiff",
             )
         birthday = birth_parsed.value
         if birthday > today:
-            return ChildSupportEligibility(False, "原告的出生日期晚于今天，请核对后修正。")
+            return ChildSupportEligibility(False, "原告的出生日期晚于今天，请核对后修正。", focus_key="party_plaintiff")
         age = today.year - birthday.year - ((today.month, today.day) < (birthday.month, birthday.day))
         if age < 18:
             return ChildSupportEligibility(
                 False,
                 "原告未满 18 周岁，请将上方原告状态切回“未满 18 周岁未成年子女”，并填写法定代理人信息。",
+                       focus_key="capacity_combo",
             )
         if adult_hs_enrolled is False:
             return ChildSupportEligibility(
                 False,
                 "仅尚在校接受高中及其以下学历教育的成年子女符合《婚姻家庭编司法解释（一）》第四十一条情形；"
                 "普通大学本科、大专或已离校成年子女不在本路径支持范围内（若协议明确约定另当别论，请另行准备文书）。",
+                       focus_key="adult_hs_enrolled",
             )
         if adult_hs_enrolled is not True:
             return ChildSupportEligibility(
                 False,
                 "请确认原告是否仍尚在校接受高中及其以下学历教育（如普通高中、中职等）。",
+                       focus_key="adult_hs_enrolled",
             )
         if adult_independent is True:
             return ChildSupportEligibility(
                 False,
                 "依《婚姻家庭编司法解释（二）》第十七条第二款规定，子女已成年并能够独立生活的，"
                 "追索此前欠付抚养费一般应由直接抚养子女的一方作为原告主张，本路径停止生成起诉状。",
+                       focus_key="adult_independent",
             )
         if adult_independent is not False:
             return ChildSupportEligibility(
                 False,
                 "请确认原告是否已能够独立生活；仅尚未能独立生活时方可按本路径提起请求。",
+                       focus_key="adult_independent",
             )
         if rep_confirmed:
             return ChildSupportEligibility(
                 False,
                 "年满 18 周岁且具备完全民事行为能力的原告应由本人亲自起诉（《民事诉讼法》第六十条），"
                 "不能由父母以“法定代理人”身份代为起诉或代签；如需父母协助出庭，请在“当事人”页面作为委托诉讼代理人填写。",
+                       focus_key="party_plaintiff",
             )
 
     # G5: Mode-specific claim terms, amounts, and statutory grounds.
     if claim_mode == CLAIM_MODE_ARREARS:
         if not str(agreed_payment_rule or "").strip():
-            return ChildSupportEligibility(False, "请填写离婚协议约定的抚养费标准及支付方式。")
+            return ChildSupportEligibility(False, "请填写离婚协议约定的抚养费标准及支付方式。", focus_key="agreed_payment_rule")
         if not str(arrears_period or "").strip():
-            return ChildSupportEligibility(False, "请填写已到期欠付抚养费的起止期间。")
+            return ChildSupportEligibility(False, "请填写已到期欠付抚养费的起止期间。", focus_key="arrears_period")
         payment_error = _validate_payment_rows(payment_rows, today)
         if payment_error:
-            return ChildSupportEligibility(False, payment_error)
+            return ChildSupportEligibility(False, payment_error, focus_key="payment_table")
         _, balance_error = _validate_positive_amount(confirmed_balance, "确认已到期未付抚养费余额")
         if balance_error:
-            return ChildSupportEligibility(False, balance_error)
+            return ChildSupportEligibility(False, balance_error, focus_key="confirmed_balance")
         warning_msg = (
             "提醒：本工具生成的抚养费纠纷起诉状为离婚后依据离婚协议追索已到期未付抚养费的可编辑初稿；"
             "请人工核对离婚协议原文、已付记录、剩余欠付金额、原告资格及受诉法院管辖。"
@@ -386,28 +411,31 @@ def evaluate_child_support_eligibility(
             required=prior_required,
         )
         if prior_error:
-            return ChildSupportEligibility(False, prior_error)
+            return ChildSupportEligibility(False, prior_error, focus_key="prior_monthly_amount")
         proposed_val, proposed_error = _validate_positive_amount(
             proposed_monthly_amount,
             "拟主张新月抚养费标准（元）",
         )
         if proposed_error:
-            return ChildSupportEligibility(False, proposed_error)
+            return ChildSupportEligibility(False, proposed_error, focus_key="proposed_monthly_amount")
         if prior_val is not None and prior_val > 0 and proposed_val <= prior_val:
             return ChildSupportEligibility(
                 False,
                 "拟主张的新月抚养费标准须高于原定标准；如系维持原标准追索已到期欠款，请切换为“追索已到期未付抚养费”。",
+                       focus_key="proposed_monthly_amount",
             )
         valid_grounds = parse_increase_grounds(increase_grounds)
         if not valid_grounds:
             return ChildSupportEligibility(
                 False,
                 "请至少勾选一项请求增加或给付抚养费的法定事由（《解释（一）》第58条／《解释（二）》第16条）。",
+                       focus_key="increase_grounds",
             )
         if not str(increase_reason_detail or "").strip():
             return ChildSupportEligibility(
                 False,
                 "请具体说明需要增加或给付抚养费的事实理由（如教育、医疗费用支出变化及生活需要情况）。",
+                       focus_key="increase_reason_detail",
             )
         warning_msg = (
             "提醒：本工具生成的抚养费标准调整／给付起诉状仅供整理立案材料参考；"
@@ -415,6 +443,6 @@ def evaluate_child_support_eligibility(
         )
 
     if require_court and not str(court_name or "").strip():
-        return ChildSupportEligibility(False, "请填写建议管辖法院。")
+        return ChildSupportEligibility(False, "请填写建议管辖法院。", focus_key="court_name")
 
     return ChildSupportEligibility(True, warning=warning_msg)

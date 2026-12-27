@@ -16,7 +16,20 @@ class ExportNotice:
     title: str
     message: str
     blocking: bool = True
+    target: str = "claim"
+    focus_key: str = ""
 
+
+def unsupported_case_notice():
+    return ExportNotice('案由无效', '当前案由选择无效，无法生成文书。\n请返回“选择案件类型”页面重新选择后再试；本次未导出任何文件。', target="case")
+
+
+def incomplete_parties_notice():
+    return ExportNotice('当事人信息不完整', '请至少添加一名原告和一名被告，并填写每张当事人卡片的姓名/名称。\n为避免生成与案情不符的文书，本次未导出任何文件。', target="party")
+
+
+def unavailable_case_notice():
+    return ExportNotice("暂无法核对", "暂无法核对当前案情，请返回核对后再试。")
 
 def _company_plaintiff(model):
     return any(p.is_company for p in model.party_manager.plaintiffs)
@@ -223,17 +236,18 @@ def case_notice(case_type, model, choices):
     if callable(conflict) and conflict():
         return ExportNotice(
             "信息相互矛盾", "“未交货”与“已签收”不能同时成立。\n请返回修改交货状态或签收状态后再生成文书；",
+            focus_key="is_delivered",
         )
     if case_type == "property":
         review = model.review_claim()
         if review.issue:
-            return ExportNotice("尚不能生成起诉状", review.issue)
+            return ExportNotice("尚不能生成起诉状", review.issue, target="property")
         if review.mismatch:
             return ExportNotice(
                 "提示",
                 "物业费自填总金额与系统按整月计算的结果差异超过 1%，"
                 "系统未覆盖您填写的金额，请人工核对（仍将继续生成文书）。",
-                blocking=False,
+                blocking=False, target="property",
             )
         return None
     if case_type == "divorce":
@@ -244,24 +258,31 @@ def case_notice(case_type, model, choices):
     eligibility = check(model, choices)
     if not eligibility.eligible:
         title = "尚不能生成文书" if case_type == "labor" else "尚不能生成起诉状"
-        return ExportNotice(title, eligibility.reason)
+        focus_key = getattr(eligibility, "focus_key", "") or getattr(eligibility, "field", "")
+        target = "party_plaintiff" if focus_key == "party_plaintiff" else "claim"
+        return ExportNotice(title, eligibility.reason, target=target, focus_key=focus_key)
     if (case_type == "labor" and model.labor_procedure != PROCEDURE_NOT_APPLIED
             and not (model.court_name or "").strip()):
-        return ExportNotice("尚不能生成起诉状", "请填写建议管辖法院（民事起诉状需要载明受诉法院）。")
+        return ExportNotice("尚不能生成起诉状", "请填写建议管辖法院（民事起诉状需要载明受诉法院）。", focus_key="court_name")
     return None
 
 
-def preservation_notice(model):
+def preservation_notice(model, *, eligibility=None):
     preservation = getattr(model, "preservation", None)
     if not preservation or not preservation.enabled:
         return None
-    result = evaluate_preservation_eligibility(model, preservation)
+    result = eligibility if eligibility is not None else evaluate_preservation_eligibility(model, preservation)
     if not result.eligible:
-        return ExportNotice("尚不能生成财产保全申请书", result.reason)
+        focus_key = getattr(result, "focus_key", "")
+        target = "claim" if focus_key == "court_name" else (
+            "disable" if getattr(model, "labor_procedure", None) == PROCEDURE_NOT_APPLIED else
+            "targets" if result.needs_target_selection else "configure"
+        )
+        return ExportNotice("尚不能生成财产保全申请书", result.reason, target=target, focus_key=focus_key)
     if result.warnings:
         return ExportNotice(
             "财产保全风险提示",
             "\n".join(result.warnings) + "\n请人工核对后再行提交（仍将继续生成文书）。",
-            blocking=False,
+            blocking=False, target="configure",
         )
     return None

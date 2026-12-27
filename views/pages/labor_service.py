@@ -547,6 +547,27 @@ class LaborServiceClaimPage(_TitledPage):
             require_court=True,
         ).eligible
 
+    def _widget_for_focus_key(self, focus_key):
+        """Resolve existing evaluator metadata without running a page validation."""
+        focus_map = {
+            "not_labor": self.not_labor_group.checkedButton() or self.not_labor_unknown,
+            "no_injury": self.no_injury_group.checkedButton() or self.no_injury_unknown,
+            "no_construction": self.no_construction_group.checkedButton() or self.no_construction_unknown,
+            "settlement": self.settlement_group.checkedButton() or self.settlement_unknown,
+            "partial_payment": self.partial_group.checkedButton() or self.partial_unknown,
+            "payment_table": self.payment_table,
+            "unpaid_amount": self.unpaid_amount,
+            "agreed_total": self.agreed_total,
+            "ls_interest_mode": self.ls_interest_mode_combo,
+            "interest_start_date": self.interest_start_date,
+            "interest_rate": self.interest_rate,
+            "work_content": self.work_content,
+            "work_period": self.work_period,
+            "pay_standard": self.pay_standard,
+            "court_name": self.court_name,
+        }
+        return focus_map.get(focus_key)
+
     def validatePage(self):
         self._refresh_conditional()
         elig = self.evaluate_current(
@@ -555,20 +576,7 @@ class LaborServiceClaimPage(_TitledPage):
         )
         if not elig.eligible:
             _set_status(self.cond_hint, elig.reason)
-            focus_map = {
-                "not_labor": self.not_labor_group.checkedButton() or self.not_labor_unknown,
-                "no_injury": self.no_injury_group.checkedButton() or self.no_injury_unknown,
-                "no_construction": self.no_construction_group.checkedButton() or self.no_construction_unknown,
-                "settlement": self.settlement_group.checkedButton() or self.settlement_unknown,
-                "partial_payment": self.partial_group.checkedButton() or self.partial_unknown,
-                "payment_table": self.payment_table,
-                "unpaid_amount": self.unpaid_amount,
-                "agreed_total": self.agreed_total,
-                "ls_interest_mode": self.ls_interest_mode_combo,
-                "interest_start_date": self.interest_start_date,
-                "interest_rate": self.interest_rate,
-            }
-            target = focus_map.get(elig.focus_key)
+            target = self._widget_for_focus_key(elig.focus_key)
             if target is not None:
                 target.setFocus()
             return False

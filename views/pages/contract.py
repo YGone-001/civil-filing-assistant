@@ -630,6 +630,35 @@ class ContractClaimPage(_TitledPage):
             require_court=True,
         ).eligible
 
+    def _widget_for_focus_key(self, focus_key):
+        """Resolve existing evaluator metadata without running a page validation."""
+        focus_map = {
+            "contract_role": self.contract_role_combo,
+            "delivery_date": self.delivery_date,
+            "unpaid_amount": self.unpaid_amount,
+            "buyer_subject_type": self.buyer_subject_combo,
+            "buyer_delivery_status": self.buyer_delivery_combo,
+            "buyer_breach_type": self.buyer_breach_combo,
+            "buyer_breach_detail": self.buyer_breach_detail,
+            "buyer_termination_basis": self.buyer_term_basis_combo,
+            "buyer_termination_date": self.buyer_termination_date,
+            "buyer_paid_amount": self.buyer_paid_amount,
+            "buyer_pay_date": self.buyer_pay_date,
+            "buyer_objection_date": self.buyer_objection_date,
+            "buyer_refund_amount": self.buyer_refund_amount,
+            "buyer_price_reduction_amount": self.buyer_price_reduction_amount,
+            "buyer_penalty_amount": self.buyer_penalty_amount,
+            "court_name": self.court_name,
+            "is_delivered": self.is_delivered_group.checkedButton() or self.del_unknown,
+            "contract_date": self.contract_date,
+            "contract_name": self.contract_name,
+            "product_name": self.product_name,
+            "total_amount": self.total_amount,
+            "buyer_quality_notified": self.quality_notified_group.checkedButton() or self.quality_notified_unknown,
+            "buyer_claims": next(iter(self._buyer_claim_checks.values()), None),
+        }
+        return focus_map.get(focus_key)
+
     def validatePage(self):
         eligibility = self.evaluate_current(
             require_required_fields=True,
@@ -637,25 +666,7 @@ class ContractClaimPage(_TitledPage):
         )
         if not eligibility.eligible:
             _set_status(self.cond_hint, eligibility.reason)
-            focus_map = {
-                "contract_role": self.contract_role_combo,
-                "delivery_date": self.delivery_date,
-                "unpaid_amount": self.unpaid_amount,
-                "buyer_subject_type": self.buyer_subject_combo,
-                "buyer_delivery_status": self.buyer_delivery_combo,
-                "buyer_breach_type": self.buyer_breach_combo,
-                "buyer_breach_detail": self.buyer_breach_detail,
-                "buyer_termination_basis": self.buyer_term_basis_combo,
-                "buyer_termination_date": self.buyer_termination_date,
-                "buyer_paid_amount": self.buyer_paid_amount,
-                "buyer_pay_date": self.buyer_pay_date,
-                "buyer_objection_date": self.buyer_objection_date,
-                "buyer_refund_amount": self.buyer_refund_amount,
-                "buyer_price_reduction_amount": self.buyer_price_reduction_amount,
-                "buyer_penalty_amount": self.buyer_penalty_amount,
-                "court_name": self.court_name,
-            }
-            target = focus_map.get(eligibility.focus_key)
+            target = self._widget_for_focus_key(eligibility.focus_key)
             if target is not None:
                 target.setFocus()
             return False

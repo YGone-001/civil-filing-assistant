@@ -175,7 +175,7 @@ def test_failed_export_snapshot_is_never_shown_as_ready_and_can_be_retried(qapp,
         prepare_case(wizard, "loan")
         page = wizard.export_page
         page.preservation_checkbox.setChecked(True)
-        original = model_builder.build_case_model
+        original = model_builder.build_export_snapshot
         attempts = []
 
         def build_once_per_visit(view):
@@ -184,7 +184,7 @@ def test_failed_export_snapshot_is_never_shown_as_ready_and_can_be_retried(qapp,
                 raise ValueError("虚构案情片段")
             return original(view)
 
-        monkeypatch.setattr(model_builder, "build_case_model", build_once_per_visit)
+        monkeypatch.setattr(model_builder, "build_export_snapshot", build_once_per_visit)
         page.initializePage()
         assert len(attempts) == 1
         assert "无法" in page.preservation_status_label.text()

@@ -2,12 +2,13 @@
 
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QFrame, QScrollArea, QSplitter, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QSplitter, QVBoxLayout, QWidget
 
 from models.base import CaseTemplate
 from models.preservation import PreservationEligibility
-from presenters.export_review import export_review_items
+from presenters.case_checks import ExportNotice, case_notice, incomplete_parties_notice, preservation_notice, unavailable_case_notice, unsupported_case_notice
+from presenters.export_review import ReviewItem, export_review_items
 from views.export_directory import ExportDirectoryPanel
 from views.export_documents import DocumentCards
 from views.export_fees import CourtFeePanel
@@ -15,8 +16,8 @@ from views.export_preservation import PreservationPanel
 from views.export_preview import ExportPreviewPane, _PreviewDialog  # re-export for wizard_pages
 from views.export_review import ExportReviewPanel
 from views.pages.base import _TitledPage
-from views.pages.common import _set_status
-from views.theme import EXPORT_MAX_WIDTH, SPACING_MD
+from views.pages.common import _ClaimSectionNavigation, _set_status
+from views.theme import ERROR_LABEL, EXPORT_MAX_WIDTH, HINT_LABEL, SPACING_MD, SPACING_SM
 from views.widgets import content_column
 
 
@@ -26,6 +27,9 @@ class _Snapshot:
     arbitration: bool
     eligibility: PreservationEligibility | None
     pending_evidence: int
+    choices: dict | None = None
+    case_assessment: ExportNotice | None = None
+    preservation_assessment: ExportNotice | None = None
 
 
 class _ExportPanelScrollArea(QScrollArea):
@@ -49,6 +53,8 @@ class _ExportPanelScrollArea(QScrollArea):
 
 
 class ExportPage(_TitledPage):
+    review_state_changed = Signal()
+
     def __init__(self):
         super().__init__()
         self.set_page_title("核对与导出")
@@ -102,6 +108,17 @@ class ExportPage(_TitledPage):
 
         outer = QVBoxLayout()
         outer.setContentsMargins(0, 4, 0, 0)
+        outer.setSpacing(SPACING_SM)
+        self.review_summary = QLabel()
+        self.review_summary.setObjectName(HINT_LABEL)
+        self.review_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.review_summary.setWordWrap(True)
+        self.review_summary.setAccessibleDescription("显示本次已发现的首项案情问题、独立保全检查及普通提醒；不表示所有待修改内容均已枚举，生成时仍会再次校验。")
+        self.review_summary.setToolTip(self.review_summary.accessibleDescription())
+        outer.addWidget(self.review_summary)
+        self._review_items = ()
+        self.directory.stateChanged.connect(self._render_review_summary)
+        self._set_review_items([self._unavailable_item()])
         outer.addWidget(self.workbench_splitter, 1)
         self.setLayout(content_column(outer, max_width=EXPORT_MAX_WIDTH))
         self._bind_controls()
@@ -145,19 +162,67 @@ class ExportPage(_TitledPage):
 
         return wizard.labor_claim_page.get_labor_procedure() == PROCEDURE_NOT_APPLIED
 
+    @classmethod
+    def _unavailable_item(cls):
+        notice = unavailable_case_notice()
+        return ReviewItem(notice.target, notice.message, "返回案情", True)
+
     def _snapshot(self):
-        from presenters.model_builder import build_case_model
+        from presenters.model_builder import build_export_snapshot, is_supported_case_type
 
         arbitration = self._arbitration_mode()
         wizard = self.wizard()
+        precheck = None
         try:
-            model = build_case_model(wizard)
-            # Only a validated case can be used to look up cached evidence.
+            case_type = wizard.field("case_type")
+            if not is_supported_case_type(case_type):
+                return _Snapshot(None, arbitration, None, 0, case_assessment=unsupported_case_notice())
+            if not wizard.party_page.parties_complete():
+                precheck = incomplete_parties_notice()
+            model, choices = build_export_snapshot(wizard)
             pending = len(wizard.evidence_page.pending_suggestion_rows())
         except Exception:
-            # All panels see the same failure. Retry only on the next user action.
-            return _Snapshot(None, arbitration, None, 0)
-        return _Snapshot(model, arbitration, self.preservation_group.assess(model, arbitration), pending)
+            return _Snapshot(None, arbitration, None, 0, case_assessment=precheck or unavailable_case_notice())
+        try:
+            assessment = precheck or case_notice(case_type, model, choices)
+        except Exception:
+            assessment = unavailable_case_notice()
+        # Assess preservation independently, even if the case gate blocks. The
+        # actual final notice uses precisely the same evaluator outcome.
+        eligibility = self.preservation_group.assess(model, False)
+        if self.preservation_group.enabled and eligibility is None:
+            protection = ExportNotice("暂无法核对", "暂无法核对保全信息，请检查配置。", target="configure")
+        else:
+            protection = preservation_notice(model, eligibility=eligibility)
+        return _Snapshot(model, arbitration, eligibility, pending, choices, assessment, protection)
+
+    @property
+    def first_blocking_review(self):
+        return next((item for item in self._review_items if item.blocking), None)
+
+    def _set_review_items(self, items):
+        self._review_items = tuple(items)
+        blocking = sum(item.blocking for item in items)
+        self._render_review_summary()
+        style = ERROR_LABEL if blocking else HINT_LABEL
+        if self.review_summary.objectName() != style:
+            self.review_summary.setObjectName(style)
+            self.review_summary.style().unpolish(self.review_summary)
+            self.review_summary.style().polish(self.review_summary)
+        self.review_panel.set_items(items)
+        self.review_state_changed.emit()
+
+    def _render_review_summary(self, *_):
+        blocking = sum(item.blocking for item in self._review_items)
+        ordinary = len(self._review_items) - blocking
+        self.review_summary.setText(f"已发现：阻止生成 {blocking} 项  |  普通提醒 {ordinary} 项  |  {self.directory.state_summary}")
+
+    def focus_blocking_review(self):
+        item = self.first_blocking_review
+        if item is not None:
+            self._review_target(item)
+            return True
+        return False
 
     def initializePage(self):
         self.preservation_group.manual_claim_confirmed = False
@@ -169,7 +234,7 @@ class ExportPage(_TitledPage):
     def cleanupPage(self):
         self.preservation_group.end_visit()
         self.preview.clear()
-        self.review_panel.set_items([])
+        self._set_review_items([])
         self.court_fee_group.clear()
         _set_status(self.evidence_hint, "")
 
@@ -220,11 +285,11 @@ class ExportPage(_TitledPage):
             if snapshot.arbitration and self.wizard().party_page.third_party_widgets:
                 messages.append("已填写的第三人信息会保留在草稿中，仅用于民事文书。")
         _set_status(self.evidence_hint, "\n".join(messages))
-        self.review_panel.set_items(export_review_items(
+        self._set_review_items(export_review_items(
             snapshot.model, pending_count=snapshot.pending_evidence,
-            preservation_enabled=enabled, arbitration=snapshot.arbitration,
-            eligibility=snapshot.eligibility,
+            case_assessment=snapshot.case_assessment, preservation_assessment=snapshot.preservation_assessment,
         ))
+        self.directory.sync_context(snapshot.model, snapshot.choices)
 
     def _switch_preview_tab(self, tab):
         self.refresh_inline_preview(tab=tab)
@@ -263,27 +328,100 @@ class ExportPage(_TitledPage):
     def _last_preview_html(self):
         return self.preview.last_html
 
-    def _review_target(self, target):
+    @staticmethod
+    def _sync_claim_section(page, widget):
+        nav = page.findChild(_ClaimSectionNavigation)
+        if nav is None or widget is None:
+            return
+        nav.refresh()
+        for index, section in enumerate(nav._visible_sections):
+            if section is widget or section.isAncestorOf(widget):
+                # Only synchronize the chapter selector; its explicit Jump
+                # action is not invoked and neither focus nor input is changed.
+                nav.section_combo.setCurrentIndex(index)
+                break
+
+    @staticmethod
+    def _claim_focus(page, key):
+        resolver = getattr(page, "_widget_for_focus_key", None)
+        if callable(resolver):
+            try:
+                widget = resolver(key)
+            except (KeyError, IndexError, ValueError):
+                widget = None
+        else:
+            aliases = {
+                "adult_hs_enrolled": "adult_hs_unknown", "adult_independent": "adult_indep_unknown",
+            }
+            if key == "increase_grounds":
+                widget = next(iter(getattr(page, "_increase_ground_checks", {}).values()), None)
+            else:
+                widget = getattr(page, aliases.get(key, key), None) if key else None
+        if isinstance(widget, QWidget) and widget.isVisibleTo(page) and widget.isEnabled():
+            widget.setFocus()
+            ExportPage._sync_claim_section(page, widget)
+            parent = widget.parentWidget()
+            while parent is not None and parent is not page:
+                if isinstance(parent, QScrollArea):
+                    parent.ensureWidgetVisible(widget)
+                    break
+                parent = parent.parentWidget()
+        else:
+            # An evaluator without a field key identifies a page, not a guessed
+            # field. The chapter control supplies a truthful page-level target.
+            nav = page.findChild(_ClaimSectionNavigation)
+            if nav is not None:
+                nav.section_combo.setFocus()
+
+    def _review_target(self, item):
         wizard = self.wizard()
+        if wizard is None:
+            return
+        target = item.target if isinstance(item, ReviewItem) else item
+        focus_key = item.focus_key if isinstance(item, ReviewItem) else ""
         if target == "disable":
             self.preservation_checkbox.setFocus()
             self.workbench_splitter.widget(0).ensureWidgetVisible(self.preservation_checkbox)
         elif target in ("targets", "configure"):
             self.open_preservation_dialog(focus_targets=target == "targets")
+        elif target == "case":
+            wizard._jump_to_step(1)
+            if wizard.currentPage() is wizard.case_selection_page:
+                selection = wizard.case_selection_page
+                cards = [card for _, card in selection._case_cards if card.isVisible() and card.isEnabled()]
+                card = next((card for card in cards if card.isChecked()), cards[0] if cards else None)
+                if card is not None:
+                    card.setFocus()
+                    selection.case_scroll.ensureWidgetVisible(card)
+        elif target in ("party", "party_plaintiff"):
+            wizard._jump_to_step(2)
+            if wizard.currentPage() is wizard.party_page:
+                if target == "party_plaintiff":
+                    wizard.party_page.jump_to_role(0)
+                else:
+                    wizard.party_page.focus_first_invalid()
         elif target == "evidence":
             wizard._jump_to_step(4)
             page = wizard.evidence_page
-            rows = page.pending_suggestion_rows()
-            if rows:
-                page.table.setCurrentCell(rows[0], 0)
-                page.table.selectRow(rows[0])
-            page.table.setFocus()
-        elif target in ("property", "wages"):
+            if wizard.currentPage() is page:
+                rows = page.pending_suggestion_rows()
+                if rows:
+                    page.table.setCurrentCell(rows[0], 0)
+                    page.table.selectRow(rows[0])
+                page.table.setFocus()
+        elif target in ("property", "wages", "claim"):
             wizard._jump_to_step(3)
+            page = wizard.currentPage()
+            if page is self:
+                return
             if target == "property":
                 wizard.property_claim_page.focus_review_field()
-            else:
+                self._sync_claim_section(page, wizard.focusWidget())
+            elif target == "wages":
                 wizard.labor_claim_page.unpaid_months.setFocus()
+                self._sync_claim_section(page, wizard.labor_claim_page.unpaid_months)
+            else:
+                self._claim_focus(page, focus_key)
 
     @property
     def output_dir(self):
@@ -314,7 +452,9 @@ class ExportPage(_TitledPage):
         self.directory.show_export_result(target_dir, files)
 
     def _reveal_export_result(self):
-        self.workbench_splitter.widget(0).ensureWidgetVisible(self.open_result_btn)
+        failure = getattr(self.directory, "failure_label", None)
+        target = failure if failure is not None and failure.isVisible() else self.open_result_btn
+        self.workbench_splitter.widget(0).ensureWidgetVisible(target)
 
     def open_last_export_directory(self):
         self.directory.open_last_export_directory()

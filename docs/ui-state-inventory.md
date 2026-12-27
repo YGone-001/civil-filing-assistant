@@ -262,14 +262,14 @@
 
 ## 12. 证据页（`EvidencePage`，第 4 步）
 
-案由说明及编辑提示下方为操作栏，可添加、删除、移动证据或确认选中及全部建议。符合条件时展示关联候选。表格的行标题显示序号和状态，底部汇总已确认与待确认的项数。
+案由说明及编辑提示下方为证据操作栏，可添加本人证据、删除、移动、查看全文，也可确认选中／全部待确认材料或撤销确认。确认列入需要用户明确选择本人确有且愿意列入；确认对话框默认取消。符合条件时展示关联候选。行标题显示序号和是否列入，摘要按实际确认非空、待确认和空白计数。
 
 | 状态 ID | 说明 | 到达方式 | 核对方式 |
 |---|---|---|---|
 | `evidence-suggested` | 默认建议显示待确认及底色 | 进入页面 | `O` + `N` |
-| `evidence-selection-confirmed` | 仅第一行已确认，选中第三行，第二行仍待确认 | 选中第一行并点击“确认选中建议”，再选第三行 | `O` + `N` |
-| `evidence-mixed` | 全部确认后添加手工行 | `confirm_all_suggestions()` 后 `add_row()` | `O` |
-| `evidence-all-confirmed` | 全部确认后摘要变化 | `confirm_all_suggestions()` | `O` |
+| `evidence-selection-confirmed` | 仅第一行已确认，选中第三行，第二行仍待确认 | 选中第一行并点击“确认选中列入”，明确确认后再选第三行 | `O` + `N` |
+| `evidence-mixed` | 全部确认后添加手工行 | 明确确认 `confirm_all_suggestions()` 后 `add_row()` | `O` |
+| `evidence-all-confirmed` | 全部确认后摘要变化 | 明确确认 `confirm_all_suggestions()` | `O` |
 | `evidence-empty-cleared` | 清空后的空表提示 | `clear_all_rows()` | `O` |
 | `evidence-row-selected` | 选中中间行：删除 / 上移 / 下移可用性 | `table.selectRow(i)` | `O` |
 | `evidence-linked` | 律师费快捷填写后的关联证据候选区 | `refresh_linked_candidates("loan")` | `O` |
@@ -280,12 +280,12 @@
 
 ## 13. 核对与导出页（`ExportPage`，第 5 步）
 
-左栏依次显示生成前核对（有待处理项时）、文书卡片、可选财产保全、费用参考、保存位置和最近一次成功生成的文件。右栏显示当前文书近似预览，可通过卡片或标签切换并放大查看。
+固定区显示必需问题与人工核对摘要。左栏依次显示生成前核对、文书卡片、可选财产保全、费用参考、保存位置和最近一次成功生成的文件（明确是否属于当前填写）；右栏显示当前文书近似预览，可通过卡片或标签切换并放大查看。阻止状态不直接生成，普通提醒不阻止原有合规路径。
 
 | 状态 ID | 说明 | 到达方式 | 核对方式 |
 |---|---|---|---|
 | `export-default` | 借贷三份文书卡片及主文书预览 | 走到第 5 步 | `O` + `N` |
-| `export-review` | 阻止生成的项目优先显示，人工核对项允许继续生成 | 物业费自填金额偏离估算，保留待确认建议并清空保全对象 | `O:def/min/d150` + `N` |
+| `export-review` | 阻止生成的项目优先显示，主按钮指引处理；人工核对项允许继续生成 | 物业费自填金额偏离估算，保留待确认建议并清空保全对象 | `O:def/min/d150` + `N` |
 | `export-private-names` | 保存位置下显示命名选项及正文隐私提示 | 勾选省略当事人名称 | `O:def/min/d150` + `N` |
 | `export-evidence-preview` | 证据顺序和证明目的 | 新增两条后点击证据标签 | `O` + `N` |
 | `export-address-preview` | 多人及企业的送达信息 | 点击送达地址确认书卡片 | `O` + `N` |
@@ -300,7 +300,7 @@
 | `export-preservation-tab-unavailable` | 切到保全 tab：预览区“暂不可用” | `_switch_preview_tab("preservation")` | `O` |
 | `export-preservation-arbitration-blocked` | 仲裁前仍有旧保全勾选时允许取消，取消后禁用 | 切到仲裁前并模拟原有选择 | `O` |
 | `export-preservation-preview` | 预览已选对象的保全申请书 | 完成配置后点击保全标签 | `O:def/min/d150` |
-| `export-result-success` | 显示最近一次成功生成的文件，打开文件夹按钮可见 | 在隔离目录实际导出 | `O` + `N` |
+| `export-result-success` | 显示确由本次填写实际生成的文件，打开文件夹按钮可见 | 在隔离目录实际导出 | `O` + `N` |
 | `export-long-path` | 连续英文与特殊字符路径换行显示 | 滚动至保存位置 | `O:def/min/d150` |
 | `export-preview-error` | 建模失败时的灰色提示 | 异常路径 | 人工核对 |
 | `export-min` / `export-max` / `export-dpi150` | 视口与 DPI 变体 | 视口变体 | `O` |

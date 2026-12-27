@@ -210,12 +210,72 @@ def test_preview_fail_closed_for_every_invalid_type(qapp, monkeypatch, dialog_re
     page.initializePage()
     assert "无法读取" in page.inline_preview.toPlainText()
     assert not page.evidence_hint.text()
-    assert page.review_panel.isHidden()
+    # An invalid type is now an explicit F2 blocking correction, not a
+    # silently hidden review panel. It still cannot construct any preview.
+    from presenters.case_checks import unsupported_case_notice
+    notice = unsupported_case_notice()
+    assert not page.review_panel.isHidden()
+    assert len(page.review_panel._items) == 1
+    item = page.first_blocking_review
+    assert item is not None and item.blocking and item.target == "case"
+    assert item.message == notice.message and "重选案由" in item.action
+    assert "阻止生成 1 项" in page.review_summary.text()
     page.show_preview()  # must not raise (incl. unhashable)
     assert not page._last_preview_text and not page._last_preview_html
 
     assert any(entry["kind"] == "warning" for entry in dialog_recorder)
     assert not any(entry["kind"] == "critical" for entry in dialog_recorder)
+
+
+@pytest.mark.parametrize("bad", INVALID_CASE_TYPES)
+def test_invalid_type_review_mouse_keyboard_and_direct_export_never_write(
+    qapp, monkeypatch, tmp_path, bad
+):
+    """Start on the real valid route, then invalidate only the case identity."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QWizard
+    from helpers import prepare_case, navigate_to_export
+    from views.draft_io import capture_draft
+    from views.theme import SECONDARY_BUTTON
+
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan")
+    wizard.show()
+    qapp.processEvents()
+    output = tmp_path / "must-not-be-created"
+    wizard.export_page.output_dir = str(output)
+
+    for activation in ("mouse", "return"):
+        finish = navigate_to_export(wizard)
+        before = capture_draft(wizard, resume_page="case_selection")
+        original = wizard.field
+        with monkeypatch.context() as isolated:
+            isolated.setattr(wizard, "field", lambda name: bad if name == "case_type" else original(name))
+            page = wizard.export_page
+            page.refresh_inline_preview()
+            qapp.processEvents()
+            assert "无法读取" in page.inline_preview.toPlainText()
+            assert not page._last_preview_text and not page._last_preview_html
+            assert page.first_blocking_review.blocking
+            assert page.first_blocking_review.target == "case"
+            assert finish.isEnabled() and finish.objectName() == SECONDARY_BUTTON
+            assert finish.text() == "先处理必需问题"
+            assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+            assert not output.exists() and not list(tmp_path.rglob("*.docx"))
+            finish.setFocus()
+            if activation == "mouse":
+                QTest.mouseClick(finish, Qt.MouseButton.LeftButton)
+            else:
+                QTest.keyClick(finish, Qt.Key.Key_Return)
+            qapp.processEvents()
+            assert wizard.currentPage() is wizard.case_selection_page
+            assert not output.exists() and not list(tmp_path.rglob("*.docx"))
+        # The backing case selection and all ordinary input survive; resolving
+        # the synthetic invalid accessor doesn't implicitly switch or rewrite it.
+        assert wizard.field("case_type") == "loan"
+        assert capture_draft(wizard, resume_page="case_selection") == before
+    wizard.hide()
 
 
 def test_wizard_routing_never_reaches_a_claim_page_for_unknown_type(qapp, monkeypatch):

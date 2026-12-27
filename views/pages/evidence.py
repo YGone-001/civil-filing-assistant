@@ -10,7 +10,11 @@ from html import escape
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
+    QAbstractItemDelegate,
     QCheckBox,
+    QDialog,
+    QDialogButtonBox,
+    QPlainTextEdit,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -47,27 +51,28 @@ class EvidencePage(_TitledPage):
         self.set_page_title("证据清单（选填）")
 
         layout = QVBoxLayout()
-        layout.setSpacing(6)
+        layout.setSpacing(4)
         self.desc_label = QLabel("请列出您准备提交的证据。")
         layout.addWidget(self.desc_label)
 
-        self.edit_hint = QLabel("双击单元格编辑内容。按住 Ctrl 可选中多行，按住 Shift 可连续选择。")
+        self.edit_hint = QLabel("双击或按 F2 编辑；Ctrl 多选、Shift 连选。选中一行可查看完整内容。")
         self.edit_hint.setObjectName(INFO_LABEL)
         self.edit_hint.setWordWrap(True)
         layout.addWidget(self.edit_hint)
 
         self.confirm_hint = QLabel(
-            "确认建议证据时，可点“确认选中建议”或“确认全部建议”。"
-            "直接修改文字后仍为建议状态，只有标为“已确认”的行会写入清单。"
+            "系统建议不代表本人确有该证据，修改文字也不会确认。"
+            "本人确有并选择列入才可确认或自行添加；撤销确认保留原文。"
         )
         self.confirm_hint.setObjectName(HINT_LABEL)
         self.confirm_hint.setWordWrap(True)
         layout.addWidget(self.confirm_hint)
 
         btn_layout = QHBoxLayout()
-        self.add_row_btn = QPushButton("添加证据")
+        self.add_row_btn = QPushButton("添加本人证据（列入）")
         self.add_row_btn.setObjectName(SECONDARY_BUTTON)
-        self.add_row_btn.setAccessibleName("添加证据行")
+        self.add_row_btn.setAccessibleName("添加本人证据行")
+        self.add_row_btn.setToolTip("仅添加本人确有且选择列入证据清单的证据；空行不列入。")
         self.add_row_btn.clicked.connect(self._on_add_blank_row)
         self.remove_row_btn = QPushButton("删除选中行")
         self.remove_row_btn.setObjectName(DANGER_BUTTON)
@@ -81,28 +86,48 @@ class EvidencePage(_TitledPage):
         self.move_down_btn.setObjectName(SECONDARY_BUTTON)
         self.move_down_btn.setAccessibleName("下移选中证据行")
         self.move_down_btn.clicked.connect(lambda: self.move_selected_row(1))
-        self.confirm_selected_btn = QPushButton("确认选中建议")
+        self.confirm_selected_btn = QPushButton("确认选中列入")
         self.confirm_selected_btn.setObjectName(SECONDARY_BUTTON)
-        self.confirm_selected_btn.setAccessibleName("确认选中的建议证据")
-        self.confirm_selected_btn.setToolTip("只确认选中行中的待确认建议，其他行保持原状")
+        self.confirm_selected_btn.setAccessibleName("确认所选证据列入清单")
+        self.confirm_selected_btn.setToolTip("仅确认所选待确认行，须明确本人确有并选择列入清单。")
         self.confirm_selected_btn.clicked.connect(self.confirm_selected_suggestions)
-        self.confirm_suggested_btn = QPushButton("确认全部建议")
+        self.confirm_suggested_btn = QPushButton("确认全部列入")
         self.confirm_suggested_btn.setObjectName(SECONDARY_BUTTON)
-        self.confirm_suggested_btn.setAccessibleName("确认全部建议证据")
+        self.confirm_suggested_btn.setAccessibleName("确认所有待确认非空证据列入清单")
         self.confirm_suggested_btn.setAccessibleDescription(
-            "确认清单内全部建议证据，包括未选中的行"
+            "确认所有待确认的非空行，包括未选中行；撤销确认的行也在此范围"
         )
         self.confirm_suggested_btn.clicked.connect(self.confirm_all_suggestions)
         btn_layout.addWidget(self.add_row_btn)
         btn_layout.addWidget(self.remove_row_btn)
         btn_layout.addWidget(self.move_up_btn)
         btn_layout.addWidget(self.move_down_btn)
-        btn_layout.addWidget(self.confirm_selected_btn)
-        btn_layout.addWidget(self.confirm_suggested_btn)
+        self.read_row_btn = QPushButton("查看全文")
+        self.read_row_btn.setObjectName(SECONDARY_BUTTON)
+        self.read_row_btn.setAccessibleName("查看选中证据的完整内容")
+        self.read_row_btn.clicked.connect(self.show_selected_row)
+        btn_layout.addWidget(self.read_row_btn)
         btn_layout.addStretch(1)
-        btn_widget = QWidget()
-        btn_widget.setLayout(btn_layout)
-        layout.addWidget(btn_widget)
+        layout.addLayout(btn_layout)
+
+        decision_row = QHBoxLayout()
+        self.revoke_confirmation_btn = QPushButton("撤销选中确认")
+        self.revoke_confirmation_btn.setObjectName(SECONDARY_BUTTON)
+        self.revoke_confirmation_btn.setAccessibleDescription(
+            "保留所选行的内容与顺序，恢复为待确认并从导出清单排除"
+        )
+        self.revoke_confirmation_btn.clicked.connect(self.revoke_selected_confirmation)
+        decision_row.addWidget(self.confirm_selected_btn)
+        decision_row.addWidget(self.confirm_suggested_btn)
+        decision_row.addWidget(self.revoke_confirmation_btn)
+        decision_row.addStretch(1)
+        layout.addLayout(decision_row)
+
+        self.summary_label = QLabel("")
+        self.summary_label.setObjectName(HINT_LABEL)
+        self.summary_label.setWordWrap(True)
+        self.summary_label.setAccessibleName("证据清单摘要")
+        layout.addWidget(self.summary_label)
 
         self.linked_candidates_box = QGroupBox("关联证据候选（按补充诉讼请求提示）")
         self.linked_candidates_box.setObjectName(SECTION_BOX)
@@ -111,7 +136,8 @@ class EvidencePage(_TitledPage):
         linked_layout.setSpacing(SPACING_SM)
 
         self.linked_candidates_hint = QLabel(
-            "以下证据根据当前案由及已填补充请求提示，请勾选后点击“添加选中关联证据”主动加入清单（不会自动修改已有行）："
+            "系统根据已填写的补充请求提示可能相关的证据。仅勾选本人确有并选择列入的证据，"
+            "随后确认添加；勾选本身不会写入清单。"
         )
         self.linked_candidates_hint.setObjectName(HINT_LABEL)
         self.linked_candidates_hint.setWordWrap(True)
@@ -122,9 +148,9 @@ class EvidencePage(_TitledPage):
         linked_layout.addLayout(self._linked_candidate_layout)
 
         linked_btn_row = QHBoxLayout()
-        self.add_linked_btn = QPushButton("添加选中关联证据")
+        self.add_linked_btn = QPushButton("确认并添加选中关联证据")
         self.add_linked_btn.setObjectName(SECONDARY_BUTTON)
-        self.add_linked_btn.setAccessibleName("添加选中的关联证据")
+        self.add_linked_btn.setAccessibleName("确认并添加选中的关联证据")
         self.add_linked_btn.clicked.connect(self.add_selected_linked_candidates)
         linked_btn_row.addWidget(self.add_linked_btn)
         linked_btn_row.addStretch(1)
@@ -136,12 +162,13 @@ class EvidencePage(_TitledPage):
 
         self.table = QTableWidget(0, 2)
         self.table.setHorizontalHeaderLabels(["证据名称", "证明目的"])
+        self.table.horizontalHeaderItem(1).setToolTip("证明目的仅是拟证明的内容，不代表事实已证实或已获采信。")
         # Comfortable row density and zebra striping keep multi-row evidence
         # lists scannable; both are presentation-only.
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.table.setAlternatingRowColors(True)
         self.table.setAccessibleName("证据清单表格")
-        self.table.setAccessibleDescription("可编辑表格，双击单元格编辑证据名称和证明目的")
+        self.table.setAccessibleDescription("可编辑表格，双击或按 F2 编辑；待确认行不列入，已确认行列入。选中一行可查看全文。证明目的仅是拟证明内容，不代表事实已证实或已获采信。")
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -151,12 +178,6 @@ class EvidencePage(_TitledPage):
         # panel; leftover page height stays empty below the summary.
         self.table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.table)
-
-        self.summary_label = QLabel("")
-        self.summary_label.setObjectName(HINT_LABEL)
-        self.summary_label.setWordWrap(True)
-        self.summary_label.setAccessibleName("证据清单摘要")
-        layout.addWidget(self.summary_label)
 
         # Derived from item flags, never from row positions or a second counter.
         self._suggested_count = 0
@@ -191,6 +212,34 @@ class EvidencePage(_TitledPage):
 
         self.setLayout(_wrap_in_scroll(layout))
 
+    def _settle_active_editor(self):
+        """Commit and close the actual Qt delegate before an explicit row action.
+
+        Observation (draft fingerprint/preview/counts) never calls this method.
+        Closing the editor before reordering prevents its old index from
+        subsequently writing onto a different row.
+        """
+        from drafts.errors import DraftValidationError
+        from views import dialogs
+        from views.draft_io import active_table_editor
+
+        try:
+            active = active_table_editor(self.table)
+        except DraftValidationError:
+            dialogs.warning(self, "请先完成编辑", "请先完成当前证据单元格的编辑，再执行此操作。")
+            return False
+        if active is None:
+            return True
+        editor, item = active
+        value = editor.text()
+        self.table.commitData(editor)
+        if item.text() != value:
+            from views import dialogs
+            dialogs.warning(self, "请先完成编辑", "证据单元格尚未完成保存，请核对输入。")
+            return False
+        self.table.closeEditor(editor, QAbstractItemDelegate.EndEditHint.NoHint)
+        return True
+
     def _selected_case(self):
         wizard = self.wizard()
         return wizard.field("case_type") if wizard is not None else self._loaded_case_type
@@ -202,6 +251,8 @@ class EvidencePage(_TitledPage):
         case_type = self._selected_case()
         if case_type == self._loaded_case_type:
             return False
+        if not self._settle_active_editor():
+            return True
         previous = self._loaded_case_type
         if previous is not None:
             self._stashed_rows[previous] = self._collect_rows()
@@ -437,10 +488,10 @@ class EvidencePage(_TitledPage):
         for row in range(rows):
             if self._is_suggested_row(row):
                 pending += 1
-                state = "待确认"
+                state = "待确认 · 不列入"
             elif self._row_content(row):
                 confirmed += 1
-                state = "已确认"
+                state = "已确认 · 列入"
             else:
                 state = "空白"
             caption = f"{row + 1} · {state}"
@@ -452,13 +503,13 @@ class EvidencePage(_TitledPage):
         self._suggested_count = pending
         if rows == 0:
             text = (
-                "当前清单为空；可点击“添加证据”自行录入，"
+                "当前清单为空；可点击“添加本人证据”自行录入，"
                 f"没有需要提交的证据也可继续下一步（最多 {MAX_EVIDENCE_ROWS} 行）。"
             )
         else:
             text = (
                 f"共 {rows} 行：已确认 {confirmed} 项（将写入证据清单），"
-                f"待确认建议 {pending} 项；最多 {MAX_EVIDENCE_ROWS} 行。"
+                f"待确认 {pending} 项（不列入），空白 {rows - confirmed - pending} 行；最多 {MAX_EVIDENCE_ROWS} 行。"
             )
         self.summary_label.setText(text)
         self._sync_row_action_buttons()
@@ -471,11 +522,15 @@ class EvidencePage(_TitledPage):
         self.remove_row_btn.setEnabled(bool(selected_rows))
         self.move_up_btn.setEnabled(single_row > 0)
         self.move_down_btn.setEnabled(0 <= single_row < row_count - 1)
-        self.confirm_selected_btn.setEnabled(any(self._is_suggested_row(row) for row in selected_rows))
-        self.confirm_suggested_btn.setEnabled(self._suggested_count > 0)
+        self.confirm_selected_btn.setEnabled(any(self._is_suggested_row(row) and self._row_content(row) for row in selected_rows))
+        self.confirm_suggested_btn.setEnabled(any(self._is_suggested_row(row) and self._row_content(row) for row in range(row_count)))
+        self.revoke_confirmation_btn.setEnabled(any(not self._is_suggested_row(row) and self._row_content(row) for row in selected_rows))
+        self.read_row_btn.setEnabled(single_row >= 0)
 
     def move_selected_row(self, delta):
         """Move the single selected evidence row up (``-1``) or down (``+1``)."""
+        if not self._settle_active_editor():
+            return False
         if self._activate_selected_case():
             return False
         selection = self.table.selectionModel()
@@ -531,11 +586,25 @@ class EvidencePage(_TitledPage):
                 item.setData(Qt.ItemDataRole.UserRole, None)
                 item.setData(Qt.ItemDataRole.BackgroundRole, None)
 
-    def _confirm_suggestions(self, rows):
+    def _confirm_suggestions(self, rows, *, all_rows=False):
+        from views import dialogs
+        if not self._settle_active_editor():
+            return None
         if self._activate_selected_case():
             return
-        pending = [row for row in rows if self._is_suggested_row(row)]
+        pending = [row for row in rows if self._is_suggested_row(row) and self._row_content(row)]
         if not pending:
+            return
+        case_type = self._loaded_case_type
+        before = self._collect_rows()
+        scope = "全部待确认的非空行（包括未选中行）" if all_rows else "选中的待确认非空行"
+        if not dialogs.confirm(
+            self, "确认列入证据清单",
+            f"您即将确认{scope}共 {len(pending)} 项。请仅在本人确有这些证据，并选择将其列入清单时确认。系统建议并不代表证据真实存在。",
+            positive="本人确有并列入",
+        ):
+            return
+        if self._selected_case() != case_type or self._loaded_case_type != case_type or self._collect_rows() != before:
             return
         # Updating each item role emits itemChanged. Recompute the summary
         # and linked candidates once, after the entire selection is settled.
@@ -551,7 +620,57 @@ class EvidencePage(_TitledPage):
 
     def confirm_all_suggestions(self):
         """Promote every suggested row so it is included in the export."""
-        self._confirm_suggestions(range(self.table.rowCount()))
+        self._confirm_suggestions(range(self.table.rowCount()), all_rows=True)
+
+    def revoke_selected_confirmation(self):
+        """Exclude selected included rows without deleting or reordering content."""
+        if not self._settle_active_editor():
+            return None
+        if self._activate_selected_case():
+            return
+        rows = [idx.row() for idx in self.table.selectionModel().selectedRows()
+                if not self._is_suggested_row(idx.row()) and self._row_content(idx.row())]
+        if not rows:
+            return
+        with QSignalBlocker(self.table):
+            for row in rows:
+                for col in range(self.table.columnCount()):
+                    item = self.table.item(row, col)
+                    if item is not None:
+                        item.setData(Qt.ItemDataRole.UserRole, True)
+                        item.setBackground(self._SUGGESTED_TINT)
+        self._refresh_state_after_edit()
+        self._sync_table_metrics()
+
+    def show_selected_row(self):
+        """Keyboard-accessible full-text reader; never changes the table."""
+        if not self._settle_active_editor():
+            return None
+        if self._activate_selected_case():
+            return
+        rows = self.table.selectionModel().selectedRows()
+        if len(rows) != 1:
+            return
+        row = rows[0].row()
+        name, purpose, pending = self._collect_rows()[row]
+        box = QDialog(self)
+        box.setWindowTitle(f"第 {row + 1} 行 · " + ("待确认（不列入）" if pending else "证据全文"))
+        layout = QVBoxLayout(box)
+        reader = QPlainTextEdit(box)
+        reader.setReadOnly(True)
+        reader.setAccessibleName("证据名称及证明目的全文")
+        reader.setPlainText(f"证据名称：\n{name}\n\n证明目的：\n{purpose}")
+        layout.addWidget(reader)
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.button(QDialogButtonBox.StandardButton.Close).setText("关闭")
+        close.rejected.connect(box.reject)
+        layout.addWidget(close)
+        available = box.screen().availableGeometry()
+        box.resize(min(720, int(available.width() * 0.85)), min(420, int(available.height() * 0.75)))
+        try:
+            box.exec()
+        finally:
+            box.deleteLater()
 
     def _collect_rows(self):
         """Snapshot the table as ``(name, target, suggested)`` tuples."""
@@ -585,7 +704,11 @@ class EvidencePage(_TitledPage):
 
     def clear_all_rows(self):
         """Remove every row (new-case/demo entry) and record the cleared state."""
+        if not self._settle_active_editor():
+            return
         self._activate_selected_case(suggest_if_new=False)
+        if self._selected_case() != self._loaded_case_type:
+            return
         self.table.setRowCount(0)
         if self._loaded_case_type is not None:
             self._case_state[self._loaded_case_type] = self.USER_EXPLICITLY_CLEARED
@@ -595,7 +718,11 @@ class EvidencePage(_TitledPage):
         """Add an empty row from the UI button while respecting the draft row limit."""
         from views import dialogs
 
+        if not self._settle_active_editor():
+            return
         self._activate_selected_case(suggest_if_new=False)
+        if self._selected_case() != self._loaded_case_type:
+            return
         if self.table.rowCount() >= MAX_EVIDENCE_ROWS:
             dialogs.warning(
                 self,
@@ -673,6 +800,8 @@ class EvidencePage(_TitledPage):
         """Add checked linked-evidence candidates as confirmed rows within the row limit."""
         from views import dialogs
 
+        if not self._settle_active_editor():
+            return 0
         if self._activate_selected_case():
             return 0
         selected = [
@@ -709,6 +838,16 @@ class EvidencePage(_TitledPage):
             return 0
 
         to_add = unique_selected[:remaining]
+        before = self._collect_rows()
+        case_type = self._loaded_case_type
+        if not dialogs.confirm(
+            self, "确认列入关联证据",
+            f"将添加并确认 {len(to_add)} 项选中的关联证据。只有本人确有这些证据，且选择列入清单，才可确认；系统提示不代表证据存在。",
+            positive="本人确有并列入",
+        ):
+            return 0
+        if self._selected_case() != case_type or self._loaded_case_type != case_type or self._collect_rows() != before:
+            return 0
         for name, target in to_add:
             self.add_row(name, target, suggested=False, auto_edit=False)
         self._sync_linked_candidate_states()
@@ -730,7 +869,11 @@ class EvidencePage(_TitledPage):
         ``auto_edit=True`` puts the cursor straight into the first cell so the
         user can type without a second click.
         """
+        if not self._loading_rows and not self._settle_active_editor():
+            return
         self._activate_selected_case(suggest_if_new=False)
+        if not self._loading_rows and self._selected_case() != self._loaded_case_type:
+            return
         row = self.table.rowCount()
         self.table.insertRow(row)
         name_item = QTableWidgetItem(str(name))
@@ -751,6 +894,8 @@ class EvidencePage(_TitledPage):
         """Remove selected rows, confirming only when content would be lost."""
         from views import dialogs
 
+        if not self._settle_active_editor():
+            return None
         if self._activate_selected_case():
             return
         rows = sorted({idx.row() for idx in self.table.selectionModel().selectedRows()}, reverse=True)

@@ -27,7 +27,10 @@ def test_help_content_covers_the_required_sections(qapp):
     assert "劳务合同纠纷" in text
     assert "财产保全申请费" in text
     assert "劳动仲裁申请书" in text
-    assert "确认选中建议" in text and "确认全部建议" in text
+    assert "确认选中列入" in text and "确认全部列入" in text
+    assert "本人确有" in text and "撤销选中确认" in text
+    assert "证明目的只是拟证明的内容" in text and "不代表事实已证实" in text
+    assert "阻止生成的必需问题" in text and "历史文件" in text
     assert "勾选被保全人" in text
 
 

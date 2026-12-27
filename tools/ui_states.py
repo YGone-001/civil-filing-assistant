@@ -19,10 +19,11 @@ the application itself created.
 """
 
 from collections import OrderedDict, namedtuple
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QPushButton, QScrollArea, QWizard, QWidget
+from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton, QScrollArea, QWizard, QWidget
 
 import helpers
 from ui_capture import scrub
@@ -1311,6 +1312,42 @@ def labor_service_ready(S):
 # 12. Evidence
 # ---------------------------------------------------------------------------
 
+def _affirm_evidence_fixture(action):
+    """Explicit affirmative click for synthetic *confirmed* screenshot states.
+
+    The capture engine normally declines all dialogs. A confirmed screenshot
+    must go through the real production question and its real Yes button;
+    changing the capture seam only for this action leaves every other modal
+    safely rejected.
+    """
+    original_exec = QDialog.exec
+    original_message_exec = QMessageBox.exec
+
+    def affirm(dialog, *args, **kwargs):
+        if not isinstance(dialog, QMessageBox):
+            return original_exec(dialog, *args, **kwargs)
+        if dialog.windowTitle() not in ("确认列入证据清单", "确认列入关联证据"):
+            return original_message_exec(dialog, *args, **kwargs)
+        yes = dialog.button(QMessageBox.StandardButton.Yes)
+        no = dialog.button(QMessageBox.StandardButton.No)
+        if yes is None or no is None:
+            return original_message_exec(dialog, *args, **kwargs)
+        if dialog.defaultButton() is not no or dialog.escapeButton() is not no:
+            raise RuntimeError("证据确认必须安全默认取消")
+        yes.click()
+        if dialog.clickedButton() is not yes:
+            raise RuntimeError("合成证据确认未实际点击")
+        return QMessageBox.StandardButton.Yes
+
+    QDialog.exec = affirm
+    QMessageBox.exec = affirm
+    try:
+        return action()
+    finally:
+        QDialog.exec = original_exec
+        QMessageBox.exec = original_message_exec
+
+
 @state("evidence-suggested", *MIN, "max", "dpi150")
 def evidence_suggested(S):
     wizard = _at_evidence(S, "loan")
@@ -1321,7 +1358,8 @@ def evidence_suggested(S):
 def evidence_selection_confirmed(S):
     page = _at_evidence(S, "loan").evidence_page
     page.table.selectRow(0)
-    page.confirm_selected_btn.click()
+    _affirm_evidence_fixture(page.confirm_selected_btn.click)
+    assert len(page.get_exportable_evidence_items()) == 1
     page.table.selectRow(2)
     S.shot("evidence-selection-confirmed", note="one confirmed suggestion, another selected, remaining rows pending")
 
@@ -1330,7 +1368,8 @@ def evidence_selection_confirmed(S):
 def evidence_mixed(S):
     wizard = _at_evidence(S, "loan")
     page = wizard.evidence_page
-    page.confirm_all_suggestions()
+    _affirm_evidence_fixture(page.confirm_all_suggestions)
+    assert not page.pending_suggestion_rows()
     page.add_row("补充证据（示例）", "证明补充事实", auto_edit=False)
     S.shot("evidence-mixed", note="confirmed suggestions + one user row")
 
@@ -1338,7 +1377,8 @@ def evidence_mixed(S):
 @state("evidence-all-confirmed", *DEF)
 def evidence_all_confirmed(S):
     wizard = _at_evidence(S, "loan")
-    wizard.evidence_page.confirm_all_suggestions()
+    _affirm_evidence_fixture(wizard.evidence_page.confirm_all_suggestions)
+    assert not wizard.evidence_page.pending_suggestion_rows()
     S.shot("evidence-all-confirmed", note="all suggestions confirmed: tint removed, summary updated")
 
 
@@ -1353,7 +1393,8 @@ def evidence_empty_cleared(S):
 def evidence_row_selected(S):
     wizard = _at_evidence(S, "loan")
     page = wizard.evidence_page
-    page.confirm_all_suggestions()
+    _affirm_evidence_fixture(page.confirm_all_suggestions)
+    assert not page.pending_suggestion_rows()
     page.table.selectRow(1)
     S.shot("evidence-row-selected", note="middle row selected: move up/down and delete enabled")
     S.crops("evidence-row-selected",
@@ -1536,11 +1577,17 @@ def export_result_success(S):
     _real_export(wizard, S.scratch / "export-loan")
     S.show_dialog("dialog-export-success", _last_dialog(S), note="real export to a scratch folder; success notice (path scrubbed)")
     page = wizard.export_page
-    produced = sorted((S.scratch / "export-loan").rglob("*.docx"))
-    if not produced:
-        raise RuntimeError("the real export produced no .docx file")
-    page.show_export_result(scrub(str(S.scratch / "export-loan")), [str(item) for item in produced])
-    S.shot("export-result-success", note="result panel after a real export (path scrubbed to the fictional home)")
+    if not page.last_export_dir:
+        raise RuntimeError("the real export has no published result directory")
+    published = Path(page.last_export_dir)
+    produced = sorted(published.glob("*.docx"))
+    if (not published.is_relative_to(S.scratch / "export-loan")
+            or len(produced) != 3):
+        raise RuntimeError("the real export produced no valid three-document result")
+    # Do not overwrite the production result or its input-context identity
+    # merely to replace the path with a fictional display path. The real
+    # published location is already under the synthetic capture workspace.
+    S.shot("export-result-success", note="actual result panel after real three-document publish")
 
 
 @state("dialog-export-failed", *DEF)

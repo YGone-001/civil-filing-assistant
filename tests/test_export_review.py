@@ -51,7 +51,7 @@ def test_output_changes_do_not_rebuild_case_or_reset_preview(qapp, tmp_path, mon
     before = page.inline_preview.toPlainText()
     assert "证 据 清 单" in before
     builds = []
-    monkeypatch.setattr(model_builder, "build_case_model", lambda view: builds.append(view))
+    monkeypatch.setattr(model_builder, "build_export_snapshot", lambda view: builds.append(view))
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(tmp_path))
     page.change_dir_btn.click()
     assert page.dir_label.text() == page.get_output_directory() == str(tmp_path)

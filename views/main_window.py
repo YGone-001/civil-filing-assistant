@@ -242,6 +242,8 @@ class LawsuitWizard(QWizard):
             self._attach_top_header(page)
 
         self.currentIdChanged.connect(self._update_step_indicators)
+        self.currentIdChanged.connect(self._sync_export_finish)
+        self.export_page.review_state_changed.connect(self._sync_export_finish)
         self.case_selection_page.case_combo.currentIndexChanged.connect(
             self._update_step_indicators
         )
@@ -642,6 +644,16 @@ class LawsuitWizard(QWizard):
             return
         super().keyPressEvent(event)
 
+    def _sync_export_finish(self, *_):
+        button = self.button(QWizard.FinishButton)
+        blocked = self.currentPage() is self.export_page and self.export_page.first_blocking_review is not None
+        style = SECONDARY_BUTTON if blocked else PRIMARY_BUTTON
+        button.setText("先处理必需问题" if blocked else "生成 Word 初稿")
+        if button.objectName() != style:
+            button.setObjectName(style)
+            button.style().unpolish(button)
+            button.style().polish(button)
+
     def accept(self):
         """Run the export from the real Finish button without closing the window.
 
@@ -650,6 +662,8 @@ class LawsuitWizard(QWizard):
         failed export keeps every input for correction and retry. Only 退出 or
         closing the window ends the session.
         """
+        if self.currentPage() is self.export_page and self.export_page.focus_blocking_review():
+            return
         handler = getattr(self, "finish_handler", None)
         if callable(handler):
             handler()
