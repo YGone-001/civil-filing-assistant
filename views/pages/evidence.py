@@ -5,6 +5,8 @@
 category switches, the four-state per-case evidence state machine and item
 data based suggested-row markers."""
 
+from html import escape
+
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
@@ -31,7 +33,7 @@ from views.theme import (
     SPACING_MD,
     SPACING_SM,
 )
-from views.widgets import content_column
+from views.pages.common import _wrap_in_scroll
 from views.pages.base import _TitledPage
 
 class EvidencePage(_TitledPage):
@@ -155,7 +157,6 @@ class EvidencePage(_TitledPage):
         self.summary_label.setWordWrap(True)
         self.summary_label.setAccessibleName("证据清单摘要")
         layout.addWidget(self.summary_label)
-        layout.addStretch(1)
 
         # Derived from item flags, never from row positions or a second counter.
         self._suggested_count = 0
@@ -188,7 +189,7 @@ class EvidencePage(_TitledPage):
         self.table.itemSelectionChanged.connect(self._sync_row_action_buttons)
         self._sync_table_metrics()
 
-        self.setLayout(content_column(layout))
+        self.setLayout(_wrap_in_scroll(layout))
 
     def _selected_case(self):
         wizard = self.wizard()
@@ -413,7 +414,21 @@ class EvidencePage(_TitledPage):
         row_height = self.table.verticalHeader().defaultSectionSize()
         frame = 2 * self.table.frameWidth()
         wanted = header + max(rows, 1) * row_height + frame + 2
+        # Keep at least several rows readable. On a short screen the outer
+        # page scrolls rather than squeezing the table or linked candidates.
+        self.table.setMinimumHeight(min(wanted, 180))
         self.table.setMaximumHeight(min(wanted, self._TABLE_MAX_HEIGHT))
+
+        # The display can elide long cells. Hover exposes the full value,
+        # and keyboard editing still uses the unchanged item text. Updating
+        # tooltip roles must not turn a suggested row into a user edit.
+        with QSignalBlocker(self.table):
+            for row in range(rows):
+                for column in range(self.table.columnCount()):
+                    item = self.table.item(row, column)
+                    if item is not None:
+                        full_text = escape(item.text()).replace("\n", "<br>")
+                        item.setToolTip(f"<qt>{full_text}</qt>" if full_text else "")
 
         # "Confirmed" must mean "will be written into the evidence list", so use
         # the same non-empty, non-suggestion filter as the exporter. A freshly
@@ -438,7 +453,7 @@ class EvidencePage(_TitledPage):
         if rows == 0:
             text = (
                 "当前清单为空；可点击“添加证据”自行录入，"
-                f"或使用上方建议证据（最多 {MAX_EVIDENCE_ROWS} 行）。"
+                f"没有需要提交的证据也可继续下一步（最多 {MAX_EVIDENCE_ROWS} 行）。"
             )
         else:
             text = (

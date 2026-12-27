@@ -226,6 +226,13 @@ class DraftPresenter:
 
         try:
             new_wizard, result = self._build_restored_wizard(document)
+        except DraftError as exc:
+            dialogs.warning(
+                self.wizard,
+                "无法打开草稿",
+                f"{exc}\n\n当前填写内容未做任何更改。",
+            )
+            return False
         except Exception:
             dialogs.warning(
                 self.wizard,

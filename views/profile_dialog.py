@@ -40,7 +40,7 @@ from drafts.party_links import new_party_id
 from drafts.schema import MAX_PARTIES_PER_SIDE
 from presenters.model_builder import is_supported_case_type
 from views import dialogs
-from views.draft_io import claim_page, fill_party_card
+from views.draft_io import claim_page, fill_party_card, validate_party_credit_code_for_ui
 from views.theme import (
     DANGER_BUTTON,
     ERROR_LABEL,
@@ -602,13 +602,21 @@ class ProfileManagerDialog(QDialog):
         if not target:
             return False
 
+        record = self._store.parties[row]["record"]
+        try:
+            validate_party_credit_code_for_ui(record)
+        except DraftError as exc:
+            self._set_status(str(exc), ERROR_LABEL)
+            if notify:
+                dialogs.warning(self, self.TITLE, str(exc))
+            return False
+
         party_page = self._wizard.party_page
         if not party_page.is_initialized:
             party_page.initializePage()
 
         kind = target["kind"]
         cards = party_page.party_widgets(kind)
-        record = self._store.parties[row]["record"]
         if target["mode"] == "append":
             if len(cards) >= MAX_PARTIES_PER_SIDE:
                 msg = f"该侧当事人数量已达到上限（最多 {MAX_PARTIES_PER_SIDE} 名）。"

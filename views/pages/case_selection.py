@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -32,6 +33,23 @@ from views.theme import (
     SPACING_SM,
 )
 from views.widgets import content_column
+
+
+class _CaseCard(QPushButton):
+    """Fit the wrapped child labels instead of the button's empty text hint."""
+
+    def __init__(self):
+        super().__init__()
+        policy = self.sizePolicy()
+        policy.setVerticalPolicy(QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def heightForWidth(self, width):
+        layout = self.layout()
+        if layout is None:
+            return super().heightForWidth(width)
+        return max(self.sizeHint().height(), layout.heightForWidth(width))
 
 
 class CaseSelectionPage(_TitledPage):
@@ -176,11 +194,17 @@ class CaseSelectionPage(_TitledPage):
         self.registerField("case_type", self.case_combo, "currentData")
 
     def _build_case_card(self, key, label):
-        card = QPushButton()
+        card = _CaseCard()
         card.setObjectName(CASE_CARD)
+        # The selected case is a real accessible checked state, not only a
+        # colour/dynamic QSS property. The hidden wizard field stays authoritative.
+        card.setCheckable(True)
         card.setProperty("caseCardSelected", "false")
         card.setCursor(Qt.CursorShape.PointingHandCursor)
         card.setAccessibleName(f"案由卡片：{label}")
+        card.setAccessibleDescription(
+            f"{self.CASE_DESCRIPTIONS[key]} {self.CASE_META_TAGS[key]}"
+        )
         card.clicked.connect(lambda _checked=False, k=key: self._select_case_by_key(k))
 
         card_layout = QHBoxLayout(card)
@@ -229,12 +253,18 @@ class CaseSelectionPage(_TitledPage):
         idx = self.case_combo.findData(key)
         if idx >= 0:
             self.case_combo.setCurrentIndex(idx)
+            # Clicking the already selected checkable button must not unselect
+            # the active route, even when currentIndexChanged did not fire.
+            self._sync_card_selection(idx)
 
     def _sync_card_selection(self, _index):
         """Highlight the card matching the combo's current selection."""
         current_key = self.case_combo.currentData()
         for key, card in self._case_cards:
-            selected = "true" if key == current_key else "false"
+            is_selected = key == current_key
+            if card.isChecked() != is_selected:
+                card.setChecked(is_selected)
+            selected = "true" if is_selected else "false"
             if card.property("caseCardSelected") != selected:
                 card.setProperty("caseCardSelected", selected)
                 # Qt does not automatically restyle descendant QLabels when a

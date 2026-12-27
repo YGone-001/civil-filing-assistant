@@ -10,7 +10,7 @@ from presenters.model_builder import (
 )
 from utils.doc_generator import DocumentGenerator
 from utils.security_check import SecurityGuard
-from utils.batch_manager import BatchExportManager, export_path_too_long
+from utils.batch_manager import BatchExportManager, ExportCleanupIncompleteError, export_path_too_long
 from views import dialogs
 
 
@@ -129,7 +129,14 @@ class MainPresenter:
         except Exception as exc:
             # A failed export must not be reported as success, must not leave
             # the process, and must not echo case data from the exception.
-            if isinstance(exc, PermissionError):
+            if isinstance(exc, ExportCleanupIncompleteError):
+                guidance = (
+                    "本次生成未完成，部分临时文书无法清理，可能仍包含个人信息。\n"
+                    "请关闭占用文件的程序，在资源管理器中核对并妥善删除本次临时文件夹：\n"
+                    f"{exc.staging_dir}\n"
+                    "请勿将该文件夹内的文件作为完整初稿使用。"
+                )
+            elif isinstance(exc, PermissionError):
                 guidance = "无法写入保存目录。请检查文件夹权限，或更换保存目录。"
             elif isinstance(exc, OSError) and export_path_too_long(exc):
                 guidance = "保存路径过长。请在“保存位置”中选择层级较少、名称较短的目录。"

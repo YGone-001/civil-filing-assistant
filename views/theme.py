@@ -406,9 +406,10 @@ QLineEdit:disabled, QComboBox:disabled, QTextEdit:disabled, QPlainTextEdit:disab
     background-color: {COLOR_SECONDARY_BG};
 }}
 
-/* Combo box drop-down (keep the default arrow, just clean the chrome). */
+/* Reserve a comfortable drop-down target. Defining a border/background here
+   makes Qt style the subcontrol itself and suppresses the native Fusion arrow.
+   Keep the platform arrow so users can distinguish a choice from free entry. */
 QComboBox::drop-down {{
-    border: none;
     width: {SPACING_XL}px;
 }}
 
@@ -568,6 +569,12 @@ QPushButton#{DANGER_BUTTON}:hover {{
 QPushButton#{DANGER_BUTTON}:pressed {{
     background-color: {COLOR_DANGER};
     color: {COLOR_WHITE};
+}}
+
+QPushButton#{DANGER_BUTTON}:disabled {{
+    background-color: {COLOR_SECONDARY_BG};
+    border-color: {COLOR_BORDER};
+    color: {COLOR_TEXT_MUTED};
 }}
 
 /* ---- Inline link / collapse utility buttons ---- */

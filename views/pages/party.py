@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from drafts.party_links import new_party_id
+from drafts.schema import MAX_PARTIES_PER_SIDE
 from models.case_model import (
     AGENT_TYPES,
     AGENT_AUTHORITY_LIMIT,
@@ -31,6 +32,7 @@ from models.case_model import (
 )
 from models.validation import DateStatus, parse_full_date
 from views import dialogs
+from views.draft_io import PARTY_CREDIT_CODE_INPUT_LIMIT
 from views.theme import (
     DANGER_BUTTON,
     ERROR_LABEL,
@@ -180,6 +182,8 @@ class PartyPage(_TitledPage):
         self.add_third_btn.clicked.connect(lambda: self.add_party_ui(2))
         self._add_third_row = self._button_row(self.add_third_btn)
         self.scroll_layout.addWidget(self._add_third_row)
+        for kind in range(3):
+            self._sync_party_add_button(kind)
 
         self._build_agent_section()
 
@@ -387,9 +391,26 @@ class PartyPage(_TitledPage):
     def party_widgets(self, party_type):
         return (self.plaintiff_widgets, self.defendant_widgets, self.third_party_widgets)[party_type]
 
+    def _sync_party_add_button(self, party_type):
+        button = (self.add_p_btn, self.add_d_btn, self.add_third_btn)[party_type]
+        role = self.ROLE_LABELS[party_type]
+        full = len(self.party_widgets(party_type)) >= MAX_PARTIES_PER_SIDE
+        description = (
+            f"{role}已达到草稿保存上限（{MAX_PARTIES_PER_SIDE}名）"
+            if full else f"添加一名{role}（最多{MAX_PARTIES_PER_SIDE}名）"
+        )
+        button.setEnabled(not full)
+        button.setText(description if full else f"添加{role}")
+        button.setAccessibleName(button.text())
+        button.setAccessibleDescription(description)
+        button.setToolTip(description)
+
     def add_party_ui(self, party_type):
         kind = self.ROLE_LABELS[party_type]
         cards = self.party_widgets(party_type)
+        if len(cards) >= MAX_PARTIES_PER_SIDE:
+            self._sync_party_add_button(party_type)
+            return
         number = len(cards) + 1
 
         group = QGroupBox(f"{kind}{number}")
@@ -444,7 +465,7 @@ class PartyPage(_TitledPage):
         # ``None`` widget. They stay hidden until the toggle is switched.
         credit_code_edit = QLineEdit()
         credit_code_edit.setPlaceholderText("统一社会信用代码")
-        credit_code_edit.setMaxLength(18)
+        credit_code_edit.setMaxLength(PARTY_CREDIT_CODE_INPUT_LIMIT)
         credit_code_edit.setVisible(False)
 
         legal_rep_edit = QLineEdit()
@@ -532,7 +553,10 @@ class PartyPage(_TitledPage):
             source_combo.addItem(SERVICE_ADDRESS_SOURCE_LABELS[value], value)
         source_combo.setCurrentIndex(source_combo.findData("unconfirmed"))
         source_combo.setToolTip(
-            "选择送达地址的来源；他人提供线索不等于当事人确认。"
+            "选择送达地址的来源；他人提供线索不等于当事人确认。修改地址后需要重新确认来源。"
+        )
+        addr_edit.textEdited.connect(
+            lambda _text: source_combo.setCurrentIndex(source_combo.findData("unconfirmed"))
         )
 
         # Personal mode: 姓名 | 身份证号, then 住址 | 电话, then the detail rows.
@@ -725,6 +749,7 @@ class PartyPage(_TitledPage):
         add_row = (self._add_p_row, self._add_d_row, self._add_third_row)[party_type]
         self.scroll_layout.insertWidget(self.scroll_layout.indexOf(add_row), group)
         cards.append(widget)
+        self._sync_party_add_button(party_type)
         if party_type == 0:
             self.plaintiffMembershipChanged.emit()
 
@@ -884,6 +909,7 @@ class PartyPage(_TitledPage):
         except ValueError:
             return
         widgets.pop(index)
+        self._sync_party_add_button(party_type)
         if party_type == 0:
             self.plaintiffMembershipChanged.emit()
         widget["group"].deleteLater()

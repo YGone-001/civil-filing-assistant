@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import tempfile
-import uuid
+import time
 import zipfile
 from pathlib import PureWindowsPath
 
@@ -36,6 +36,33 @@ def export_path_too_long(error):
 def _rename_dir(src, dst):
     """Publish a fully built export directory with a single same-filesystem rename."""
     os.rename(src, dst)
+
+
+class ExportCleanupIncompleteError(OSError):
+    """A failed transaction left files in its own private staging directory."""
+
+    def __init__(self, staging_dir):
+        super().__init__("Export failed and staging cleanup could not be completed.")
+        self.staging_dir = os.path.abspath(staging_dir)
+
+
+def _cleanup_staging(staging_dir):
+    """Discard only this run's directory; tolerate a brief Windows file lock."""
+    for attempt in range(3):
+        try:
+            shutil.rmtree(staging_dir)
+            return
+        except OSError:
+            try:
+                os.lstat(staging_dir)
+            except FileNotFoundError:
+                return
+            except OSError:
+                # Inaccessible is not evidence of successful deletion.
+                pass
+            if attempt < 2:
+                time.sleep(0.05)
+    raise ExportCleanupIncompleteError(staging_dir)
 
 
 class BatchExportManager:
@@ -114,8 +141,9 @@ class BatchExportManager:
         The whole set is built inside a private temporary directory located on
         the *target* filesystem, and only published with a single same-filesystem
         directory rename once every file has been generated and verified. A
-        failure therefore can never leave a partial or abandoned ``.part``
-        file, and existing completed exports are never overwritten: the final
+        failure never publishes a partial final directory; if cleanup is blocked
+        by an external lock the caller receives its residual staging location.
+        Existing completed exports are never overwritten: the final
         case directory receives a numeric suffix when a collision would occur.
         """
         p_name = "Plaintiff"
@@ -163,9 +191,9 @@ class BatchExportManager:
 
         # Stage in a private directory on the destination filesystem so the
         # final publish is a single atomic rename, not three separate ones.
-        staging_dir = tempfile.mkdtemp(
-            prefix=".cfa_staging_", suffix=f"_{uuid.uuid4().hex[:8]}", dir=base_path
-        )
+        # The staging folder must be shorter than the shortest final folder.
+        # Windows may reject a staging path even when the final path fits.
+        staging_dir = os.path.abspath(tempfile.mkdtemp(prefix=".c", dir=base_path))
         try:
             if omit_party_names:
                 target_dir = self._unique_path(base_path, f"文书_{date_str}", folder=True)
@@ -174,14 +202,21 @@ class BatchExportManager:
                 target_dir, filenames = self._output_names(
                     base_path, staging_dir, (p_safe, d_safe), relation, case_label, date_str, specs
                 )
-            for (export_fn, _), filename in zip(specs, filenames, strict=True):
-                path = os.path.join(staging_dir, filename)
+            # Generate under short non-identifying filenames. The final names
+            # are assigned only after all documents have passed verification.
+            staged_files = []
+            for index, (export_fn, _) in enumerate(specs):
+                path = os.path.join(staging_dir, f"{index}.docx")
                 export_fn(model, path)
                 self._verify_docx(path)
+                staged_files.append(path)
+            for path, filename in zip(staged_files, filenames, strict=True):
+                os.rename(path, os.path.join(staging_dir, filename))
             _rename_dir(staging_dir, target_dir)
         except Exception:
-            # Discard every partially built file; no incomplete set survives.
-            shutil.rmtree(staging_dir, ignore_errors=True)
+            # Windows sharing violations can leave incomplete plaintext files.
+            # Never suppress that condition or delete any other directory.
+            _cleanup_staging(staging_dir)
             raise
 
         files = [os.path.join(target_dir, name) for name in filenames]

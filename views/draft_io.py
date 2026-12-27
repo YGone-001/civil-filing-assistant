@@ -29,6 +29,7 @@ Two rules drive the implementation:
 
 from dataclasses import dataclass
 
+from drafts.errors import DraftValidationError
 from drafts.party_links import encode_party_links
 from drafts.schema import (
     CLAIM_PAGE_NAMES_BY_CASE,
@@ -100,6 +101,19 @@ PARTY_TEXT_WIDGET_KEYS = (
 #: Cards the wizard creates per side when the party page is first shown. An
 #: additional card is a user-created entry even while it is still blank.
 PRISTINE_PARTY_CARDS = 1
+
+# The current UI's credit-code editor intentionally accepts at most 18 UTF-16
+# code units. Older schema versions allow more; do not silently discard them.
+PARTY_CREDIT_CODE_INPUT_LIMIT = 18
+
+
+def validate_party_credit_code_for_ui(record):
+    code = record["credit_code"]
+    if len(code.encode("utf-16-le", errors="surrogatepass")) // 2 > PARTY_CREDIT_CODE_INPUT_LIMIT:
+        raise DraftValidationError(
+            "当事人统一社会信用代码超出当前输入框支持的长度（18位），"
+            "无法无损填入。请核对并修正来源记录后重试；原有内容不会被截断。"
+        )
 
 #: Pages that only make sense once both sides have a named party. Resuming
 #: directly onto one of them with an incomplete party list would drop the user
@@ -413,6 +427,7 @@ def _apply_case_type(wizard, case_type):
 
 
 def fill_party_card(widget, record):
+    validate_party_credit_code_for_ui(record)
     widget["name"].setText(record["name"])
     widget["id"].setText(record["id_number"])
     widget["addr"].setText(record["address"])
@@ -612,6 +627,9 @@ def apply_draft(wizard, document):
     would mix two cases if any later step failed. Callers construct the
     replacement first and only swap it in once this function returns.
     """
+    for records in (document.plaintiffs, document.defendants, document.third_parties):
+        for record in records:
+            validate_party_credit_code_for_ui(record)
     _apply_case_type(wizard, document.case_type)
     _apply_parties(wizard, document)
 
