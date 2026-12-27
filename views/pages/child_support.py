@@ -36,7 +36,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from drafts.schema import MAX_REPAYMENT_ROWS
+from drafts.schema import MAX_REPAYMENT_ROWS, REPAYMENT_TEXT_LIMITS
+from models.field_registry import TEXT_LIMIT
 from models.calculations import CalculationError, format_money, parse_decimal, quantize_money
 from models.case_model import (
     SERVICE_ADDRESS_SOURCE_LABELS,
@@ -86,7 +87,8 @@ from views.theme import (
     SECONDARY_BUTTON,
     WARNING_LABEL,
 )
-from views.widgets import DateLineEdit
+from views.widgets import (DateLineEdit, configure_lossless_input, configure_lossless_table,
+                           collection_has_capacity, checked_collection_records)
 
 
 class ChildSupportClaimPage(_TitledPage):
@@ -227,7 +229,7 @@ class ChildSupportClaimPage(_TitledPage):
         self._prior_instrument_label = required_label("原标准依据文书*:")
 
         self.prior_case_no = QLineEdit()
-        self.prior_case_no.setMaxLength(120)
+        configure_lossless_input(self.prior_case_no, TEXT_LIMIT)
         self.prior_case_no.setPlaceholderText("如：(2022)京0105民初1234号（选填）")
         self._prior_case_no_label = QLabel("原裁判/调解案号:")
 
@@ -259,15 +261,15 @@ class ChildSupportClaimPage(_TitledPage):
         self.rep_box = rep_sec.grid.parentWidget()
 
         self.rep_name = QLineEdit()
-        self.rep_name.setMaxLength(STATUTORY_REP_TEXT_LIMITS["name"])
+        configure_lossless_input(self.rep_name, STATUTORY_REP_TEXT_LIMITS["name"])
         self.rep_name.setPlaceholderText("如：李某甲（法定代理人姓名）")
 
         self.rep_relation = QLineEdit()
-        self.rep_relation.setMaxLength(STATUTORY_REP_TEXT_LIMITS["relation"])
+        configure_lossless_input(self.rep_relation, STATUTORY_REP_TEXT_LIMITS["relation"])
         self.rep_relation.setPlaceholderText("如：母亲 / 父亲 / 其他监护人")
 
         self.rep_qualification = QLineEdit()
-        self.rep_qualification.setMaxLength(STATUTORY_REP_TEXT_LIMITS["qualification_basis"])
+        configure_lossless_input(self.rep_qualification, STATUTORY_REP_TEXT_LIMITS["qualification_basis"])
         self.rep_qualification.setPlaceholderText("如：离婚协议约定子女由其直接抚养")
 
         self.rep_gender = QComboBox()
@@ -277,24 +279,24 @@ class ChildSupportClaimPage(_TitledPage):
         self.rep_birth_date.setPlaceholderText("格式 YYYY-MM-DD（选填）")
 
         self.rep_ethnicity = QLineEdit()
-        self.rep_ethnicity.setMaxLength(STATUTORY_REP_TEXT_LIMITS["ethnicity"])
+        configure_lossless_input(self.rep_ethnicity, STATUTORY_REP_TEXT_LIMITS["ethnicity"])
         self.rep_ethnicity.setPlaceholderText("如：汉（选填）")
 
         self.rep_id_type = QLineEdit()
-        self.rep_id_type.setMaxLength(STATUTORY_REP_TEXT_LIMITS["id_type"])
+        configure_lossless_input(self.rep_id_type, STATUTORY_REP_TEXT_LIMITS["id_type"])
         self.rep_id_type.setPlaceholderText("默认居民身份证（选填）")
 
         self.rep_id_number = QLineEdit()
-        self.rep_id_number.setMaxLength(STATUTORY_REP_TEXT_LIMITS["id_number"])
+        configure_lossless_input(self.rep_id_number, STATUTORY_REP_TEXT_LIMITS["id_number"])
         self.rep_id_number.setPlaceholderText("法定代理人证件号码")
 
         self.rep_phone = QLineEdit()
-        self.rep_phone.setMaxLength(STATUTORY_REP_TEXT_LIMITS["phone"])
+        configure_lossless_input(self.rep_phone, STATUTORY_REP_TEXT_LIMITS["phone"])
         self.rep_phone.setValidator(QRegularExpressionValidator(QRegularExpression(_PHONE_INPUT_PATTERN)))
         self.rep_phone.setPlaceholderText("法定代理人联系电话")
 
         self.rep_address = QLineEdit()
-        self.rep_address.setMaxLength(STATUTORY_REP_TEXT_LIMITS["address"])
+        configure_lossless_input(self.rep_address, STATUTORY_REP_TEXT_LIMITS["address"])
         self.rep_address.setPlaceholderText("法定代理人送达地址/住址")
 
         self.rep_service_address_source = QComboBox()
@@ -336,6 +338,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.arrears_period.setPlaceholderText("如：2024年1月至2025年10月")
 
         self.payment_table = QTableWidget(0, 4)
+        configure_lossless_table(self.payment_table, list(REPAYMENT_TEXT_LIMITS.values()))
         self.payment_table.setHorizontalHeaderLabels(
             ["付款日期", "实付金额(元)", "支付方式", "备注"]
         )
@@ -395,7 +398,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.proposed_monthly_amount.setPlaceholderText("请填写拟主张调整／确定的月抚养费金额，单位：元")
 
         self.increase_effective_date = QLineEdit()
-        self.increase_effective_date.setMaxLength(80)
+        configure_lossless_input(self.increase_effective_date, TEXT_LIMIT)
         self.increase_effective_date.setPlaceholderText("默认自本案起诉之日起；可填如 2026年1月1日（选填）")
 
         compact_ground_labels = {
@@ -646,6 +649,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.rep_confirmed.setChecked(False)
 
     def set_statutory_rep_data(self, records):
+        records = checked_collection_records(records, 1, STATUTORY_REP_TEXT_LIMITS, "法定代理人记录")
         record = records[0] if records else {}
         self.rep_name.setText(str(record.get("name", "") or ""))
         self.rep_gender.setCurrentText(str(record.get("gender", "") or ""))
@@ -679,6 +683,8 @@ class ChildSupportClaimPage(_TitledPage):
         self.add_payment_row()
 
     def add_payment_row(self, date="", amount="", method="", note=""):
+        if not collection_has_capacity(self, self.payment_table.rowCount(), MAX_REPAYMENT_ROWS, "实付记录"):
+            return
         row = self.payment_table.rowCount()
         self.payment_table.insertRow(row)
         for column, value in enumerate((date, amount, method, note)):
@@ -715,6 +721,7 @@ class ChildSupportClaimPage(_TitledPage):
         return rows
 
     def set_payment_rows(self, records):
+        records = checked_collection_records(records, MAX_REPAYMENT_ROWS, REPAYMENT_TEXT_LIMITS, "实付记录")
         self.payment_table.blockSignals(True)
         try:
             self.payment_table.setRowCount(0)

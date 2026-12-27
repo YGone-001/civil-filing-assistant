@@ -3,7 +3,7 @@
 # Encoding: UTF-8
 
 from PySide6.QtCore import QDate, QPoint, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QValidator
 from PySide6.QtWidgets import (
     QApplication,
     QCalendarWidget,
@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QSizePolicy,
+    QStyledItemDelegate,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -55,6 +57,103 @@ def _repolish(widget):
         return
     style.unpolish(widget)
     style.polish(widget)
+
+
+class _Utf16CapacityValidator(QValidator):
+    """Reject a complete replacement rather than Qt truncating it first."""
+
+    def __init__(self, limit, parent):
+        super().__init__(parent)
+        self.limit = limit
+
+    def validate(self, value, position):
+        try:
+            count = len(value.encode("utf-16-le")) // 2
+        except UnicodeEncodeError:
+            return QValidator.State.Invalid, value, position
+        state = QValidator.State.Acceptable if count <= self.limit else QValidator.State.Invalid
+        return state, value, position
+
+
+def configure_lossless_input(widget, limit=None, *, utf16_limit=None):
+    """Keep raw input intact until the existing schema/preflight checks it.
+
+    Qt maxLength counts UTF-16 units and clips before validation. The schema
+    instead counts Unicode code points. Keep its limit as metadata/guidance,
+    not a destructive storage limit; only the explicit credit-code UI cap is
+    a UTF-16 constraint, implemented with atomic validation.
+    """
+    if isinstance(widget, QLineEdit):
+        widget.setMaxLength(2_147_483_647)
+    if limit is not None:
+        widget.setProperty("draftCodepointLimit", limit)
+        note = f"此字段最多支持 {limit} 个 Unicode 字符；超出时保留原文，请核对后再保存或导出。"
+        base = widget.property("draftLimitBaseTooltip")
+        if base is None:
+            base = widget.toolTip()
+            widget.setProperty("draftLimitBaseTooltip", base)
+        widget.setToolTip("\n".join(filter(None, (base, note))))
+    if utf16_limit is not None:
+        if not isinstance(widget, QLineEdit):
+            raise TypeError("UTF-16 capacity requires QLineEdit")
+        widget.setProperty("draftUtf16Limit", utf16_limit)
+        widget.setValidator(_Utf16CapacityValidator(utf16_limit, widget))
+        note = f"此字段最多支持 {utf16_limit} 位（罕见扩展字符按两位计）；过长的整次输入不录入，原有内容保留。"
+        widget.setToolTip(note)
+
+        def rejected():
+            widget.setAccessibleDescription(note)
+            if widget.isVisible() and not widget.window().testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen) and QApplication.platformName() != "offscreen":
+                QToolTip.showText(widget.mapToGlobal(widget.rect().bottomLeft()), note, widget)
+
+        widget.inputRejected.connect(rejected)
+    return widget
+
+
+class _LosslessTextDelegate(QStyledItemDelegate):
+    """Use Qt's existing text editor and index mapping with lossless capacity."""
+
+    def __init__(self, table, limits):
+        super().__init__(table)
+        self._limits = tuple(limits)
+
+    def createEditor(self, parent, option, index):
+        editor = super().createEditor(parent, option, index)
+        if isinstance(editor, QLineEdit):
+            configure_lossless_input(editor, self._limits[index.column()])
+        return editor
+
+
+def configure_lossless_table(table, limits):
+    """Attach only editor capacity guidance; retain native Qt item semantics."""
+    table.setItemDelegate(_LosslessTextDelegate(table, limits))
+
+
+def checked_collection_records(records, maximum, limits, label):
+    """Preflight every incoming record before clearing an existing table."""
+    from drafts.errors import DraftValidationError
+    from models.text_contract import text_contract_error
+
+    rows = list(records or ())
+    if len(rows) > maximum:
+        raise DraftValidationError(f"{label}最多支持 {maximum} 行，原有数据未更改。")
+    for index, record in enumerate(rows):
+        if not isinstance(record, dict):
+            raise DraftValidationError(f"{label}第 {index + 1} 行格式不正确，原有数据未更改。")
+        for key, limit in limits.items():
+            reason = text_contract_error(record.get(key, ""), limit)
+            if reason:
+                raise DraftValidationError(f"{label}第 {index + 1} 行字段 {key} {reason}，原有数据未更改。")
+    return rows
+
+
+def collection_has_capacity(parent, count, maximum, label):
+    """Guard production row insertion without replacing or truncating rows."""
+    if count < maximum:
+        return True
+    from views import dialogs
+    dialogs.warning(parent, "记录数量已达上限", f"{label}最多支持 {maximum} 行，现有记录保持不变。")
+    return False
 
 
 def content_column(column_layout, max_width=CONTENT_MAX_WIDTH):

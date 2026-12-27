@@ -111,6 +111,46 @@ PRISTINE_PARTY_CARDS = 1
 # code units. Older schema versions allow more; do not silently discard them.
 PARTY_CREDIT_CODE_INPUT_LIMIT = 18
 
+_PARTY_FIELD_WIDGETS = {
+    "name": "name", "id_number": "id", "address": "addr", "phone": "phone",
+    "credit_code": "credit_code", "legal_representative": "legal_rep",
+    "gender": "gender", "birth_date": "birth", "ethnicity": "ethnicity",
+    "ethnicity_other": "ethnicity_other", "occupation": "occupation",
+    **{key: key for key in OPTIONAL_PARTY_FIELDS},
+}
+
+
+def _unrepresentable(label):
+    # Field labels are declared by code, never interpolated from user values.
+    raise DraftValidationError(
+        f"{label} 无法无损填入当前界面。请核对并修正来源记录后重试；"
+        "原有内容不会被截断或替换。"
+    )
+
+
+def _validate_plain_text_for_ui(value, label):
+    # QTextDocument.toPlainText changes these valid Unicode characters.
+    # Normal LF newlines remain losslessly representable and accepted.
+    if any(char in value for char in ("\u00a0", "\u2028", "\u2029")):
+        _unrepresentable(label)
+
+
+def validate_widget_text_for_ui(widget, value, label):
+    """Preflight the actual widget capacity and known Qt normalizations."""
+    if isinstance(widget, QLineEdit):
+        units = len(value.encode("utf-16-le", errors="surrogatepass")) // 2
+        codepoint_limit = widget.property("draftCodepointLimit")
+        utf16_limit = widget.property("draftUtf16Limit")
+        if (units > widget.maxLength()
+                or (isinstance(codepoint_limit, int) and len(value) > codepoint_limit)
+                or (isinstance(utf16_limit, int) and units > utf16_limit)):
+            _unrepresentable(label)
+    elif hasattr(widget, "toPlainText"):
+        _validate_plain_text_for_ui(value, label)
+    elif hasattr(widget, "findText") and not widget.isEditable():
+        if widget.findText(value) < 0:
+            _unrepresentable(label)
+
 
 def validate_party_credit_code_for_ui(record):
     code = record["credit_code"]
@@ -119,6 +159,32 @@ def validate_party_credit_code_for_ui(record):
             "当事人统一社会信用代码超出当前输入框支持的长度（18位），"
             "无法无损填入。请核对并修正来源记录后重试；原有内容不会被截断。"
         )
+
+
+def validate_party_record_for_ui(record, widget=None):
+    """Validate shared card constraints before append/replacement or ID changes."""
+    from views.pages.party import ETHNICITY_OPTIONS
+
+    validate_party_credit_code_for_ui(record)
+    if record["gender"] not in ("", "男", "女"):
+        _unrepresentable("当事人性别")
+    if record["ethnicity"] not in ("", *ETHNICITY_OPTIONS):
+        _unrepresentable("当事人民族")
+    if widget is not None:
+        for key, attr in _PARTY_FIELD_WIDGETS.items():
+            validate_widget_text_for_ui(widget[attr], record[key], f"当事人.{key}")
+
+
+def validate_agent_record_for_ui(page, record):
+    if record is None:
+        return
+    controls = {
+        "name": page.agent_name_edit, "type": page.agent_type_combo,
+        "org": page.agent_org_edit, "phone": page.agent_phone_edit,
+        "authority": page.agent_authority_edit,
+    }
+    for key, widget in controls.items():
+        validate_widget_text_for_ui(widget, record[key], f"委托代理人.{key}")
 
 #: Pages that only make sense once both sides have a named party. Resuming
 #: directly onto one of them with an incomplete party list would drop the user
@@ -604,7 +670,7 @@ def _apply_case_type(wizard, case_type):
 
 
 def fill_party_card(widget, record):
-    validate_party_credit_code_for_ui(record)
+    validate_party_record_for_ui(record, widget)
     widget["name"].setText(record["name"])
     widget["id"].setText(record["id_number"])
     widget["addr"].setText(record["address"])
@@ -678,7 +744,93 @@ def _apply_parties(wizard, document):
 
 def _apply_fields(page, document):
     for spec in TEXT_FIELDS[document.case_type]:
-        _write_text(getattr(page, spec.widget), document.fields[spec.key])
+        widget = getattr(page, spec.widget)
+        value = document.fields[spec.key]
+        validate_widget_text_for_ui(widget, value, f"案情字段 {spec.key}")
+        _write_text(widget, value)
+
+
+_TRIMMED_PARTY_FIELDS = frozenset(("gender", "birth_date", "ethnicity", "ethnicity_other", "occupation", *OPTIONAL_PARTY_FIELDS))
+_TOKEN_FIELDS = frozenset(("r_lessee_claims", "c_buyer_claims", "cs_increase_grounds"))
+
+
+def _trim_record(record):
+    return {key: value.strip() if isinstance(value, str) else value for key, value in record.items()}
+
+
+def _assert_record_values(expected, actual, label):
+    if expected.keys() != actual.keys():
+        _unrepresentable(label)
+    for key in expected:
+        if expected[key] != actual[key]:
+            _unrepresentable(f"{label}.{key}")
+
+
+def _blank_generated_party(record):
+    return all(
+        value == ("unconfirmed" if key == "service_address_source" else False if key == "is_company" else "")
+        for key, value in record.items() if key != "party_id"
+    )
+
+
+def _verify_persistent_restore(wizard, document):
+    """Reject an isolated candidate if a persistent value would be lost.
+
+    Compare before route replay: page history, automatic evidence suggestions
+    and preview/fee calculations are not persisted user content. Only the
+    established adapter's trimming, set-like checkbox tokens and generated
+    blank placeholder rules are normalized here. IDs remain exact.
+    """
+    expected = document.to_payload()
+    actual = _capture_case_payload(wizard, document.case_type, document.resume_page)
+    for key, value in expected["fields"].items():
+        observed = actual["fields"][key]
+        if key in _TOKEN_FIELDS:
+            tokens = lambda raw: {part.strip() for part in raw.split(",") if part.strip()}
+            if tokens(value) == tokens(observed):
+                continue
+        if value != observed:
+            _unrepresentable(f"案情字段 {key}")
+    _assert_record_values(expected["factual_flags"], actual["factual_flags"], "事实确认")
+
+    for side, old_rows in expected["parties"].items():
+        new_rows = actual["parties"][side]
+        if not old_rows and side in ("plaintiffs", "defendants") and len(new_rows) == 1 and _blank_generated_party(new_rows[0]):
+            continue
+        if len(old_rows) != len(new_rows):
+            _unrepresentable(f"当事人 {side}")
+        for i, (old, new) in enumerate(zip(old_rows, new_rows, strict=True), 1):
+            old = {key: value.strip() if key in _TRIMMED_PARTY_FIELDS else value for key, value in old.items()}
+            _assert_record_values(old, new, f"当事人 {side}[{i}]")
+
+    old_agent, new_agent = expected["agent"], actual["agent"]
+    if old_agent is not None and new_agent is not None:
+        _assert_record_values(_trim_record(old_agent), new_agent, "委托代理人")
+    elif old_agent != new_agent:
+        _unrepresentable("委托代理人")
+
+    # The ledger adapters omit entirely blank rows, while association rows
+    # retain every stable defendant ID once any entry holds user content.
+    for key in ("repayments", "loan_disbursements", "loan_guarantors", "rental_obligations",
+                "statutory_representatives", "support_payments", "labor_service_payments"):
+        old_rows = [_trim_record(row) for row in expected[key]]
+        new_rows = actual[key]
+        if key in ("repayments", "loan_disbursements", "support_payments", "labor_service_payments"):
+            old_rows = [row for row in old_rows if any(row.values())]
+        elif key in ("loan_guarantors", "rental_obligations") and not any(
+            any(value for field, value in row.items() if field != "defendant_id") for row in old_rows
+        ):
+            old_rows = []
+        if len(old_rows) != len(new_rows):
+            _unrepresentable(f"草稿 {key}")
+        for i, (old, new) in enumerate(zip(old_rows, new_rows, strict=True), 1):
+            if key == "statutory_representatives":
+                old = dict(old, plaintiff_ids=sorted(old["plaintiff_ids"]))
+                new = dict(new, plaintiff_ids=sorted(new["plaintiff_ids"]))
+            _assert_record_values(old, new, f"草稿 {key}[{i}]")
+
+    _assert_record_values(expected["evidence"], actual["evidence"], "证据清单")
+    _assert_record_values(expected["preservation"], actual["preservation"], "财产保全")
 
 
 def _set_tri_state(yes_button, no_button, unknown_button, value):
@@ -806,7 +958,13 @@ def apply_draft(wizard, document):
     """
     for records in (document.plaintiffs, document.defendants, document.third_parties):
         for record in records:
-            validate_party_credit_code_for_ui(record)
+            validate_party_record_for_ui(record)
+    validate_agent_record_for_ui(wizard.party_page, document.agent)
+    # The preservation panel keeps raw data until its editor opens. Check the
+    # modal's multiline values now as well, so accepting an unchanged dialog
+    # later cannot silently normalize a restored legacy value.
+    for key in ("guarantee_detail", "network_inquiry_reason", "urgency_facts"):
+        _validate_plain_text_for_ui(document.preservation[key], f"财产保全.{key}")
     _apply_case_type(wizard, document.case_type)
     _apply_parties(wizard, document)
 
@@ -829,10 +987,15 @@ def apply_draft(wizard, document):
         document.case_type, document.evidence_state, document.evidence_rows
     )
     wizard.export_page.set_preservation_data(document.preservation)
+    _verify_persistent_restore(wizard, document)
 
     resume_page, note = resolve_resume_page(wizard, document)
     target_id = page_id(wizard, resume_page)
-    reached_id = _replay_visited_route(wizard, target_id)
+    wizard._restoring_draft_route = True
+    try:
+        reached_id = _replay_visited_route(wizard, target_id)
+    finally:
+        wizard._restoring_draft_route = False
     if reached_id != target_id:
         # Defensive: the replay stopped at a page whose prerequisites are not
         # met. Report the page the wizard really opened instead of claiming the

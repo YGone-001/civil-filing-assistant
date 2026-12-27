@@ -24,9 +24,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from drafts.errors import DraftError
+from drafts.errors import DraftError, DraftValidationError
 from drafts.profiles import (
     MAX_PARTY_PROFILES,
+    PROFILE_LABEL_LIMIT,
+    COURT_NAME_LIMIT,
     ProfileStore,
     add_agent_profile,
     add_court_profile,
@@ -40,7 +42,10 @@ from drafts.party_links import new_party_id
 from drafts.schema import MAX_PARTIES_PER_SIDE
 from presenters.model_builder import is_supported_case_type
 from views import dialogs
-from views.draft_io import claim_page, fill_party_card, validate_party_credit_code_for_ui
+from views.draft_io import (
+    claim_page, fill_party_card, validate_party_record_for_ui,
+    validate_agent_record_for_ui, validate_widget_text_for_ui,
+)
 from views.theme import (
     DANGER_BUTTON,
     ERROR_LABEL,
@@ -52,7 +57,9 @@ from views.theme import (
     SPACING_SM,
     SUCCESS_LABEL,
 )
-from views.widgets import _repolish
+from views.widgets import _repolish, configure_lossless_input
+
+_PARTY_TARGET_ID_ROLE = Qt.ItemDataRole.UserRole.value + 1
 
 _PRIVACY_BANNER_TEXT = (
     "常用信息档案仅使用当前 Windows 账户的本地 DPAPI 加密保存于本机，"
@@ -228,7 +235,7 @@ class ProfileManagerDialog(QDialog):
         self.party_source_combo.setAccessibleName("选择当前向导中的当事人")
         self.party_label_edit = QLineEdit()
         self.party_label_edit.setPlaceholderText("档案别名（可选，默认使用姓名/名称）")
-        self.party_label_edit.setMaxLength(80)
+        configure_lossless_input(self.party_label_edit, PROFILE_LABEL_LIMIT)
         self.save_party_btn = QPushButton("存入常用当事人")
         self.save_party_btn.setObjectName(PRIMARY_BUTTON)
         self.save_party_btn.clicked.connect(lambda: self.save_selected_party(notify=True))
@@ -288,7 +295,7 @@ class ProfileManagerDialog(QDialog):
         save_row.setSpacing(SPACING_SM)
         self.agent_label_edit = QLineEdit()
         self.agent_label_edit.setPlaceholderText("档案别名（可选，默认使用代理人姓名）")
-        self.agent_label_edit.setMaxLength(80)
+        configure_lossless_input(self.agent_label_edit, PROFILE_LABEL_LIMIT)
         self.save_agent_btn = QPushButton("存入当前代理人")
         self.save_agent_btn.setObjectName(PRIMARY_BUTTON)
         self.save_agent_btn.clicked.connect(lambda: self.save_current_agent(notify=True))
@@ -345,7 +352,7 @@ class ProfileManagerDialog(QDialog):
         save_row.setSpacing(SPACING_SM)
         self.court_input = QLineEdit()
         self.court_input.setPlaceholderText("输入或从当前案情页带入法院全称（如：北京市海淀区人民法院）")
-        self.court_input.setMaxLength(200)
+        configure_lossless_input(self.court_input, COURT_NAME_LIMIT)
         self.save_court_btn = QPushButton("保存为常用法院")
         self.save_court_btn.setObjectName(PRIMARY_BUTTON)
         self.save_court_btn.clicked.connect(lambda: self.save_court_text(notify=True))
@@ -449,6 +456,11 @@ class ProfileManagerDialog(QDialog):
                 self.party_target_combo.addItem(
                     f"覆盖{label}{index + 1}（{display_name}）",
                     {"mode": "replace", "kind": kind, "index": index},
+                )
+                self.party_target_combo.setItemData(
+                    self.party_target_combo.count() - 1,
+                    self._wizard.party_page.party_widgets(kind)[index]["party_id"],
+                    _PARTY_TARGET_ID_ROLE,
                 )
 
         if self.party_source_combo.count() == 0:
@@ -603,21 +615,40 @@ class ProfileManagerDialog(QDialog):
             return False
 
         record = self._store.parties[row]["record"]
+        party_page = self._wizard.party_page
+        kind = target.get("kind")
+        mode = target.get("mode")
+        index = target.get("index")
+        if type(kind) is not int or kind not in (0, 1, 2) or mode not in ("append", "replace"):
+            return False
+        cards = party_page.party_widgets(kind)
+        # The combo's display index is never an identity. Verify the stable
+        # ID selected when the dialog populated its target list, before any
+        # overwrite, association invalidation or creation of a new card.
+        target_id = self.party_target_combo.currentData(_PARTY_TARGET_ID_ROLE)
+        default_target = (
+            not party_page.is_initialized and kind in (0, 1)
+            and not cards and index == 0 and target_id is None
+        )
         try:
-            validate_party_credit_code_for_ui(record)
+            if mode == "replace" and not default_target:
+                if (type(index) is not int or not 0 <= index < len(cards)
+                        or target_id != cards[index]["party_id"]):
+                    raise DraftValidationError("所选当事人卡片已变化，请重新选择填入目标；原有内容未更改。")
+                validate_party_record_for_ui(record, cards[index])
+            else:
+                validate_party_record_for_ui(record)
         except DraftError as exc:
             self._set_status(str(exc), ERROR_LABEL)
             if notify:
                 dialogs.warning(self, self.TITLE, str(exc))
             return False
 
-        party_page = self._wizard.party_page
         if not party_page.is_initialized:
             party_page.initializePage()
 
-        kind = target["kind"]
         cards = party_page.party_widgets(kind)
-        if target["mode"] == "append":
+        if mode == "append":
             if len(cards) >= MAX_PARTIES_PER_SIDE:
                 msg = f"该侧当事人数量已达到上限（最多 {MAX_PARTIES_PER_SIDE} 名）。"
                 self._set_status(msg, ERROR_LABEL)
@@ -627,23 +658,27 @@ class ProfileManagerDialog(QDialog):
             party_page.add_party_ui(kind)
             widget = party_page.party_widgets(kind)[-1]
         else:
-            index = target["index"]
             if not (0 <= index < len(cards)):
-                party_page.add_party_ui(kind)
-                widget = party_page.party_widgets(kind)[-1]
-            else:
-                widget = cards[index]
-                side = ("plaintiffs", "defendants", "third_parties")[kind]
-                current = party_page.get_party_data()[side][index]
-                if current != record:
-                    if not self._confirm_party_replacement(kind, index, current):
-                        return False
-                    # An explicit replacement must not inherit the old party's obligations.
-                    widget["party_id"] = new_party_id()
-                    if kind == 0:
-                        party_page.plaintiffMembershipChanged.emit()
-                    elif kind == 1:
-                        self._wizard.loan_claim_page.sync_guarantor_rows()
+                return False
+            widget = cards[index]
+            side = ("plaintiffs", "defendants", "third_parties")[kind]
+            current = party_page.get_party_data()[side][index]
+            if current != record:
+                if not self._confirm_party_replacement(kind, index, current):
+                    return False
+                # Recheck after the modal; the prior identity and visible
+                # record must still be the one the user approved replacing.
+                if (index >= len(cards) or cards[index] is not widget
+                        or party_page.get_party_data()[side][index] != current
+                        or (target_id is not None and widget["party_id"] != target_id)):
+                    self._set_status("当事人卡片已变化，请重新选择填入目标。", ERROR_LABEL)
+                    return False
+                # An explicit replacement must not inherit old obligations.
+                widget["party_id"] = new_party_id()
+                if kind == 0:
+                    party_page.plaintiffMembershipChanged.emit()
+                elif kind == 1:
+                    self._wizard.loan_claim_page.sync_guarantor_rows()
         fill_party_card(widget, record)
         party_page._renumber_parties()
         party_page._rebuild_party_tab_order()
@@ -697,9 +732,16 @@ class ProfileManagerDialog(QDialog):
         if not (0 <= row < len(self._store.agents)):
             return False
         party_page = self._wizard.party_page
+        entry = self._store.agents[row]
+        try:
+            validate_agent_record_for_ui(party_page, entry["record"])
+        except DraftError as exc:
+            self._set_status(str(exc), ERROR_LABEL)
+            if notify:
+                dialogs.warning(self, self.TITLE, str(exc))
+            return False
         if not party_page.is_initialized:
             party_page.initializePage()
-        entry = self._store.agents[row]
         party_page.set_agent_data(entry["record"])
         party_page._refresh_validation_message()
         msg = f"已将常用委托代理人“{entry['label']}”填入当前向导。"
@@ -750,7 +792,15 @@ class ProfileManagerDialog(QDialog):
                 dialogs.information(self, self.TITLE, msg)
             return False
         court_name = self._store.courts[row]["name"]
-        claim_page(self._wizard, case_type).court_name.setText(court_name)
+        widget = claim_page(self._wizard, case_type).court_name
+        try:
+            validate_widget_text_for_ui(widget, court_name, "受诉法院")
+        except DraftError as exc:
+            self._set_status(str(exc), ERROR_LABEL)
+            if notify:
+                dialogs.warning(self, self.TITLE, str(exc))
+            return False
+        widget.setText(court_name)
         msg = f"已将“{court_name}”填入当前案情页受诉法院。"
         self._set_status(msg, SUCCESS_LABEL)
         if notify:

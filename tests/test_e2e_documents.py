@@ -238,14 +238,37 @@ def test_divorce_with_property_division(qapp, monkeypatch, tmp_path):
     assert "房产归原告" in complaint
 
 
-def test_invalid_interest_rate_keeps_neutral_claim(qapp, monkeypatch, tmp_path):
-    def _bad_rate(wizard):
-        wizard.loan_claim_page.rate.setText("abc")
+def test_invalid_interest_rate_blocks_export_but_preserves_low_level_neutral_claim(qapp, tmp_path):
+    from io import BytesIO
+    from xml.etree import ElementTree
+    from zipfile import ZipFile
+    from helpers import navigate_to_export
+    from presenters.model_builder import build_export_snapshot
+    from presenters.case_checks import case_notice
+    from utils.doc_generator import DocumentGenerator
+    from views.theme import SECONDARY_BUTTON
 
-    docs = _export(tmp_path, monkeypatch, "loan", mutate=_bad_rate)
-    assert len(docs) == 3
-    complaint = _complaint_text(docs)
-    # No fabricated interest figure; an explicit manual-review statement instead.
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan")
+    finish = navigate_to_export(wizard)
+    wizard.loan_claim_page.rate.setText("abc")
+    wizard.export_page.output_dir = str(tmp_path)
+    wizard.export_page.refresh_inline_preview()
+    model, choices = build_export_snapshot(wizard)
+    notice = case_notice("loan", model, choices)
+    assert notice is not None and notice.blocking and notice.focus_key == "rate"
+    assert wizard.export_page.first_blocking_review is not None
+    assert finish.objectName() == SECONDARY_BUTTON
+    assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+    assert wizard.loan_claim_page.rate.text() == "abc" and not list(tmp_path.iterdir())
+
+    # The low-level rendering fallback remains unchanged and neutral; it does
+    # not constitute permission to publish a document with malformed input.
+    stream = BytesIO()
+    DocumentGenerator().export_complaint(model, stream)
+    with ZipFile(stream) as archive:
+        xml = ElementTree.fromstring(archive.read("word/document.xml"))
+    complaint = "".join(node.text or "" for node in xml.iter("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"))
     assert "具体金额以实际清偿日结算为准" in complaint
 
 

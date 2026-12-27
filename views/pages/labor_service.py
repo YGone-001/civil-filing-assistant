@@ -25,6 +25,8 @@ from models.constants import (
     LABOR_SERVICE_INTEREST_LABELS,
     LABOR_SERVICE_INTEREST_MODES,
     LABOR_SERVICE_PAYMENT_KEYS,
+    MAX_LABOR_SERVICE_PAYMENTS,
+    LABOR_SERVICE_PAYMENT_TEXT_LIMITS,
 )
 from models.labor_service import labor_service_payment_issue, summarize_labor_service_payments
 from models.labor_service_eligibility import evaluate_labor_service_eligibility
@@ -38,6 +40,7 @@ from views.theme import (
     WARNING_LABEL,
 )
 from views.pages.base import _TitledPage
+from views.widgets import configure_lossless_table, collection_has_capacity, checked_collection_records
 from views.pages.common import (
     _TwoColumnForm,
     _decimal_validator,
@@ -216,6 +219,7 @@ class LaborServiceClaimPage(_TitledPage):
         pay_layout.setContentsMargins(0, 0, 0, 0)
 
         self.payment_table = QTableWidget(0, 4)
+        configure_lossless_table(self.payment_table, [LABOR_SERVICE_PAYMENT_TEXT_LIMITS[key] for key in LABOR_SERVICE_PAYMENT_KEYS])
         self.payment_table.setHorizontalHeaderLabels(
             ["付款日期", "已付金额(元)", "支付方式", "备注"]
         )
@@ -400,6 +404,8 @@ class LaborServiceClaimPage(_TitledPage):
         return data if data in LABOR_SERVICE_INTEREST_MODES else LABOR_SERVICE_INTEREST_MODES[0]
 
     def add_payment_row(self, date="", amount="", method="", note=""):
+        if not collection_has_capacity(self, self.payment_table.rowCount(), MAX_LABOR_SERVICE_PAYMENTS, "已付记录"):
+            return
         row = self.payment_table.rowCount()
         self.payment_table.insertRow(row)
         self.payment_table.blockSignals(True)
@@ -436,6 +442,8 @@ class LaborServiceClaimPage(_TitledPage):
         return rows
 
     def set_payment_rows(self, records):
+        records = checked_collection_records(records, MAX_LABOR_SERVICE_PAYMENTS,
+                                             LABOR_SERVICE_PAYMENT_TEXT_LIMITS, "已付记录")
         self.payment_table.blockSignals(True)
         try:
             self.payment_table.setRowCount(0)

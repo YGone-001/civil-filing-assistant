@@ -179,6 +179,10 @@ class ExportPage(_TitledPage):
                 return _Snapshot(None, arbitration, None, 0, case_assessment=unsupported_case_notice())
             if not wizard.party_page.parties_complete():
                 precheck = incomplete_parties_notice()
+            limit_notice = wizard.input_limit_notice()
+            if limit_notice is not None:
+                return _Snapshot(None, arbitration, None, 0,
+                                 case_assessment=precheck or limit_notice)
             model, choices = build_export_snapshot(wizard)
             pending = len(wizard.evidence_page.pending_suggestion_rows())
         except Exception:
@@ -357,6 +361,9 @@ class ExportPage(_TitledPage):
                 widget = next(iter(getattr(page, "_increase_ground_checks", {}).values()), None)
             else:
                 widget = getattr(page, aliases.get(key, key), None) if key else None
+        if widget is None and key:
+            # Technical input notices use the registered widget attribute.
+            widget = getattr(page, key, None)
         if isinstance(widget, QWidget) and widget.isVisibleTo(page) and widget.isEnabled():
             widget.setFocus()
             ExportPage._sync_claim_section(page, widget)
@@ -379,6 +386,23 @@ class ExportPage(_TitledPage):
             return
         target = item.target if isinstance(item, ReviewItem) else item
         focus_key = item.focus_key if isinstance(item, ReviewItem) else ""
+        from views.input_contract_check import focus_input_limit
+
+        if focus_key.startswith(("party:", "agent:")):
+            # Pure model checks use the same role/card coordinates.
+            focus_key = "limit:" + focus_key
+        if focus_key.startswith("evidence:"):
+            # Rendered evidence omits default suggestions; map the exported
+            # ordinal to the actual editable row, never to a pending suggestion.
+            parts = focus_key.split(":")
+            rows = wizard.evidence_page.snapshot_evidence(wizard.field("case_type"))["rows"]
+            positions = [i for i, row in enumerate(rows)
+                         if not row["suggested"] and row["name"].strip()]
+            ordinal = int(parts[1])
+            if ordinal < len(positions):
+                focus_key = f"limit:evidence:{positions[ordinal]}:{1 if parts[2] in ('target', 'note') else 0}"
+        if focus_input_limit(wizard, focus_key):
+            return
         if target == "disable":
             self.preservation_checkbox.setFocus()
             self.workbench_splitter.widget(0).ensureWidgetVisible(self.preservation_checkbox)

@@ -64,7 +64,8 @@ from views.pages.common import (
     add_supplement_section,
 )
 from views.theme import INFO_LABEL, REMINDER_LABEL, WARNING_LABEL
-from views.widgets import DateLineEdit
+from models.field_registry import TEXT_LIMIT
+from views.widgets import DateLineEdit, configure_lossless_input, checked_collection_records
 
 
 RENTAL_SPECIAL_CLAIMS_REFERENCE = (
@@ -301,7 +302,7 @@ class RentalClaimPage(_TitledPage):
         self._deposit_refund_amount_label = QLabel("主张退还押金(元):")
 
         self.prepaid_period = QLineEdit()
-        self.prepaid_period.setMaxLength(120)
+        configure_lossless_input(self.prepaid_period, TEXT_LIMIT)
         self.prepaid_period.setPlaceholderText("如：2025年6月1日至2025年11月30日未居住期间")
         self._prepaid_period_label = required_label("未到期预付期间*:")
 
@@ -876,7 +877,7 @@ class RentalClaimPage(_TitledPage):
         ):
             label = QLabel(caption)
             edit = QLineEdit()
-            edit.setMaxLength(RENTAL_OBLIGATION_TEXT_LIMITS[key])
+            configure_lossless_input(edit, RENTAL_OBLIGATION_TEXT_LIMITS[key])
             edit.textChanged.connect(lambda _: self._refresh_conditional())
             form.addRow(label, edit)
             edits[key] = (label, edit)
@@ -897,6 +898,14 @@ class RentalClaimPage(_TitledPage):
         return rows
 
     def restore_obligation_rows(self, rows):
+        from drafts.errors import DraftValidationError
+
+        cards = self._defendant_cards()
+        rows = checked_collection_records(rows, len(cards), RENTAL_OBLIGATION_TEXT_LIMITS, "责任分配记录")
+        if rows and len(rows) != len(cards):
+            raise DraftValidationError("责任分配记录须与被告一一对应，原有数据未更改。")
+        if any(set(row) - set(RENTAL_OBLIGATION_TEXT_LIMITS) for row in rows):
+            raise DraftValidationError("责任分配记录的字段不正确，原有数据未更改。")
         self.sync_obligation_rows()
         for card, row in zip(self._defendant_cards(), rows):
             _, edits = self._obligation_rows[card["party_id"]]

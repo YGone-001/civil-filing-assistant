@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from models.input_contract import first_case_input_issue, first_document_text_issue
+
 from utils.child_support_security import CAPACITY_MINOR, evaluate_child_support_eligibility
 from utils.contract_security import evaluate_contract_eligibility
 from utils.labor_security import PROCEDURE_NOT_APPLIED, evaluate_labor_eligibility
@@ -230,8 +232,8 @@ _CHECKS = {
 }
 
 
-def case_notice(case_type, model, choices):
-    """Return the first case issue, preserving raw choices before model defaults."""
+def _semantic_case_notice(case_type, model, choices):
+    """Return the first existing case issue, preserving raw choices before model defaults."""
     conflict = getattr(model, "delivery_receipt_conflict", None)
     if callable(conflict) and conflict():
         return ExportNotice(
@@ -267,6 +269,27 @@ def case_notice(case_type, model, choices):
     return None
 
 
+
+def _technical_notice(issue):
+    return ExportNotice("输入内容需核对", issue.message, target=issue.target, focus_key=issue.focus_key)
+
+
+def case_notice(case_type, model, choices):
+    """Keep existing blocking precedence; prevent unsafe technical inputs from export."""
+    try:
+        notice = _semantic_case_notice(case_type, model, choices)
+    except (ArithmeticError, ValueError, TypeError, AttributeError):
+        # Some malformed numeric values fail arithmetic before a semantic result
+        # exists. Prefer the exact technical field without exposing raw input.
+        issue = first_case_input_issue(case_type, model, choices)
+        return _technical_notice(issue) if issue else unavailable_case_notice()
+    if notice is not None and notice.blocking:
+        return notice
+    issue = first_case_input_issue(case_type, model, choices)
+    if issue is None:
+        issue = first_document_text_issue(case_type, model, choices)
+    return _technical_notice(issue) if issue else notice
+
 def preservation_notice(model, *, eligibility=None):
     preservation = getattr(model, "preservation", None)
     if not preservation or not preservation.enabled:
@@ -279,6 +302,9 @@ def preservation_notice(model, *, eligibility=None):
             "targets" if result.needs_target_selection else "configure"
         )
         return ExportNotice("尚不能生成财产保全申请书", result.reason, target=target, focus_key=focus_key)
+    issue = first_document_text_issue(None, model, {}, preservation=True)
+    if issue is not None:
+        return _technical_notice(issue)
     if result.warnings:
         return ExportNotice(
             "财产保全风险提示",

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from drafts.schema import MAX_EVIDENCE_ROWS
+from drafts.schema import MAX_EVIDENCE_ROWS, EVIDENCE_TEXT_LIMITS
 from views.theme import (
     COLOR_SUGGESTED_ROW_BG,
     DANGER_BUTTON,
@@ -39,6 +39,7 @@ from views.theme import (
 )
 from views.pages.common import _wrap_in_scroll
 from views.pages.base import _TitledPage
+from views.widgets import configure_lossless_table, collection_has_capacity, checked_collection_records
 
 class EvidencePage(_TitledPage):
     # A faint background tint for rows loaded from EvidenceLibrary so the user
@@ -161,6 +162,7 @@ class EvidencePage(_TitledPage):
         layout.addWidget(self.linked_candidates_box)
 
         self.table = QTableWidget(0, 2)
+        configure_lossless_table(self.table, list(EVIDENCE_TEXT_LIMITS.values()))
         self.table.setHorizontalHeaderLabels(["证据名称", "证明目的"])
         self.table.horizontalHeaderItem(1).setToolTip("证明目的仅是拟证明的内容，不代表事实已证实或已获采信。")
         # Comfortable row density and zebra striping keep multi-row evidence
@@ -874,6 +876,10 @@ class EvidencePage(_TitledPage):
         self._activate_selected_case(suggest_if_new=False)
         if not self._loading_rows and self._selected_case() != self._loaded_case_type:
             return
+        if not self._loading_rows and not collection_has_capacity(
+            self, self.table.rowCount(), MAX_EVIDENCE_ROWS, "证据清单"
+        ):
+            return
         row = self.table.rowCount()
         self.table.insertRow(row)
         name_item = QTableWidgetItem(str(name))
@@ -1035,6 +1041,17 @@ class EvidencePage(_TitledPage):
         visited is left unloaded, so opening it for the first time still shows
         that category's suggestions, exactly as in a fresh session.
         """
+        rows = checked_collection_records(rows, MAX_EVIDENCE_ROWS, EVIDENCE_TEXT_LIMITS, "证据清单")
+        from drafts.errors import DraftValidationError
+        if state not in (self.NOT_INITIALIZED, self.INITIALIZED_WITH_SUGGESTIONS,
+                         self.USER_MODIFIED, self.USER_EXPLICITLY_CLEARED):
+            raise DraftValidationError("证据状态不正确，原有数据未更改。")
+        if rows and state in (self.NOT_INITIALIZED, self.USER_EXPLICITLY_CLEARED):
+            raise DraftValidationError("证据状态与行内容矛盾，原有数据未更改。")
+        if any(set(row) != {"name", "target", "suggested"}
+               or not isinstance(row["name"], str) or not isinstance(row["target"], str)
+               or not isinstance(row["suggested"], bool) for row in rows):
+            raise DraftValidationError("证据记录字段不正确，原有数据未更改。")
         self._loading_rows = True
         try:
             self._stashed_rows = {}

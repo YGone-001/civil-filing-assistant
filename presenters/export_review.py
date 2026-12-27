@@ -18,6 +18,7 @@ def _notice_item(notice):
         "case": "重选案由", "party": "核对当事人", "party_plaintiff": "核对原告",
         "claim": "返回案情", "property": "检查计费" if notice.blocking else "核对总额",
         "disable": "定位选项", "targets": "选择对象", "configure": "检查配置",
+        "evidence": "检查证据",
     }
     return ReviewItem(notice.target, notice.message, actions[notice.target], notice.blocking, notice.focus_key)
 

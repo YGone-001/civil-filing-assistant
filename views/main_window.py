@@ -558,6 +558,55 @@ class LawsuitWizard(QWizard):
             if isinstance(child, QAbstractButton) and not child.text() and not child.objectName():
                 child.hide()
 
+    def input_limit_notice(self, *, target=None, settle=False):
+        """Check selected raw values. Only explicit navigation/export settles editing."""
+        from presenters.case_checks import unavailable_case_notice
+        from views.draft_io import commit_pending_table_edits
+        from views.input_contract_check import first_input_limit_notice
+
+        try:
+            if settle:
+                commit_pending_table_edits(self)
+            return first_input_limit_notice(self, target=target)
+        except Exception:
+            # Unexpected shape/adapter errors never open the generation path.
+            return unavailable_case_notice()
+
+    def validateCurrentPage(self):
+        if not super().validateCurrentPage():
+            return False
+        current = self.currentId()
+        step = self.STEP_OF_PAGE.get(current)
+        target = {2: "party", 3: "claim", 4: "evidence"}.get(step)
+        # Welcome, case selection and Finish retain their own existing behavior.
+        if target is None:
+            return True
+        notice = self.input_limit_notice(target=target, settle=True)
+        if notice is None and target == "claim":
+            from models.input_contract import first_case_input_issue
+            from presenters.case_checks import ExportNotice, unavailable_case_notice
+            from presenters.model_builder import build_export_snapshot
+
+            try:
+                case_type = self.field("case_type")
+                model, choices = build_export_snapshot(self)
+                issue = first_case_input_issue(case_type, model, choices)
+                if issue is not None:
+                    notice = ExportNotice("输入内容需核对", issue.message, target=issue.target,
+                                          focus_key=issue.focus_key)
+            except Exception:
+                notice = unavailable_case_notice()
+        if notice is None:
+            return True
+        # Reopening an incomplete historical draft can stop at the affected step.
+        # Do not pop a modal warning inside the isolated route reconstruction.
+        if not getattr(self, "_restoring_draft_route", False):
+            dialogs.warning(self, notice.title, notice.message)
+            from views.input_contract_check import focus_input_limit
+            if not focus_input_limit(self, notice.focus_key) and target == "claim":
+                self.export_page._claim_focus(self.currentPage(), notice.focus_key)
+        return False
+
     def nextId(self):
         current = self.currentId()
         if current == self.PAGE_WELCOME:

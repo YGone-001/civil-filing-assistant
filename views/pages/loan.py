@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from drafts.schema import MAX_REPAYMENT_ROWS, REPAYMENT_TEXT_LIMITS
+from models.constants import MAX_DISBURSEMENT_ROWS, DISBURSEMENT_TEXT_LIMITS
 from models.calculations import format_money as _format_money, validate_rate_text
 from models.validation import ValidationStatus
 from utils.loan_security import (
@@ -59,7 +61,8 @@ from views.pages.common import (
     add_facts_examples_button,
     add_supplement_section,
 )
-from views.widgets import DateLineEdit
+from views.widgets import (DateLineEdit, configure_lossless_input, configure_lossless_table,
+                           collection_has_capacity, checked_collection_records)
 
 
 def _compact_combo():
@@ -109,6 +112,7 @@ class LoanClaimPage(_TitledPage):
         disb_layout.setContentsMargins(0, 0, 0, 0)
 
         self.disbursement_table = QTableWidget(0, 4)
+        configure_lossless_table(self.disbursement_table, [DISBURSEMENT_TEXT_LIMITS[key] for key in DISBURSEMENT_KEYS])
         self.disbursement_table.setHorizontalHeaderLabels(
             ["出借日期", "出借金额(元)", "交付方式", "对应凭证"]
         )
@@ -261,6 +265,7 @@ class LoanClaimPage(_TitledPage):
         repayment_panel_layout.addLayout(repayment_form)
 
         self.repayment_table = QTableWidget(0, 4)
+        configure_lossless_table(self.repayment_table, list(REPAYMENT_TEXT_LIMITS.values()))
         self.repayment_table.setHorizontalHeaderLabels(
             ["还款日期", "还款金额(元)", "还款方式", "备注"]
         )
@@ -409,6 +414,8 @@ class LoanClaimPage(_TitledPage):
 
     def add_disbursement_row(self, date="", amount="", method="", voucher=""):
         """Append one disbursement record; used by the page and tests."""
+        if not collection_has_capacity(self, self.disbursement_table.rowCount(), MAX_DISBURSEMENT_ROWS, "出借记录"):
+            return
         row = self.disbursement_table.rowCount()
         self.disbursement_table.insertRow(row)
         for column, value in enumerate((date, amount, method, voucher)):
@@ -443,6 +450,7 @@ class LoanClaimPage(_TitledPage):
 
     def set_disbursement_rows(self, records):
         """Replace the disbursement table with restored draft records."""
+        records = checked_collection_records(records, MAX_DISBURSEMENT_ROWS, DISBURSEMENT_TEXT_LIMITS, "出借记录")
         self.disbursement_table.blockSignals(True)
         try:
             self.disbursement_table.setRowCount(0)
@@ -516,6 +524,8 @@ class LoanClaimPage(_TitledPage):
 
     def add_repayment_row(self, date="", amount="", method="", note=""):
         """Append one repayment record; used by the page and drafts."""
+        if not collection_has_capacity(self, self.repayment_table.rowCount(), MAX_REPAYMENT_ROWS, "还款记录"):
+            return
         row = self.repayment_table.rowCount()
         self.repayment_table.insertRow(row)
         for column, value in enumerate((date, amount, method, note)):
@@ -555,6 +565,7 @@ class LoanClaimPage(_TitledPage):
 
     def set_repayment_rows(self, records):
         """Replace the repayment table with restored draft records."""
+        records = checked_collection_records(records, MAX_REPAYMENT_ROWS, REPAYMENT_TEXT_LIMITS, "还款记录")
         self.repayment_table.blockSignals(True)
         try:
             self.repayment_table.setRowCount(0)
@@ -615,15 +626,15 @@ class LoanClaimPage(_TitledPage):
 
         p_text_label = required_label("约定保证期间:")
         p_text = QLineEdit()
-        p_text.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_period_text"])
+        configure_lossless_input(p_text, LOAN_GUARANTOR_TEXT_LIMITS["guarantee_period_text"])
         p_text.setPlaceholderText("如: 主债务履行期限届满之日起二年")
 
         g_date = DateLineEdit(restrict_future=True)
-        g_date.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_date"])
+        configure_lossless_input(g_date, LOAN_GUARANTOR_TEXT_LIMITS["guarantee_date"])
         g_date.setPlaceholderText("选填 YYYY-MM-DD，如 2024-01-01")
 
         g_scope = QLineEdit()
-        g_scope.setMaxLength(LOAN_GUARANTOR_TEXT_LIMITS["guarantee_scope"])
+        configure_lossless_input(g_scope, LOAN_GUARANTOR_TEXT_LIMITS["guarantee_scope"])
         g_scope.setPlaceholderText("选填，如: 借款本金、利息及实现债权的费用")
 
         form.addRow(required_label("保证方式*:"), g_type)
@@ -730,6 +741,16 @@ class LoanClaimPage(_TitledPage):
         return rows
 
     def restore_guarantor_rows(self, rows):
+        from drafts.errors import DraftValidationError
+
+        cards = self._defendant_cards()
+        rows = checked_collection_records(rows, len(cards), LOAN_GUARANTOR_TEXT_LIMITS, "保证人记录")
+        if rows and len(rows) != len(cards):
+            raise DraftValidationError("保证人记录须与被告一一对应，原有数据未更改。")
+        for row in rows:
+            if (row.get("guarantee_type") not in (None, *GUARANTEE_TYPES)
+                    or row.get("guarantee_period_mode") not in (None, *GUARANTEE_PERIOD_MODES)):
+                raise DraftValidationError("保证人记录的选择值不正确，原有数据未更改。")
         self.sync_guarantor_rows()
         for card, row in zip(self._defendant_cards(), rows or ()):
             state = self._guarantor_rows.get(card["party_id"])

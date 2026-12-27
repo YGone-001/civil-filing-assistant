@@ -28,7 +28,7 @@ from views.pages.common import (
     required_label,
     set_required,
 )
-from views.widgets import DateLineEdit
+from views.widgets import DateLineEdit, configure_lossless_input
 
 
 DIVORCE_SPECIAL_CLAIMS_REFERENCE = (
@@ -88,10 +88,10 @@ class VisitationQuickDialog(QDialog):
         self.visitor.addItem("原告探望，由被告协助", ("原告", "被告"))
         self.visitor.addItem("被告探望，由原告协助", ("被告", "原告"))
         self.schedule = QLineEdit()
-        self.schedule.setMaxLength(160)
+        configure_lossless_input(self.schedule, 160)
         self.schedule.setPlaceholderText("如每月第一周周六 10:00 至 16:00")
         self.handoff = QLineEdit()
-        self.handoff.setMaxLength(160)
+        configure_lossless_input(self.handoff, 160)
         self.handoff.setPlaceholderText("如双方在约定地点交接")
         form.addRow("探望人及协助方", self.visitor)
         form.addRow("探望时间及频次", self.schedule)
@@ -122,6 +122,9 @@ class VisitationQuickDialog(QDialog):
 
     def _submit(self):
         parties = self.visitor.currentData()
+        if len(self.schedule.text()) > 160 or len(self.handoff.text()) > 160:
+            _set_status(self.issue, "探望安排的时间、频次及交接安排各最多 160 个字符；原文未更改，请核对。")
+            return
         schedule = " ".join(self.schedule.text().split())
         handoff = " ".join(self.handoff.text().split())
         if not (parties and schedule and handoff):

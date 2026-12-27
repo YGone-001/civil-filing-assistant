@@ -4,10 +4,14 @@
 
 import math
 import os
+from copy import deepcopy
+from functools import lru_cache
 from docx import Document
 from docx.shared import Pt, Cm
 from docx.enum.text import WD_PARAGRAPH_ALIGNMENT, WD_LINE_SPACING
+from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
+from docx.text.paragraph import Paragraph
 
 from models.document_ir import (
     birth_text,
@@ -22,6 +26,26 @@ from models.document_ir import (
     format_statutory_rep_text,
     rep_plaintiff_names,
 )
+
+@lru_cache(maxsize=8)
+def _cell_paragraph_template(font_name, font_size, bold, line_spacing):
+    """Style-only paragraph prototype; cloned before adding any case text.
+
+    Build the exact same structure as the original cell.text = "" and
+    python-docx formatting calls (including its initial empty run). Cache
+    only the bounded formatting combinations, never a cell or its content.
+    """
+    paragraph = Paragraph(OxmlElement("w:p"), None)
+    paragraph.add_run()
+    paragraph.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+    paragraph.paragraph_format.line_spacing = Pt(line_spacing)
+    run = paragraph.add_run()
+    run.bold = bold
+    run.font.size = Pt(font_size)
+    run.font.name = font_name
+    run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+    return paragraph._p
+
 
 class DocumentGenerator:
     def __init__(self):
@@ -344,15 +368,14 @@ class DocumentGenerator:
                 cell.width = width
 
     def _set_cell_text(self, cell, text, font_name, font_size, bold, line_spacing=28):
-        cell.text = ""
-        p = cell.paragraphs[0] if cell.paragraphs else cell.add_paragraph()
-        p.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-        p.paragraph_format.line_spacing = Pt(line_spacing)
-        run = p.add_run(text)
-        run.bold = bold
-        run.font.size = Pt(font_size)
-        run.font.name = font_name
-        run._element.rPr.rFonts.set(qn('w:eastAsia'), font_name)
+        # The template has no user text, and each cell owns its own clone.
+        # CT_R.text is python-docx's usual run-text setter, preserving tabs
+        # and line breaks, and tc.clear_content retains the original tcPr.
+        paragraph = deepcopy(_cell_paragraph_template(font_name, font_size, bold, line_spacing))
+        if text:
+            paragraph.r_lst[-1].text = text
+        cell._tc.clear_content()
+        cell._tc.append(paragraph)
 
     @staticmethod
     def _add_pagination(doc):

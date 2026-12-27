@@ -27,6 +27,7 @@ from drafts import (
     DRAFT_EXTENSION,
     DRAFT_FILE_FILTER,
     DraftError,
+    DraftFileTooLargeError,
     load_draft,
     save_draft,
     validate_document,
@@ -129,6 +130,15 @@ class DraftPresenter:
             commit_pending_table_edits(wizard)
             document = validate_document(capture_draft(wizard, page_name(wizard)))
             save_draft(path, document, protector=self._protector)
+        except DraftFileTooLargeError:
+            dialogs.warning(
+                self.wizard, "保存草稿失败",
+                "草稿总内容超出允许的保存体积（原文档最多 512 KiB）。"
+                "当前填写内容及已有文件均保留。请核对并减少不必要的长文本或记录后另存，"
+                "无需删除原有草稿。",
+            )
+            self._record_outcome("failed")
+            return False
         except DraftError as exc:
             dialogs.warning(
                 self.wizard,

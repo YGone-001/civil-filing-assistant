@@ -47,6 +47,7 @@ from utils.preservation_security import (
     evaluate_preservation_eligibility,
 )
 from views import dialogs
+from views.widgets import configure_lossless_input, checked_collection_records
 from views.pages.common import _decimal_validator, _set_status
 from views.theme import (
     DANGER_BUTTON,
@@ -97,6 +98,10 @@ class PreservationConfigDialog(QDialog):
             self._case_model = None
 
         initial = PreservationApplication.from_dict(initial_data).to_dict()
+        # Refuse an invalid incoming collection before constructing a partial
+        # configuration. A valid draft always fits the canonical limits.
+        checked_collection_records(initial["clues"], MAX_PRESERVATION_CLUES,
+                                   PRESERVATION_CLUE_TEXT_LIMITS, "财产线索")
 
         outer = QVBoxLayout(self)
         outer.setSpacing(SPACING_MD)
@@ -124,7 +129,7 @@ class PreservationConfigDialog(QDialog):
         amount_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
 
         self.amount_edit = QLineEdit()
-        self.amount_edit.setMaxLength(PRESERVATION_TEXT_LIMITS["amount"])
+        configure_lossless_input(self.amount_edit, PRESERVATION_TEXT_LIMITS["amount"])
         self.amount_edit.setPlaceholderText("例如：50000（元，不得超出诉讼请求范围）")
         self.amount_edit.setAccessibleName("请求保全金额")
         _decimal_validator(self.amount_edit)
@@ -151,7 +156,7 @@ class PreservationConfigDialog(QDialog):
         amount_form.addRow(self.fee_hint_label)
 
         self.exceed_explanation_edit = QLineEdit()
-        self.exceed_explanation_edit.setMaxLength(PRESERVATION_TEXT_LIMITS["exceed_explanation"])
+        configure_lossless_input(self.exceed_explanation_edit, PRESERVATION_TEXT_LIMITS["exceed_explanation"])
         self.exceed_explanation_edit.setPlaceholderText("如暂计利息、违约金")
         self.exceed_explanation_edit.setAccessibleName("超出本金部分构成说明")
         self.exceed_explanation_edit.setText(initial["exceed_explanation"])
@@ -205,13 +210,14 @@ class PreservationConfigDialog(QDialog):
         guarantee_form.addRow("担保方式*：", self.guarantee_combo)
 
         self.guarantee_provider_edit = QLineEdit()
-        self.guarantee_provider_edit.setMaxLength(PRESERVATION_TEXT_LIMITS["guarantee_provider"])
+        configure_lossless_input(self.guarantee_provider_edit, PRESERVATION_TEXT_LIMITS["guarantee_provider"])
         self.guarantee_provider_edit.setPlaceholderText("例如：XX财产保险股份有限公司（或第三方担保人名称）")
         self.guarantee_provider_edit.setAccessibleName("担保机构或担保人名称")
         self.guarantee_provider_edit.setText(initial["guarantee_provider"])
         guarantee_form.addRow("保险机构／担保方：", self.guarantee_provider_edit)
 
         self.guarantee_detail_edit = QPlainTextEdit()
+        configure_lossless_input(self.guarantee_detail_edit, PRESERVATION_TEXT_LIMITS["guarantee_detail"])
         self.guarantee_detail_edit.setFixedHeight(68)
         self.guarantee_detail_edit.setPlaceholderText(
             "说明保单/保证金数额、自有房产/车辆或第三人担保情况（选填或按对应方式必填）"
@@ -263,6 +269,7 @@ class PreservationConfigDialog(QDialog):
         network_outer.setSpacing(4)
         network_lbl = QLabel("无法提供具体财产线索的客观原因说明*：")
         self.network_inquiry_reason_edit = QPlainTextEdit()
+        configure_lossless_input(self.network_inquiry_reason_edit, PRESERVATION_TEXT_LIMITS["network_inquiry_reason"])
         self.network_inquiry_reason_edit.setFixedHeight(68)
         self.network_inquiry_reason_edit.setPlaceholderText(
             "例如：申请人系普通个人/劳动者，仅掌握被申请人身份证号/住所地，客观上无从查知其银行开户行及名下房产车辆明细"
@@ -289,6 +296,7 @@ class PreservationConfigDialog(QDialog):
         urgency_layout = QVBoxLayout(urgency_box)
         urgency_layout.setSpacing(SPACING_SM)
         self.urgency_facts_edit = QPlainTextEdit()
+        configure_lossless_input(self.urgency_facts_edit, PRESERVATION_TEXT_LIMITS["urgency_facts"])
         self.urgency_facts_edit.setFixedHeight(76)
         self.urgency_facts_edit.setPlaceholderText(
             "说明被申请人存在转移、隐匿财产、拒绝配合付款或债务数额较大可能导致将来判决难以执行的具体事实"
@@ -325,6 +333,24 @@ class PreservationConfigDialog(QDialog):
 
         self.scroll_area.setWidget(scroll_content)
         outer.addWidget(self.scroll_area, 1)
+
+        # The reason a Save button is disabled must not scroll out of sight.
+        # Keep ordinary (possibly long) legal notices in the form body.
+        self.length_notice = QWidget()
+        length_row = QHBoxLayout(self.length_notice)
+        length_row.setContentsMargins(0, 0, 0, 0)
+        self.length_status_label = QLabel("")
+        self.length_status_label.setObjectName(ERROR_LABEL)
+        self.length_status_label.setWordWrap(True)
+        self.length_status_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.length_status_label.setAccessibleName("保全配置输入限制")
+        self.length_focus_btn = QPushButton("定位问题")
+        self.length_focus_btn.setObjectName(SECONDARY_BUTTON)
+        self.length_focus_btn.clicked.connect(self._focus_length_problem)
+        length_row.addWidget(self.length_status_label, 1)
+        length_row.addWidget(self.length_focus_btn)
+        outer.addWidget(self.length_notice)
+        self.length_notice.hide()
 
         btn_row = QHBoxLayout()
         btn_row.addStretch(1)
@@ -393,12 +419,12 @@ class PreservationConfigDialog(QDialog):
             type_combo.setCurrentIndex(idx)
 
         ident_edit = QLineEdit()
-        ident_edit.setMaxLength(PRESERVATION_CLUE_TEXT_LIMITS["identifier"])
+        configure_lossless_input(ident_edit, PRESERVATION_CLUE_TEXT_LIMITS["identifier"])
         ident_edit.setPlaceholderText("明确识别信息*（开户行+账号、房产地址、车牌号等）")
         ident_edit.setText(str(row.get("identifier", "") or ""))
 
         detail_edit = QLineEdit()
-        detail_edit.setMaxLength(PRESERVATION_CLUE_TEXT_LIMITS["detail"])
+        configure_lossless_input(detail_edit, PRESERVATION_CLUE_TEXT_LIMITS["detail"])
         detail_edit.setPlaceholderText("补充说明（选填，如估价或登记信息）")
         detail_edit.setText(str(row.get("detail", "") or ""))
 
@@ -438,17 +464,21 @@ class PreservationConfigDialog(QDialog):
         row_layout.addWidget(remove_btn)
         self._clue_row_widgets.append(entry)
         self.clue_rows_layout.addWidget(row_widget)
+        # A row created after the dialog is shown was originally a hidden
+        # standalone widget; make it visible relative to its owning section.
+        # A hidden clue-mode section itself remains hidden.
+        row_widget.show()
         self.add_clue_btn.setEnabled(len(self._clue_row_widgets) < MAX_PRESERVATION_CLUES)
         return entry
 
     def get_clue_rows(self) -> list:
-        """Return clean clue dicts truncated to draft schema bounds."""
+        """Return the complete entered clue content, never a clipped prefix."""
         rows = []
         for entry in self._clue_row_widgets:
             rows.append({
-                "clue_type": (entry["clue_type"].currentData() or "")[:PRESERVATION_CLUE_TEXT_LIMITS["clue_type"]],
-                "identifier": entry["identifier"].text().strip()[:PRESERVATION_CLUE_TEXT_LIMITS["identifier"]],
-                "detail": entry["detail"].text().strip()[:PRESERVATION_CLUE_TEXT_LIMITS["detail"]],
+                "clue_type": (entry["clue_type"].currentData() or ""),
+                "identifier": entry["identifier"].text().strip(),
+                "detail": entry["detail"].text().strip(),
             })
         return rows
 
@@ -462,18 +492,18 @@ class PreservationConfigDialog(QDialog):
 
         return {
             "enabled": True,
-            "amount": self.amount_edit.text().strip()[:PRESERVATION_TEXT_LIMITS["amount"]],
-            "exceed_explanation": self.exceed_explanation_edit.text().strip()[:PRESERVATION_TEXT_LIMITS["exceed_explanation"]],
+            "amount": self.amount_edit.text().strip(),
+            "exceed_explanation": self.exceed_explanation_edit.text().strip(),
             "guarantee_mode": self.guarantee_combo.currentData(),
-            "guarantee_provider": self.guarantee_provider_edit.text().strip()[:PRESERVATION_TEXT_LIMITS["guarantee_provider"]],
-            "guarantee_detail": self.guarantee_detail_edit.toPlainText().strip()[:PRESERVATION_TEXT_LIMITS["guarantee_detail"]],
+            "guarantee_provider": self.guarantee_provider_edit.text().strip(),
+            "guarantee_detail": self.guarantee_detail_edit.toPlainText().strip(),
             "clues_mode": clues_mode,
             "clues": self.get_clue_rows(),
-            "network_inquiry_reason": self.network_inquiry_reason_edit.toPlainText().strip()[:PRESERVATION_TEXT_LIMITS["network_inquiry_reason"]],
+            "network_inquiry_reason": self.network_inquiry_reason_edit.toPlainText().strip(),
             "target_defendant_indices": [
                 idx for idx, cb in enumerate(self.defendant_checkboxes) if cb.isChecked()
             ],
-            "urgency_facts": self.urgency_facts_edit.toPlainText().strip()[:PRESERVATION_TEXT_LIMITS["urgency_facts"]],
+            "urgency_facts": self.urgency_facts_edit.toPlainText().strip(),
             "error_liability_acknowledged": bool(self.error_liability_checkbox.isChecked()),
         }
 
@@ -522,8 +552,80 @@ class PreservationConfigDialog(QDialog):
                 self.fee_hint_label.setText("请输入大于 0 的有效保全金额数字。")
         self._refresh_gate()
 
+    def _length_problem(self):
+        """Return a safe reason and exact input, without shortening any value."""
+        from models.text_contract import text_contract_error
+
+        data = self.get_data()
+        fields = {
+            "amount": ("申请保全金额", self.amount_edit),
+            "exceed_explanation": ("超额说明", self.exceed_explanation_edit),
+            "guarantee_provider": ("担保提供方", self.guarantee_provider_edit),
+            "guarantee_detail": ("担保说明", self.guarantee_detail_edit),
+            "network_inquiry_reason": ("网络查询理由", self.network_inquiry_reason_edit),
+            "urgency_facts": ("紧迫性事实", self.urgency_facts_edit),
+        }
+
+        def message(caption, reason, limit):
+            if reason == "超出允许的长度上限。":
+                return f"{caption}最多 {limit} 个字符；原文保留，请缩短后保存。"
+            return f"{caption}{reason}原文保留，请修正后保存。"
+
+        for key, limit in PRESERVATION_TEXT_LIMITS.items():
+            reason = text_contract_error(data[key], limit)
+            if reason:
+                caption, widget = fields[key]
+                return message(caption, reason, limit), widget
+        if len(data["clues"]) > MAX_PRESERVATION_CLUES:
+            return f"财产线索最多支持 {MAX_PRESERVATION_CLUES} 行，请核对。", self.clues_mode_specific
+        for index, clue in enumerate(data["clues"]):
+            for key, limit in PRESERVATION_CLUE_TEXT_LIMITS.items():
+                reason = text_contract_error(clue[key], limit)
+                if reason:
+                    caption = {"identifier": "识别信息", "detail": "辅助说明", "clue_type": "类型"}[key]
+                    label = f"财产线索第 {index + 1} 行{caption}"
+                    return message(label, reason, limit), self._clue_row_widgets[index][key]
+        return "", None
+
+    def _length_issue(self):
+        return self._length_problem()[0]
+
+    def _focus_length_problem(self):
+        _issue, widget = self._length_problem()
+        if widget is None:
+            return
+        # A retained but hidden branch is never automatically selected.
+        # Focus its selector instead, so the user can decide how to proceed.
+        if not widget.isVisibleTo(self):
+            if self.specific_clues_container.isAncestorOf(widget):
+                widget = self.clues_mode_specific
+            elif self.network_reason_container.isAncestorOf(widget):
+                widget = self.clues_mode_network
+        if widget.isVisibleTo(self):
+            widget.setFocus()
+            self.scroll_area.ensureWidgetVisible(widget)
+
+    def accept(self):
+        issue = self._length_issue()
+        if issue:
+            dialogs.warning(self, "保全配置超出长度限制", issue)
+            return
+        super().accept()
+
     def _refresh_gate(self):
         from presenters.model_builder import named_defendant_indices
+
+        length_issue = self._length_issue()
+        if hasattr(self, "save_btn"):
+            self.save_btn.setEnabled(not length_issue)
+            self.save_btn.setToolTip(length_issue)
+            self.length_status_label.setText(length_issue)
+            self.length_notice.setVisible(bool(length_issue))
+        if length_issue:
+            # The fixed footer is the sole text-capacity notice. Avoid showing
+            # a duplicate or stale legal gate while current inputs cannot save.
+            _set_status(self.status_label, "")
+            return
 
         config = PreservationApplication.from_dict(self.get_data())
         config.target_defendant_indices = named_defendant_indices(

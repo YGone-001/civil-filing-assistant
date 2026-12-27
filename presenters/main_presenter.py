@@ -85,6 +85,15 @@ class MainPresenter:
         if not self.view.party_page.parties_complete():
             return self._precheck_failed(incomplete_parties_notice())
 
+        limit_check = getattr(self.view, "input_limit_notice", None)
+        if callable(limit_check):
+            try:
+                notice = limit_check(settle=True)
+            except Exception:
+                return self._unavailable_failed()
+            if notice is not None:
+                return self._precheck_failed(notice)
+
         try:
             model, choices = build_export_snapshot(self.view)
         except UnsupportedCaseTypeError:

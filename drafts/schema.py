@@ -53,6 +53,16 @@ from models.case_model import (
     STATUTORY_REP_KEYS,
     STATUTORY_REP_TEXT_LIMITS,
 )
+from models.text_contract import (
+    AGENT_TEXT_LIMITS as _AGENT_TEXT_LIMITS,
+    EVIDENCE_TEXT_LIMITS,
+    MAX_EVIDENCE_ROWS,
+    MAX_PARTIES_PER_SIDE,
+    MAX_REPAYMENT_ROWS,
+    PARTY_TEXT_LIMITS,
+    REPAYMENT_TEXT_LIMITS,
+    text_contract_error,
+)
 from models.field_registry import (
     CASE_TYPES,
     CLAIM_PAGE_NAMES_BY_CASE,
@@ -127,31 +137,10 @@ EVIDENCE_STATES = (
 #: States that may not carry any row, enforced on both save and load.
 EMPTY_EVIDENCE_STATES = ("NOT_INITIALIZED", "USER_EXPLICITLY_CLEARED")
 
-#: Bounds kept local for non-field records; text-field limits live in
-#: :mod:`models.field_registry` (``TEXT_LIMIT``, ``LONG_TEXT_LIMIT``, ``NUMERIC_LIMIT``).
-MAX_PARTIES_PER_SIDE = 20
-MAX_EVIDENCE_ROWS = 50
+#: Size of the existing encrypted draft document. Individual input limits
+#: come from the pure model contracts above; existing schema aliases remain.
 MAX_DOCUMENT_BYTES = MAX_PLAINTEXT_BYTES
 
-PARTY_TEXT_LIMITS = {
-    "name": 200,
-    "id_number": 100,
-    "address": 500,
-    "phone": 50,
-    "credit_code": 100,
-    "legal_representative": 100,
-    # Natural-person detail fields added in schema version 4. The party page
-    # keeps the raw combo selection (``ethnicity`` may literally be "其他")
-    # and the free-text companion; the presenter resolves the pair into the
-    # model's final ethnicity, so the draft must store both verbatim.
-    "gender": 10,
-    "birth_date": 20,
-    "ethnicity": 30,
-    "ethnicity_other": 30,
-    "occupation": 100,
-    "service_address_source": 40,
-    **{key: limit for key, (_, limit, _) in OPTIONAL_PARTY_FIELDS.items()},
-}
 PARTY_KEYS = tuple(PARTY_TEXT_LIMITS) + ("is_company",)
 
 #: Party record keys that schema version 4 introduced; migration fills them
@@ -162,12 +151,6 @@ _PARTY_KEYS_ADDED_IN_V4 = ("gender", "birth_date", "ethnicity", "ethnicity_other
 #: are migrated to the safe "unconfirmed" source.
 _PARTY_KEY_ADDED_IN_V7 = "service_address_source"
 
-EVIDENCE_TEXT_LIMITS = {"name": 500, "target": 1000}
-
-#: Loan repayment ledger. The amount is stored as text so the draft keeps the
-#: user's exact input; validation only checks that it is a finite number.
-MAX_REPAYMENT_ROWS = 50
-REPAYMENT_TEXT_LIMITS = {"date": 20, "amount": 40, "method": 100, "note": 500}
 REPAYMENT_KEYS = tuple(REPAYMENT_TEXT_LIMITS)
 
 #: Top-level keys up to version 3. Version 4 appended ``agent``; the strict
@@ -194,9 +177,6 @@ _DOCUMENT_KEYS = _DOCUMENT_KEYS_V18 + ("preservation",)
 
 #: Agent record contract: ``None`` (section never opened) or a complete
 #: record. An empty string for ``type`` means "no role stated".
-_AGENT_TEXT_LIMITS = {
-    "name": 100, "type": 20, "org": 200, "phone": 50, "authority": AGENT_AUTHORITY_LIMIT,
-}
 _AGENT_KEYS = tuple(_AGENT_TEXT_LIMITS)
 
 _PARTY_GROUP_KEYS_V9 = ("plaintiffs", "defendants")
@@ -306,16 +286,9 @@ def _require_exact_keys(mapping, expected, label):
 
 
 def _require_text(value, label, limit):
-    if not isinstance(value, str):
-        raise DraftValidationError(f"{label} 必须是字符串。")
-    if len(value) > limit:
-        raise DraftValidationError(f"{label} 超出允许的长度上限。")
-    for char in value:
-        code = ord(char)
-        if code < 0x20 and char not in "\n\t":
-            raise DraftValidationError(f"{label} 含有不支持的控制字符。")
-        if 0xD800 <= code <= 0xDFFF:
-            raise DraftValidationError(f"{label} 含有无效的 Unicode 代理字符。")
+    reason = text_contract_error(value, limit)
+    if reason is not None:
+        raise DraftValidationError(f"{label} {reason}")
     return value
 
 

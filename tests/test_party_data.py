@@ -229,8 +229,19 @@ def test_identity_fields_allow_other_documents_and_limit_credit_codes(qapp):
     set_parties(wizard)
     card = wizard.party_page.plaintiff_widgets[0]
 
-    assert card["id"].maxLength() == 100
-    assert card["credit_code"].maxLength() == 18
+    assert card["id"].property("draftCodepointLimit") == 100
+    assert card["credit_code"].property("draftUtf16Limit") == 18
+    identifier = chr(0x20000) * 100
+    card["id"].setText(identifier)
+    assert card["id"].text() == identifier
+    credit = card["credit_code"]
+    credit.setText("ABC")
+    credit.selectAll()
+    credit.insert("Z" * 19)
+    assert credit.text() == "ABC", "overlong credit code must be rejected whole"
+    credit.selectAll()
+    credit.insert("Z" * 18)
+    assert credit.text() == "Z" * 18
 
 
 def test_company_toggle_swaps_identity_fields(qapp):

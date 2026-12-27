@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from drafts.party_links import new_party_id
-from drafts.schema import MAX_PARTIES_PER_SIDE
+from drafts.schema import MAX_PARTIES_PER_SIDE, PARTY_TEXT_LIMITS, _AGENT_TEXT_LIMITS
 from models.case_model import (
     AGENT_TYPES,
     AGENT_AUTHORITY_LIMIT,
@@ -49,7 +49,7 @@ from views.theme import (
     SPACING_LG,
     SPACING_MD,
 )
-from views.widgets import DateLineEdit, _repolish, content_column
+from views.widgets import DateLineEdit, _repolish, content_column, configure_lossless_input
 from views.pages.base import _TitledPage
 from views.pages.common import (
     _PHONE_INPUT_PATTERN,
@@ -342,7 +342,7 @@ class PartyPage(_TitledPage):
         self.agent_phone_edit = QLineEdit()
         self.agent_phone_edit.setValidator(QRegularExpressionValidator(_PHONE_INPUT_PATTERN))
         self.agent_authority_edit = QLineEdit()
-        self.agent_authority_edit.setMaxLength(AGENT_AUTHORITY_LIMIT)
+        configure_lossless_input(self.agent_authority_edit, AGENT_AUTHORITY_LIMIT)
         self.agent_authority_edit.setPlaceholderText("按委托文件填写，可留空")
 
         agent_grid.addWidget(agent_name_label, 0, 0)
@@ -372,6 +372,9 @@ class PartyPage(_TitledPage):
             "phone": self.agent_phone_edit,
             "authority": self.agent_authority_edit,
         }
+        for key, field in self._agent_widgets.items():
+            if isinstance(field, QLineEdit):
+                configure_lossless_input(field, _AGENT_TEXT_LIMITS[key])
         self._agent_name_fields = [
             (agent_name_label, self.agent_name_edit),
             (self.agent_type_label, self.agent_type_combo),
@@ -480,7 +483,7 @@ class PartyPage(_TitledPage):
 
         name_edit = QLineEdit()
         id_edit = QLineEdit()
-        id_edit.setMaxLength(100)
+        configure_lossless_input(id_edit, PARTY_TEXT_LIMITS["id_number"])
         addr_edit = QLineEdit()
         phone_edit = QLineEdit()
 
@@ -523,7 +526,7 @@ class PartyPage(_TitledPage):
         # ``None`` widget. They stay hidden until the toggle is switched.
         credit_code_edit = QLineEdit()
         credit_code_edit.setPlaceholderText("统一社会信用代码")
-        credit_code_edit.setMaxLength(PARTY_CREDIT_CODE_INPUT_LIMIT)
+        configure_lossless_input(credit_code_edit, PARTY_TEXT_LIMITS["credit_code"], utf16_limit=PARTY_CREDIT_CODE_INPUT_LIMIT)
         credit_code_edit.setVisible(False)
 
         legal_rep_edit = QLineEdit()
@@ -666,7 +669,7 @@ class PartyPage(_TitledPage):
             label = QLabel(f"{caption}:")
             label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             edit = QLineEdit()
-            edit.setMaxLength(limit)
+            configure_lossless_input(edit, limit)
             row, column = index // 2, 2 * (index % 2)
             optional_grid.addWidget(label, row, column)
             optional_grid.addWidget(edit, row, column + 1)
@@ -784,6 +787,12 @@ class PartyPage(_TitledPage):
             "collapsed": False,
             **optional_edits,
         }
+        for widget_key, schema_key in (
+            ("name", "name"), ("addr", "address"), ("phone", "phone"),
+            ("legal_rep", "legal_representative"), ("birth", "birth_date"),
+            ("ethnicity_other", "ethnicity_other"), ("occupation", "occupation"),
+        ):
+            configure_lossless_input(widget[widget_key], PARTY_TEXT_LIMITS[schema_key])
         person_btn.clicked.connect(lambda _=False, cb=is_company_check: cb.setChecked(False))
         company_btn.clicked.connect(lambda _=False, cb=is_company_check: cb.setChecked(True))
         is_company_check.toggled.connect(

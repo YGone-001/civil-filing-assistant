@@ -10,7 +10,11 @@ navigation - a critical data-loss prevention fix that must survive any
 future refactor.
 """
 
-from PySide6.QtWidgets import QWizardPage
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit, QTextEdit, QWizardPage
+
+from models.field_registry import TEXT_FIELDS
+
+_FIELD_LENGTHS = {spec.key: spec.limit for specs in TEXT_FIELDS.values() for spec in specs}
 
 class _TitledPage(QWizardPage):
     """A wizard page whose heading renders inside the centered content column.
@@ -21,6 +25,13 @@ class _TitledPage(QWizardPage):
     text is remembered here, so ``title()`` and the visible in-column heading
     keep a single source of truth instead of drifting apart.
     """
+
+    def registerField(self, name, widget, *args):
+        limit = _FIELD_LENGTHS.get(name.rstrip("*"))
+        if limit is not None and isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit)):
+            from views.widgets import configure_lossless_input
+            configure_lossless_input(widget, limit)
+        return super().registerField(name, widget, *args)
 
     def set_page_title(self, text):
         self._page_title = text
