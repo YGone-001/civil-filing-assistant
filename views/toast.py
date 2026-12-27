@@ -22,6 +22,9 @@ from views.theme import TOAST, TOAST_BODY, TOAST_TITLE
 #: The same outcome also stays readable in the page header after this expires.
 DEFAULT_DURATION_MS = 9000
 
+#: Draft confirmations are explicitly retired when the draft observation changes.
+DRAFT_CONFIRMATION_SCOPE = "draft-confirmation"
+
 #: Never wider than this, so a long file path wraps instead of spanning the
 #: whole window.
 MAX_WIDTH = 560
@@ -190,7 +193,16 @@ class Toast(QWidget):
         super().mousePressEvent(event)
 
 
-def show_toast(parent, title, text="", duration_ms=DEFAULT_DURATION_MS):
+def dismiss_scope(parent, scope):
+    """Retire visible confirmations belonging to one feature, not other notices."""
+    if parent is None:
+        return
+    for toast in parent.findChildren(Toast, options=Qt.FindChildOption.FindDirectChildrenOnly):
+        if toast.isVisible() and toast.property("confirmationScope") == scope:
+            toast._dismiss()
+
+
+def show_toast(parent, title, text="", duration_ms=DEFAULT_DURATION_MS, *, scope=None):
     """Show a transient confirmation over *parent*; return the toast (or ``None``).
 
     The toast is a plain child widget of *parent*, so it disappears with the
@@ -199,5 +211,7 @@ def show_toast(parent, title, text="", duration_ms=DEFAULT_DURATION_MS):
     if parent is None:
         return None
     toast = Toast(parent, title, text, duration_ms)
+    if scope is not None:
+        toast.setProperty("confirmationScope", scope)
     toast.show_at_bottom_center()
     return toast

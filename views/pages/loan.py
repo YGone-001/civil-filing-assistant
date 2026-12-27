@@ -357,7 +357,7 @@ class LoanClaimPage(_TitledPage):
         self.court_name.setPlaceholderText("如: 广州市天河区人民法院")
         court.addRow("建议管辖法院*:", self.court_name)
 
-        self.setLayout(_wrap_in_scroll(root))
+        self.setLayout(_wrap_in_scroll(root, section_navigation=True))
         _set_page_form_accessibility(self)
 
         # Register fields: loan_date and payment_method become conditional when

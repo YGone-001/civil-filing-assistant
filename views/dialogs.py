@@ -33,7 +33,37 @@ CANCEL = "取消"
 #: Label of the single acknowledgement button on notice dialogs.
 ACKNOWLEDGE = "确定"
 
-__all__ = ["confirm", "critical", "information", "warning"]
+__all__ = ["confirm", "critical", "information", "warning", "unsaved_choice"]
+
+
+def _unsaved_box(parent, title, text):
+    box = QMessageBox(parent)
+    box.setWindowTitle(title)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(text)
+    box.setIcon(QMessageBox.Icon.Warning)
+    buttons = QMessageBox.StandardButton
+    box.setStandardButtons(buttons.Save | buttons.Discard | buttons.Cancel)
+    box.button(buttons.Save).setText("保存草稿")
+    box.button(buttons.Discard).setText("不保存并继续")
+    box.button(buttons.Cancel).setText(CANCEL)
+    box.setDefaultButton(box.button(buttons.Cancel))
+    box.setEscapeButton(box.button(buttons.Cancel))
+    return box
+
+
+def unsaved_choice(parent, title, text):
+    """Return save/discard/cancel; title-bar close and Esc are always cancel."""
+    box = _unsaved_box(parent, title, text)
+    try:
+        box.exec()
+        clicked = box.standardButton(box.clickedButton())
+        return {
+            QMessageBox.StandardButton.Save: "save",
+            QMessageBox.StandardButton.Discard: "discard",
+        }.get(clicked, "cancel")
+    finally:
+        box.deleteLater()
 
 
 def confirm(parent, title, text, *, positive, negative=CANCEL, destructive=True,

@@ -323,7 +323,7 @@ class LaborServiceClaimPage(_TitledPage):
         self.cond_hint.setVisible(False)
         root.addWidget(self.cond_hint)
 
-        self.setLayout(_wrap_in_scroll(root))
+        self.setLayout(_wrap_in_scroll(root, section_navigation=True))
         _set_page_form_accessibility(self)
 
         # Register wizard fields matching TEXT_FIELDS["labor_service"].

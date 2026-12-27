@@ -192,6 +192,9 @@ class ExportPage(_TitledPage):
     def get_preservation_data(self):
         return self.preservation_group.get_data(self._defendant_keys())
 
+    def snapshot_case_preservation(self, case_type):
+        return self.preservation_group.snapshot_case(case_type, self._defendant_keys())
+
     def set_preservation_data(self, data, *, manual_claim_confirmed=False):
         self.preservation_group.set_data(
             data, self._defendant_keys(), manual_claim_confirmed=manual_claim_confirmed,

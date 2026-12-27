@@ -240,7 +240,7 @@ class DivorceClaimPage(_TitledPage):
 
         court.addRow("建议管辖法院*:", self.court_name)
 
-        self.setLayout(_wrap_in_scroll(root))
+        self.setLayout(_wrap_in_scroll(root, section_navigation=True))
         _set_page_form_accessibility(self)
 
         self.registerField("d_marriage_date*", self.marriage_date)

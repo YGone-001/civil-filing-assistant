@@ -459,7 +459,7 @@ class ChildSupportClaimPage(_TitledPage):
 
         add_supplement_section(self, root, "cs")
 
-        self.setLayout(_wrap_in_scroll(root))
+        self.setLayout(_wrap_in_scroll(root, section_navigation=True))
         _set_page_form_accessibility(self)
 
         # Register text fields (without "*" — G0-G5 evaluator governs completeness).

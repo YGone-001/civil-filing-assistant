@@ -258,12 +258,12 @@ def test_replacement_confirmation_offers_a_chinese_replace_action(
         staticmethod(lambda *a, **kw: (str(path), "")),
     )
     assert draft.save_draft() is True
-    assert draft.open_draft() is True  # session was replaced after confirmation
-    assert draft.open_draft() is True  # restored session -> replacement prompt
+    wizard.loan_claim_page.principal.setText("12345")
+    assert draft.open_draft() is True  # actual unsaved change -> replacement choice
 
     call = _last_question(dialog_recorder)
     assert call["args"][1] == "替换当前内容"
-    assert call["kwargs"]["positive"] == "继续替换"
+    assert call["kwargs"]["choices"] == ("save", "discard", "cancel")
 
 
 def test_demo_overwrite_confirmation_offers_a_chinese_action(qapp, dialog_recorder):

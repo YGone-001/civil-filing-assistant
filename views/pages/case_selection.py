@@ -29,6 +29,7 @@ from views.theme import (
     CASE_GROUP_HEADER,
     PAGE_LEAD,
     REMINDER_LABEL,
+    SECONDARY_BUTTON,
     SPACING_MD,
     SPACING_SM,
 )
@@ -55,14 +56,14 @@ class _CaseCard(QPushButton):
 class CaseSelectionPage(_TitledPage):
     # One-line suitability notes shown under each choice.
     CASE_DESCRIPTIONS = {
-        "loan": "适用于个人之间或自然人向他人出借资金的借款纠纷。",
-        "contract": "适用于动产买卖双方就货款、交付、验收与质量等发生的合同纠纷。",
-        "property": "适用于业主与物业公司之间的物业费、服务合同纠纷。",
-        "labor": "追索工资、加班费、补偿金或赔偿金（注意仲裁前置）。",
-        "divorce": "适用于离婚、子女抚养与财产分割等婚姻家庭纠纷。",
-        "rental": "适用于出租人追租腾退，或承租人退押金、退预付租金及解约交房。",
-        "child_support": "适用于离婚后1–5名未成年或高中在校成年子女追索、调增抚养费。",
-        "labor_service": "适用于个人提供劳务追索欠付劳务报酬（不含用人单位劳动关系）。",
+        "loan": "个人借出的钱没有按约定归还，涉及借款、还款等争议。",
+        "contract": "动产买卖（如商品、设备）未付货款、未交付、验收或质量争议。",
+        "property": "业主与物业公司之间的物业费、物业服务合同争议。",
+        "labor": "与用人单位存在劳动关系，追索工资、加班费、补偿金或赔偿金（注意仲裁前置）。",
+        "divorce": "离婚、子女抚养、婚姻财产分割等争议。",
+        "rental": "出租人追租、腾退；承租人退押金、退预付租金或解约交房。",
+        "child_support": "离婚后1–5名未成年或高中在校成年子女追索、调增抚养费。",
+        "labor_service": "个人提供劳务后对方欠付劳务报酬（不含用人单位劳动关系）。",
     }
 
     # Single-character badges rendered in each selection card.
@@ -122,10 +123,19 @@ class CaseSelectionPage(_TitledPage):
         layout = QVBoxLayout()
         layout.setSpacing(10)
 
-        lead = QLabel("请选择本次立案的案由，系统将据此匹配文书模板、门禁校核与证据建议。")
-        lead.setObjectName(PAGE_LEAD)
-        lead.setWordWrap(True)
-        layout.addWidget(lead)
+        lead_row = QHBoxLayout()
+        self.selection_hint = QLabel()
+        self.selection_hint.setObjectName(PAGE_LEAD)
+        self.selection_hint.setWordWrap(True)
+        self.selection_hint.setAccessibleName("案由选择状态")
+        lead_row.addWidget(self.selection_hint, 1)
+        self.labor_notice_btn = QPushButton("查看劳动程序提示")
+        self.labor_notice_btn.setObjectName(SECONDARY_BUTTON)
+        self.labor_notice_btn.setAccessibleDescription("滚动到完整劳动争议程序风险说明")
+        self.labor_notice_btn.setVisible(False)
+        self.labor_notice_btn.clicked.connect(self._show_labor_notice)
+        lead_row.addWidget(self.labor_notice_btn)
+        layout.addLayout(lead_row)
 
         # Hidden backing store for the wizard field: keeps original combo order
         # intact for index-based tests and registerField binding.
@@ -140,10 +150,14 @@ class CaseSelectionPage(_TitledPage):
         self.case_combo.addItem("租赁合同纠纷", "rental")
         self.case_combo.addItem("抚养费纠纷", "child_support")
         self.case_combo.addItem("劳务合同纠纷", "labor_service")
+        # Fresh sessions must explicitly choose a cause. Never silently use
+        # the first (loan) route before the user has made a selection.
+        self.case_combo.setCurrentIndex(-1)
         self.case_combo.setVisible(False)
 
         # --- Grouped card-style selector inside a frameless scroll area ---
         scroll = QScrollArea()
+        self.case_scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
 
@@ -171,16 +185,22 @@ class CaseSelectionPage(_TitledPage):
 
             groups_layout.addLayout(cards_grid)
 
-        groups_layout.addStretch(1)
-        scroll.setWidget(scroll_body)
-        layout.addWidget(scroll, 1)
-
-        # Persistent labour-arbitration notice, shown only while "labor" is selected.
+        # The full existing legal procedure notice lives inside the same
+        # scrollable region as the cards. A fixed jump button keeps it easy to
+        # find without squeezing the selectable cards on compact displays.
         self.labor_notice = QLabel("")
         self.labor_notice.setObjectName(REMINDER_LABEL)
         self.labor_notice.setWordWrap(True)
+        self.labor_notice.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.labor_notice.setAccessibleName("劳动争议程序风险提示")
         self.labor_notice.setVisible(False)
-        layout.addWidget(self.labor_notice)
+        groups_layout.addWidget(self.labor_notice)
+        groups_layout.addStretch(1)
+        scroll.setWidget(scroll_body)
+        layout.addWidget(scroll, 1)
 
         self.setLayout(content_column(layout))
 
@@ -188,10 +208,20 @@ class CaseSelectionPage(_TitledPage):
         self.labor_guard = LaborProcedureGuard()
         self.case_combo.currentTextChanged.connect(self._on_case_type_changed)
         self.case_combo.currentIndexChanged.connect(self._sync_card_selection)
+        self.case_combo.currentIndexChanged.connect(lambda _index: self.completeChanged.emit())
         self._refresh_case_context()
         self._sync_card_selection(self.case_combo.currentIndex())
 
         self.registerField("case_type", self.case_combo, "currentData")
+
+    def isComplete(self):
+        """Only a deliberate supported selection unlocks the next step."""
+        key = self.case_combo.currentData()
+        return isinstance(key, str) and key in self.CASE_DESCRIPTIONS
+
+    def validatePage(self):
+        # Also guard direct keyboard/programmatic Next calls.
+        return self.isComplete()
 
     def _build_case_card(self, key, label):
         card = _CaseCard()
@@ -277,14 +307,29 @@ class CaseSelectionPage(_TitledPage):
                         style.polish(widget)
                     widget.update()
 
+    def _show_labor_notice(self):
+        if self.labor_notice.isVisible():
+            self.labor_notice.setFocus(Qt.FocusReason.OtherFocusReason)
+            self.case_scroll.ensureWidgetVisible(self.labor_notice, 0, 8)
+
     def _on_case_type_changed(self, _text):
         self._refresh_case_context()
 
     def _refresh_case_context(self):
         case_data = self.case_combo.currentData()
+        if isinstance(case_data, str) and case_data in self.CASE_DESCRIPTIONS:
+            self.selection_hint.setText(
+                f"已选择：{self.case_combo.currentText()}。可继续填写当事人；不符合实际时请重新选择。"
+            )
+        else:
+            self.selection_hint.setText(
+                "尚未选择案件类型。请点选最符合实际纠纷的卡片，再继续填写。"
+            )
         if case_data == "labor":
             self.labor_notice.setText(self.labor_guard.get_warning_text())
             self.labor_notice.setVisible(True)
+            self.labor_notice_btn.setVisible(True)
         else:
             self.labor_notice.setText("")
             self.labor_notice.setVisible(False)
+            self.labor_notice_btn.setVisible(False)

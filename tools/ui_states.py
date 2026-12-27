@@ -373,7 +373,7 @@ def dialog_demo_filled(S):
 @state("case-default-loan", *MIN, "laptop", "max", "dpi150")
 def case_default_loan(S):
     wizard = _at_case(S)
-    S.shot("case-default-loan", note="default selection: 民间借贷纠纷")
+    S.shot("case-default-loan", note="fresh start: no case preselected; Next disabled (legacy state ID retained)")
     cards = wizard.case_selection_page._case_cards
     S.crops("case-default-loan", [cards[0][1], cards[1][1]], zoom=1.5, pad=10)
 

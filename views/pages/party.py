@@ -5,7 +5,7 @@
 progressive validation and accessible naming) backing the party page."""
 
 import re
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -90,7 +90,23 @@ class PartyPage(_TitledPage):
         self.msg_label.setObjectName(ERROR_LABEL)
         self.msg_label.setWordWrap(True)
         self.msg_label.setVisible(False)
-        main_layout.addWidget(self.msg_label)
+        # Role navigation remains visible while individual cards scroll.
+        role_row = QHBoxLayout()
+        self.role_buttons = []
+        self._reveal_serial = 0
+        for index, role in enumerate(self.ROLE_LABELS):
+            button = QPushButton(role)
+            button.setObjectName(SECONDARY_BUTTON)
+            button.clicked.connect(lambda _checked=False, i=index: self.jump_to_role(i))
+            role_row.addWidget(button, 1)
+            self.role_buttons.append(button)
+        self.error_jump_btn = QPushButton("定位必填缺项")
+        self.error_jump_btn.setObjectName(SECONDARY_BUTTON)
+        self.error_jump_btn.setAccessibleDescription("展开并聚焦首个未填写的必填姓名或名称")
+        self.error_jump_btn.clicked.connect(self.focus_first_invalid)
+        self.error_jump_btn.hide()
+        role_row.addWidget(self.error_jump_btn)
+        main_layout.addLayout(role_row)
 
         # Setup Scroll Area for dynamic lists
         self.scroll_area = QScrollArea()
@@ -98,6 +114,9 @@ class PartyPage(_TitledPage):
         self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll_widget = QWidget()
         self.scroll_layout = QVBoxLayout(self.scroll_widget)
+        # Full validation detail scrolls with the form instead of taking the
+        # entire viewport when many cards have missing names.
+        self.scroll_layout.addWidget(self.msg_label)
 
         # Containers for dynamic fields
         self.plaintiff_widgets = []
@@ -172,6 +191,7 @@ class PartyPage(_TitledPage):
         self.scroll_layout.addWidget(self._add_d_row)
 
         third_party_label = QLabel("第三人（可选，用于民事起诉状和送达地址确认书）")
+        self.third_party_section_label = third_party_label
         third_party_label.setObjectName(SECTION_LABEL)
         third_party_label.setWordWrap(True)
         self.scroll_layout.addWidget(third_party_label)
@@ -192,6 +212,44 @@ class PartyPage(_TitledPage):
         main_layout.addWidget(self.scroll_area)
 
         self.setLayout(content_column(main_layout))
+        self._refresh_role_navigation()
+
+    def _refresh_role_navigation(self):
+        for index, (role, button) in enumerate(zip(self.ROLE_LABELS, self.role_buttons)):
+            cards = self.party_widgets(index)
+            named = sum(bool(card["name"].text().strip()) for card in cards)
+            if not cards:
+                status = "可选" if index == 2 else "需添加"
+            else:
+                # Show precisely what this count measures. Other review and
+                # legal requirements are checked by the existing case pages.
+                status = f"姓名/名称 {named}/{len(cards)}"
+            caption = f"{role} {len(cards)}人  ·  {status}"
+            button.setText(caption)
+            button.setAccessibleName(f"跳转到{caption}")
+            button.setAccessibleDescription("定位此类当事人卡片")
+
+    def jump_to_role(self, party_type):
+        """Scroll the requested role heading into view and focus its first card."""
+        headings = (self.plaintiff_section_label, self.defendant_section_label,
+                    self.third_party_section_label)
+        cards = self.party_widgets(party_type)
+        if cards:
+            first = cards[0]
+            target = first["collapse_btn"] if first["collapsed"] else first["name"]
+        else:
+            target = (self.add_p_btn, self.add_d_btn, self.add_third_btn)[party_type]
+        heading = headings[party_type]
+        self._reveal_serial += 1
+        serial = self._reveal_serial
+        target.setFocus()
+        def reveal():
+            if serial == self._reveal_serial:
+                y = heading.mapTo(self.scroll_widget, heading.rect().topLeft()).y()
+                self.scroll_area.verticalScrollBar().setValue(y)
+        self.scroll_layout.activate()
+        reveal()
+        QTimer.singleShot(0, self, reveal)
 
     def _open_profiles_dialog(self, initial_tab=None, target_side=None):
         """Open the shared DPAPI profile manager from the party page."""
@@ -592,7 +650,7 @@ class PartyPage(_TitledPage):
         optional_toggle_btn.setObjectName(INLINE_LINK_BTN)
         optional_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         optional_toggle_btn.setAccessibleName(f"展开或收起{kind}{number}补充信息")
-        body_layout.addWidget(self._button_row(optional_toggle_btn))
+        grid.addWidget(optional_toggle_btn, 6, 2, 1, 2, alignment=Qt.AlignmentFlag.AlignLeft)
 
         optional_container = QWidget()
         optional_grid = QGridLayout(optional_container)
@@ -717,6 +775,7 @@ class PartyPage(_TitledPage):
             "ethnicity_other_label": ethnicity_other_label,
             "delete_btn": delete_btn,
             "name_fields": name_fields,
+            "personal_detail_fields": personal_fields,
             "addr_hint": addr_hint,
             "optional_fields": optional_fields,
             "optional_toggle_btn": optional_toggle_btn,
@@ -734,7 +793,12 @@ class PartyPage(_TitledPage):
         optional_toggle_btn.clicked.connect(
             lambda _=False, w=widget: self._set_optional_expanded(w, not w["optional_expanded"])
         )
-        for opt_edit in optional_edits.values():
+        for detail in (gender_combo, ethnicity_combo):
+            detail.currentTextChanged.connect(
+                lambda value, w=widget: self._set_optional_expanded(w, True)
+                if value.strip() and not w["is_company"].isChecked() else None
+            )
+        for opt_edit in (*optional_edits.values(), birth_edit, ethnicity_other_edit, occupation_edit):
             opt_edit.textChanged.connect(
                 lambda text, w=widget: self._set_optional_expanded(w, True)
                 if text.strip() and not w["optional_expanded"]
@@ -786,6 +850,7 @@ class PartyPage(_TitledPage):
         show = (
             widget["ethnicity"].currentText() == ETHNICITY_OTHER
             and not widget["is_company"].isChecked()
+            and widget["optional_expanded"]
         )
         widget["ethnicity_other"].setVisible(show)
         widget["ethnicity_other_label"].setVisible(show)
@@ -815,7 +880,7 @@ class PartyPage(_TitledPage):
         if legal_rep_label is not None:
             legal_rep_label.setVisible(checked)
         for field_widget in personal_fields:
-            field_widget.setVisible(not checked)
+            field_widget.setVisible(not checked and (card is None or card["optional_expanded"]))
         if card is not None:
             for label, field, company_only in card["optional_fields"]:
                 label.setVisible(checked == company_only)
@@ -862,6 +927,9 @@ class PartyPage(_TitledPage):
         expanded = bool(expanded)
         widget["optional_expanded"] = expanded
         widget["optional_container"].setVisible(expanded)
+        for field in widget["personal_detail_fields"]:
+            field.setVisible(expanded and not widget["is_company"].isChecked())
+        self._update_ethnicity_other_visibility(widget)
         widget["optional_toggle_btn"].setText(
             "收起补充信息（选填）" if expanded else "展开补充信息（选填）"
         )
@@ -878,16 +946,23 @@ class PartyPage(_TitledPage):
 
     def _rebuild_party_tab_order(self):
         """Keep keyboard traversal aligned with the visible party-card order."""
-        sequence = []
+        sequence = [*self.role_buttons, self.error_jump_btn]
         for party_type, add_button in enumerate((self.add_p_btn, self.add_d_btn, self.add_third_btn)):
             for card in self.party_widgets(party_type):
-                sequence.extend(field for _, field in card["name_fields"])
+                # Keep the always-visible identity/contact fields contiguous;
+                # the explicit expand button gives keyboard users access to
+                # optional details before proceeding to the next card.
+                fields = [card[key] for key in ("name", "id", "credit_code", "legal_rep",
+                                                "addr", "phone", "service_address_source")]
+                sequence.extend(fields)
                 sequence.extend((
                     card["person_btn"],
                     card["company_btn"],
                     card["collapse_btn"],
                     card["delete_btn"],
+                    card["optional_toggle_btn"],
                 ))
+                sequence.extend(field for _, field in card["name_fields"] if field not in fields)
             sequence.append(add_button)
         sequence.append(self.agent_toggle_btn)
         sequence.extend(self._agent_widgets.values())
@@ -1007,6 +1082,8 @@ class PartyPage(_TitledPage):
             self.msg_label.setObjectName(style)
             _repolish(self.msg_label)
         _set_status(self.msg_label, "\n".join(issues))
+        self._refresh_role_navigation()
+        self.error_jump_btn.setVisible(bool(issues) and not self.parties_complete())
         # Notify the wizard so the "Next" button reflects the current state.
         self.completeChanged.emit()
 
@@ -1038,8 +1115,31 @@ class PartyPage(_TitledPage):
             # keyboard users with an invisible caret and no visible target.
             if card["collapsed"]:
                 self._set_party_collapsed(card, False)
-            card["name"].setFocus()
+            field = card["name"]
+            self._reveal_serial += 1
+            serial = self._reveal_serial
+            field.setFocus()
+            def reveal():
+                if serial != self._reveal_serial or not any(
+                    existing is card for _, _, existing in self._iter_parties()
+                ):
+                    return
+                # Position by the actual field rectangle, rather than Qt's
+                # focus-dependent caret target, after the card has expanded.
+                # Keep the numbered card header and the missing name together.
+                group = card["group"]
+                y = group.mapTo(self.scroll_widget, group.rect().topLeft()).y()
+                bar = self.scroll_area.verticalScrollBar()
+                bar.setValue(y - 4)
+            self.scroll_layout.activate()
+            reveal()
+            QTimer.singleShot(0, self, reveal)
             return True
+        # If a required role has no cards, the actionable target is Add.
+        for index in (0, 1):
+            if not self.party_widgets(index):
+                self.jump_to_role(index)
+                return True
         return False
 
     def validatePage(self):

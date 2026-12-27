@@ -28,6 +28,11 @@ Two rules drive the implementation:
 """
 
 from dataclasses import dataclass
+import hashlib
+import json
+import os
+
+from PySide6.QtWidgets import QAbstractItemView, QLineEdit, QTableWidget
 
 from drafts.errors import DraftValidationError
 from drafts.party_links import encode_party_links
@@ -350,6 +355,20 @@ def capture_draft(wizard, resume_page=None):
     case_type = wizard.field("case_type")
     if not is_supported_case_type(case_type):
         raise ValueError("当前案由无法保存为草稿，请先选择受支持的案件类型。")
+    return _capture_case_payload(wizard, case_type, resume_page or page_name(wizard))
+
+
+def _capture_parties(wizard):
+    parties = wizard.party_page.get_party_data()
+    for kind, side in enumerate(("plaintiffs", "defendants", "third_parties")):
+        cards = wizard.party_page.party_widgets(kind)
+        for record, card in zip(parties[side], cards, strict=True):
+            record["party_id"] = card["party_id"]
+    return parties
+
+
+def _capture_case_payload(wizard, case_type, resume_page, *, parties=None):
+    """Snapshot any retained case without changing the selected route or widgets."""
 
     page = claim_page(wizard, case_type)
     fields = {
@@ -357,12 +376,8 @@ def capture_draft(wizard, resume_page=None):
         for spec in TEXT_FIELDS[case_type]
     }
 
-    parties = wizard.party_page.get_party_data()
-    # Profiles and Word models intentionally never receive draft identities.
-    for kind, side in enumerate(("plaintiffs", "defendants", "third_parties")):
-        cards = wizard.party_page.party_widgets(kind)
-        for record, card in zip(parties[side], cards, strict=True):
-            record["party_id"] = card["party_id"]
+    if parties is None:
+        parties = _capture_parties(wizard)
     evidence = wizard.evidence_page.snapshot_evidence(case_type)
     repayments = (
         wizard.loan_claim_page.get_repayment_rows() if case_type == "loan" else []
@@ -385,7 +400,7 @@ def capture_draft(wizard, resume_page=None):
     labor_service_payments = (
         page.get_payment_rows() if case_type == "labor_service" else []
     )
-    preservation = wizard.export_page.get_preservation_data()
+    preservation = wizard.export_page.snapshot_case_preservation(case_type)
     defendant_count = len(parties["defendants"])
     preservation["target_defendant_indices"] = [
         idx
@@ -408,9 +423,143 @@ def capture_draft(wizard, resume_page=None):
         "support_payments": support_payments,
         "labor_service_payments": labor_service_payments,
         "preservation": preservation,
-        "resume_page": resume_page or page_name(wizard),
+        "resume_page": resume_page,
         "agent": wizard.party_page.get_agent_data(),
     })
+
+
+def canonical_draft_path(path):
+    """Compare Windows paths case-insensitively, including relative aliases."""
+    return os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(path))))
+
+
+def _content_digest(value):
+    encoded = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _session_fingerprints(wizard):
+    parties = _capture_parties(wizard)
+    agent = wizard.party_page.get_agent_data()
+    # Simply visiting the party page creates a blank card on each side. Only
+    # the generated placeholder cards are normalized; populated/added cards
+    # and all stable IDs they carry remain part of the fingerprint.
+    meaningful_parties = _has_party_input(wizard.party_page)
+    shared = _content_digest({"parties": parties if meaningful_parties else {}, "agent": agent})
+    case_digests = {}
+    for case_type in CLAIM_PAGE_ATTR_BY_CASE:
+        content = _capture_case_payload(wizard, case_type, "welcome", parties=parties)
+        for key in ("parties", "agent", "resume_page"):
+            content.pop(key)
+        if content["evidence"]["state"] in ("NOT_INITIALIZED", "INITIALIZED_WITH_SUGGESTIONS"):
+            content["evidence"] = {"state": "NOT_INITIALIZED", "rows": []}
+        case_digests[case_type] = _content_digest(content)
+    return shared, case_digests, meaningful_parties or agent is not None
+
+
+def _pending_table_edits(wizard):
+    """Observe default Qt text delegates before their model item is committed."""
+    tables = [(wizard.evidence_page._loaded_case_type, wizard.evidence_page.table)]
+    for case in CLAIM_PAGE_ATTR_BY_CASE:
+        tables.extend((case, table) for table in claim_page(wizard, case).findChildren(QTableWidget))
+    for case, table in tables:
+        if not is_supported_case_type(case) or table.state() != QAbstractItemView.State.EditingState:
+            continue
+        item = table.currentItem()
+        for editor in table.viewport().findChildren(QLineEdit):
+            if editor.parentWidget() is table.viewport() and not editor.isHidden():
+                if item is not None and editor.text() != item.text():
+                    yield case, table, editor, item
+
+
+def commit_pending_table_edits(wizard):
+    """Only after explicit Save authorization, commit an in-progress cell edit."""
+    for _, table, editor, item in list(_pending_table_edits(wizard)):
+        value = editor.text()
+        table.commitData(editor)
+        if item.text() != value:
+            raise DraftValidationError("当前表格输入尚未完成，请先确认单元格内容后重试保存。")
+
+
+@dataclass(frozen=True)
+class DraftSessionState:
+    selected: str | None
+    dirty_cases: frozenset
+    shared_without_case: bool
+    selected_path: str | None
+    state: str
+
+    @property
+    def dirty(self):
+        return bool(self.dirty_cases or self.shared_without_case)
+
+    @property
+    def hidden_dirty(self):
+        return self.dirty_cases - {self.selected}
+
+
+class DraftSession:
+    """In-memory fingerprints only; no saved file access or automatic writes."""
+
+    def __init__(self, wizard):
+        _, self._initial_cases, _ = _session_fingerprints(wizard)
+        self._checkpoints = {}
+        self._tracked = set()
+        self._last_event = None
+
+    def _read(self, wizard):
+        shared, cases, meaningful_shared = _session_fingerprints(wizard)
+        selected = wizard.field("case_type")
+        if not is_supported_case_type(selected):
+            selected = None
+        return selected, shared, cases, meaningful_shared
+
+    def checkpoint(self, wizard, path, *, restored=False):
+        selected, shared, cases, _ = self._read(wizard)
+        if selected is None:
+            raise ValueError("没有可以保存的案由")
+        canonical = canonical_draft_path(path)
+        for case, (_, _, previous_path, _) in list(self._checkpoints.items()):
+            if case != selected and canonical_draft_path(previous_path) == canonical:
+                del self._checkpoints[case]
+        self._tracked.add(selected)
+        self._checkpoints[selected] = (shared, cases[selected], os.fspath(path), restored)
+        self._last_event = None
+
+    def record_event(self, wizard, event):
+        selected, shared, cases, _ = self._read(wizard)
+        self._last_event = (selected, shared, cases, event)
+
+    def inspect(self, wizard):
+        selected, shared, cases, meaningful_shared = self._read(wizard)
+        dirty = set()
+        for case, digest in cases.items():
+            checkpoint = self._checkpoints.get(case)
+            relevant = case == selected or case in self._tracked or digest != self._initial_cases[case]
+            if not relevant:
+                continue
+            if checkpoint is not None:
+                if (shared, digest) != checkpoint[:2]:
+                    dirty.add(case)
+            elif (case in self._tracked or digest != self._initial_cases[case]
+                  or (case == selected and meaningful_shared)):
+                dirty.add(case)
+        pending_cases = {case for case, _, _, _ in _pending_table_edits(wizard)}
+        dirty.update(pending_cases)
+        shared_without_case = selected is None and meaningful_shared
+        checkpoint = self._checkpoints.get(selected)
+        if not pending_cases and self._last_event and self._last_event[:3] == (selected, shared, cases):
+            label = self._last_event[3]
+        elif selected in dirty:
+            label = "dirty"
+        elif checkpoint:
+            label = "restored" if checkpoint[3] else "saved"
+        elif selected is not None:
+            label = "new"
+        else:
+            label = "pristine"
+        return DraftSessionState(selected, frozenset(dirty), shared_without_case,
+                                 checkpoint[2] if checkpoint else None, label)
 
 
 # --------------------------------------------------------------------------- #

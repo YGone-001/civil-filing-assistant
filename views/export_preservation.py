@@ -118,6 +118,11 @@ class PreservationPanel(QGroupBox):
     def get_data(self, defendant_ids):
         return self._settings.snapshot(defendant_ids)
 
+    def snapshot_case(self, case_type, defendant_ids):
+        """Inspect retained settings without switching or initializing a case."""
+        settings = self._by_case.get(case_type)
+        return settings.snapshot(defendant_ids) if settings is not None else default_preservation_dict()
+
     def set_data(self, data, defendant_ids, *, manual_claim_confirmed=False):
         self._settings.replace(data, defendant_ids)
         self.manual_claim_confirmed = manual_claim_confirmed

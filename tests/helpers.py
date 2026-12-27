@@ -33,13 +33,19 @@ CASE_LABELS = {
 }
 
 
-def make_wizard():
-    """Return ``(wizard, presenter)`` wired together like the real app."""
+def make_wizard(case_type="loan"):
+    """Create a wired fictional fixture with an explicit initial case.
+
+    Pass case_type=None to exercise the real fresh, unselected onboarding.
+    Historical fixture callers used the loan route before choosing another.
+    """
     from views.main_window import LawsuitWizard
     from presenters.main_presenter import MainPresenter
 
     wizard = LawsuitWizard()
     presenter = MainPresenter(wizard)
+    if case_type is not None:
+        select_case(wizard, case_type)
     return wizard, presenter
 
 

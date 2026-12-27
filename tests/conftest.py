@@ -25,6 +25,8 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox  #
 from views import dialogs  # noqa: E402
 from views import toast as toast_view  # noqa: E402
 
+_REAL_SHOW_TOAST = toast_view.show_toast
+
 
 @pytest.fixture(autouse=True)
 def isolated_preferences(monkeypatch, tmp_path):
@@ -106,6 +108,17 @@ def dialog_recorder(monkeypatch, qapp):
         return _fake
 
     monkeypatch.setattr(dialogs, "confirm", _fake_confirm)
+    def _fake_unsaved(parent, title, text):
+        recorded.append({
+            "kind": "question",
+            "args": (parent, title, text, QMessageBox.StandardButton.Save |
+                     QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                     QMessageBox.StandardButton.Cancel),
+            "kwargs": {"choices": ("save", "discard", "cancel")},
+        })
+        return "discard"
+
+    monkeypatch.setattr(dialogs, "unsaved_choice", _fake_unsaved)
     for kind in ("information", "warning", "critical"):
         monkeypatch.setattr(dialogs, kind, _fake_notice(kind))
 
@@ -141,6 +154,13 @@ def dialog_recorder(monkeypatch, qapp):
     ))
 
     return recorded
+
+
+@pytest.fixture
+def real_toasts(dialog_recorder, monkeypatch):
+    """Keep modal dialog seams but exercise the real transient notice."""
+    monkeypatch.setattr(toast_view, "show_toast", _REAL_SHOW_TOAST)
+    return toast_view
 
 
 @pytest.fixture

@@ -90,6 +90,15 @@ def _answer_questions(monkeypatch, answer, recorded=None):
         return affirmative
 
     monkeypatch.setattr(dialogs, "confirm", _fake)
+    def _fake_unsaved(parent, title, text):
+        if recorded is not None:
+            recorded.append({"kind": "question", "args": (
+                parent, title, text, QMessageBox.StandardButton.Save |
+                QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel), "kwargs": {}})
+        return "discard" if affirmative else "cancel"
+
+    monkeypatch.setattr(dialogs, "unsaved_choice", _fake_unsaved)
 
 
 def _dialog_texts(recorded):
@@ -594,6 +603,7 @@ def test_open_asks_before_discarding_an_unsaved_session(qapp, tmp_path, monkeypa
     target = tmp_path / "case.cfdraft"
     _save_dialog_to(monkeypatch, str(target))
     assert draft.save_draft() is True
+    _wizard.loan_claim_page.principal.setText("12345")
 
     _open_dialog_to(monkeypatch, str(target))
     assert draft.open_draft() is True
@@ -732,8 +742,8 @@ def _decline_open(qapp, tmp_path, monkeypatch, dialog_recorder, prepare):
     assert "替换当前内容" in titles, (
         "opening a draft over a session with user input must ask for confirmation"
     )
-    assert questions[0]["args"][4] == QMessageBox.StandardButton.No, (
-        "the replacement confirmation must default to No"
+    assert questions[0]["args"][4] == QMessageBox.StandardButton.Cancel, (
+        "the replacement confirmation must default to Cancel"
     )
     assert result is False
     assert draft.wizard is wizard
@@ -885,19 +895,19 @@ def test_untouched_contract_defaults_do_not_trigger_a_replacement_prompt(
     assert "替换当前内容" not in titles
 
 
-def test_replacement_confirmation_wording_does_not_claim_the_session_is_unsaved(
+def test_replacement_confirmation_identifies_unsaved_content_and_safe_choices(
     qapp, tmp_path, monkeypatch, dialog_recorder
 ):
-    """The dialog must not assert something the app cannot know."""
+    """The content fingerprint now establishes that work is unsaved."""
     _decline_open(
         qapp, tmp_path, monkeypatch, dialog_recorder,
         lambda w: _set_party_field(w, "phone", "13800000000"),
     )
     question = next(call for call in dialog_recorder if call["kind"] == "question")
     body = question["args"][2]
-    assert "已填写或已修改" in body
-    assert "请先保存草稿" in body
-    assert "尚未保存" not in body
+    assert "未保存" in body
+    assert "保存草稿" in body
+    assert "取消" in body
 
 
 def test_declining_a_replacement_writes_no_file(qapp, tmp_path, monkeypatch, dialog_recorder):

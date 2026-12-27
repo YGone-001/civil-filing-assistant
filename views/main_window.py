@@ -4,7 +4,7 @@
 
 import os
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
 
 from presenters.model_builder import is_supported_case_type
 from views import dialogs
-from views.draft_io import has_meaningful_session
+from views import toast as toast_view
+from views.draft_io import DraftSession, has_meaningful_session
 from views.theme import (
     HEADER_DIVIDER,
     HINT_LABEL,
@@ -74,6 +75,7 @@ class LawsuitWizard(QWizard):
         self.setObjectName("wizardBody")
         self._active_draft_path = None
         self._last_draft_status = ""
+        self._last_draft_observation = None
         self.setWindowTitle(self.BASE_WINDOW_TITLE)
         self.setWindowFlags(
             (self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
@@ -279,6 +281,53 @@ class LawsuitWizard(QWizard):
         self._help_shortcut.activated.connect(self._show_help)
 
         self._update_step_indicators()
+        self.draft_session = DraftSession(self)
+        self._draft_guard = None
+        self._draft_status_timer = QTimer(self)
+        self._draft_status_timer.setInterval(400)
+        self._draft_status_timer.timeout.connect(self.refresh_draft_status)
+
+    def set_draft_guard(self, handler):
+        self._draft_guard = handler
+
+    def refresh_draft_status(self):
+        """Display an observation of actual content, not the last button click."""
+        try:
+            state = self.draft_session.inspect(self)
+        except Exception:
+            self._last_draft_observation = None
+            toast_view.dismiss_scope(self, toast_view.DRAFT_CONFIRMATION_SCOPE)
+            self.set_draft_status("当前草稿状态暂无法核对，请先保存或检查填写内容。")
+            return None
+        if state != self._last_draft_observation:
+            # A prior success is no longer confirmation of the current content
+            # or route. Retire it before displaying the new persistent status.
+            toast_view.dismiss_scope(self, toast_view.DRAFT_CONFIRMATION_SCOPE)
+            self._last_draft_observation = state
+        if state.selected_path != self._active_draft_path:
+            self.set_active_draft_path(state.selected_path)
+        if state.state == "failed":
+            text = "保存草稿失败；当前填写内容仍保留。"
+        elif state.state == "cancelled":
+            text = "已取消保存草稿；当前填写内容仍保留。"
+        elif state.selected in state.dirty_cases:
+            text = "当前案由有未保存内容。"
+        elif state.selected_path:
+            label = "已打开草稿" if state.state == "restored" else "草稿已保存"
+            text = f"{label}：{state.selected_path}"
+        elif state.shared_without_case:
+            text = "当前填写内容未保存，请先选择案由。"
+        elif state.selected:
+            text = "新草稿（未保存）"
+        else:
+            text = ""
+        if state.hidden_dirty:
+            if state.selected_path and state.selected not in state.dirty_cases and state.state not in ("failed", "cancelled"):
+                text = "当前案由已保存，其他案由仍有未保存内容"
+            else:
+                text = (text + " " if text else "") + "其他案由仍有未保存内容。"
+        self.set_draft_status(text)
+        return state
 
     def set_active_draft_path(self, path):
         """Show the active draft filename in the window title when known."""
@@ -298,6 +347,8 @@ class LawsuitWizard(QWizard):
         under the page title on every page until the next save/open replaces it.
         """
         cleaned = str(text or "").strip()
+        if cleaned == self._last_draft_status:
+            return
         self._last_draft_status = cleaned
         for label in self._draft_status_labels:
             label.setText(cleaned)
@@ -405,7 +456,7 @@ class LawsuitWizard(QWizard):
         status_label.setObjectName(HINT_LABEL)
         status_label.setWordWrap(True)
         status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        status_label.setAccessibleName("最近一次草稿操作结果")
+        status_label.setAccessibleName("草稿保存状态")
         status_label.setVisible(bool(self._last_draft_status))
         status_label.setText(self._last_draft_status)
         self._draft_status_labels.append(status_label)
@@ -546,6 +597,14 @@ class LawsuitWizard(QWizard):
     def showEvent(self, event):
         super().showEvent(event)
         self._ensure_window_controls()
+        if hasattr(self, "_draft_status_timer"):
+            self.refresh_draft_status()
+            self._draft_status_timer.start()
+
+    def hideEvent(self, event):
+        if hasattr(self, "_draft_status_timer"):
+            self._draft_status_timer.stop()
+        super().hideEvent(event)
 
     def _ensure_window_controls(self):
         # QWizard caps maximumSize to (524287, 524287) during show(), which
@@ -605,6 +664,8 @@ class LawsuitWizard(QWizard):
         manual-only, which is why losing typed input must never be silent.
         """
         if self._discard_confirmed or self._confirm_discard():
+            if hasattr(self, "_draft_status_timer"):
+                self._draft_status_timer.stop()
             super().reject()
 
     def close_without_prompt(self):
@@ -613,6 +674,8 @@ class LawsuitWizard(QWizard):
         return self.close()
 
     def _confirm_discard(self):
+        if self._draft_guard is not None:
+            return self._draft_guard("退出确认")
         try:
             meaningful = has_meaningful_session(self)
         except Exception:

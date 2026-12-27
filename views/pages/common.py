@@ -12,7 +12,7 @@ and re-exported through the ``views/wizard_pages.py`` compatibility facade.
 import html
 import re
 
-from PySide6.QtCore import QRegularExpression, Qt
+from PySide6.QtCore import QEvent, QPoint, QRegularExpression, Qt, QTimer
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QComboBox,
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -258,6 +259,8 @@ class _TwoColumnForm:
 
     def __init__(self, box):
         self.grid = QGridLayout(box)
+        self._text_fields = []
+        box._section_text_fields = self._text_fields
         self.grid.setContentsMargins(SPACING_MD, SPACING_SM, SPACING_MD, SPACING_MD)
         self.grid.setHorizontalSpacing(SPACING_LG)
         self.grid.setVerticalSpacing(SPACING_MD)
@@ -289,6 +292,7 @@ class _TwoColumnForm:
         _apply_field_width_tier(field)
         if isinstance(field, self._NAMEABLE):
             _set_label_field_accessibility(label, field)
+            self._text_fields.append((label, field))
         if self._slot == 1:
             self._row += 1
             self._slot = 0
@@ -318,6 +322,7 @@ class _TwoColumnForm:
         _apply_field_width_tier(field)
         if isinstance(field, self._NAMEABLE):
             _set_label_field_accessibility(label, field)
+            self._text_fields.append((label, field))
         self._row += 1
 
     def addRow(self, *args):
@@ -805,21 +810,148 @@ def add_collapsible_reference_panel(
     return panel, toggle, body
 
 
-def _wrap_in_scroll(root_layout):
+class _ClaimSectionNavigation(QWidget):
+    """Compact opt-in navigation for the top-level sections of a claim form.
+
+    The progress count is deliberately limited to directly labelled, visible,
+    editable asterisk-marked text inputs. It is an input-entry aid, not a
+    substitute for the page's readiness/eligibility or document validation.
+    """
+
+    _REFRESH_EVENTS = {
+        QEvent.Type.Show, QEvent.Type.Hide, QEvent.Type.ShowToParent,
+        QEvent.Type.HideToParent, QEvent.Type.EnabledChange,
+        QEvent.Type.DynamicPropertyChange, QEvent.Type.ReadOnlyChange,
+    }
+
+    def __init__(self, scroll, content, sections):
+        super().__init__()
+        self.setObjectName("claimSectionNavigation")
+        self._scroll = scroll
+        self._content = content
+        self._sections = sections
+        self._visible_sections = []
+        self._text_fields = [pair for box in sections for pair in getattr(box, "_section_text_fields", ())]
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.timeout.connect(self.refresh)
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SPACING_SM, 0, SPACING_SM, 0)
+        row.setSpacing(SPACING_MD)
+        title = QLabel("章节")
+        self.section_combo = QComboBox()
+        self.section_combo.setObjectName("claimSectionCombo")
+        self.section_combo.setAccessibleName("页内章节定位")
+        self.section_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.section_combo.setMinimumContentsLength(10)
+        self.section_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        title.setBuddy(self.section_combo)
+        self.jump_btn = QPushButton("跳转")
+        self.jump_btn.setObjectName(SECONDARY_BUTTON)
+        self.jump_btn.setAutoDefault(False)
+        self.jump_btn.setDefault(False)
+        self.jump_btn.setAccessibleName("跳转至所选章节")
+        self.progress_label = QLabel()
+        self.progress_label.setObjectName("claimSectionProgress")
+        explanation = "仅统计当前可见、带 * 且可编辑的直接文本输入项是否非空。不包含选择项、明细表或格式及业务校验，不代表已满足生成文书条件。"
+        self.progress_label.setToolTip(explanation)
+        self.progress_label.setAccessibleDescription(explanation)
+        row.addWidget(title)
+        row.addWidget(self.section_combo, 1)
+        row.addWidget(self.jump_btn)
+        row.addWidget(self.progress_label)
+
+        self.section_combo.currentIndexChanged.connect(self._update_selected_description)
+        self.jump_btn.clicked.connect(self.jump)
+        self.jump_btn.installEventFilter(self)
+        self.section_combo.installEventFilter(self)
+        # Watch the actual widgets/labels, including dynamic branch markers.
+        # Coalesce a branch change's many visibility events into one refresh.
+        for box in sections:
+            box.installEventFilter(self)
+        for label, field in self._text_fields:
+            label.installEventFilter(self)
+            field.installEventFilter(self)
+            field.textChanged.connect(self._schedule_refresh)
+        content.installEventFilter(self)
+        self.refresh()
+
+    def eventFilter(self, watched, event):
+        if (watched in (self.jump_btn, self.section_combo) and event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+                and not (watched is self.section_combo and self.section_combo.view().isVisible())):
+            if not event.isAutoRepeat():
+                self.jump()
+            event.accept()
+            return True
+        if event.type() in self._REFRESH_EVENTS:
+            self._schedule_refresh()
+        return super().eventFilter(watched, event)
+
+    def _schedule_refresh(self, *_):
+        self._refresh_timer.start(0)
+
+    def _update_selected_description(self, *_):
+        self.section_combo.setToolTip(self.section_combo.currentText())
+
+    def refresh(self):
+        selected_index = self.section_combo.currentIndex()
+        selected = self._visible_sections[selected_index] if 0 <= selected_index < len(self._visible_sections) else None
+        visible = [box for box in self._sections if box.isVisibleTo(self._content)]
+        if visible != self._visible_sections:
+            self._visible_sections = visible
+            self.section_combo.clear()
+            self.section_combo.addItems([box.title() for box in visible])
+            if selected in visible:
+                self.section_combo.setCurrentIndex(visible.index(selected))
+        self.jump_btn.setEnabled(bool(visible))
+        self.section_combo.setEnabled(bool(visible))
+        self._update_selected_description()
+
+        total = filled = 0
+        for label, field in self._text_fields:
+            plain = label.property("plainLabelText")
+            raw = plain if isinstance(plain, str) else label.text()
+            if (_REQUIRED_MARK not in raw or not label.isVisibleTo(self._content)
+                    or not field.isVisibleTo(self._content) or not field.isEnabled() or field.isReadOnly()):
+                continue
+            total += 1
+            value = field.text() if isinstance(field, QLineEdit) else field.toPlainText()
+            filled += bool(value.strip())
+        self.progress_label.setText(f"当前必填文本：已填 {filled}/{total}（不代表通过）")
+
+    def jump(self):
+        # Recheck visibility in case a branch was switched just before the click.
+        self.refresh()
+        index = self.section_combo.currentIndex()
+        if not 0 <= index < len(self._visible_sections):
+            return
+        section = self._visible_sections[index]
+        # Put keyboard users into the chosen section instead of leaving focus
+        # on the top-of-page toolbar. This only focuses, never edits a field.
+        for field in section.findChildren(QWidget):
+            if (field.isVisibleTo(section) and field.isEnabled()
+                    and field.focusPolicy() & Qt.FocusPolicy.TabFocus):
+                field.setFocus(Qt.FocusReason.OtherFocusReason)
+                break
+        # Anchor the section heading, not the center of a potentially tall box.
+        y = section.mapTo(self._content, QPoint()).y()
+        self._scroll.verticalScrollBar().setValue(y)
+
+
+def _wrap_in_scroll(root_layout, *, section_navigation=False):
     """Wrap *root_layout* in a resizable QScrollArea inside the content column.
 
-    Callers do ``self.setLayout(_wrap_in_scroll(root))`` instead of
-    ``self.setLayout(root)`` so that long forms stay usable on small screens
-    and high-DPI scaling factors.  The scroll area is placed inside the shared
-    centered content column, so the form keeps a readable line length on wide
-    windows while still scrolling when the window is short.
+    Only claim pages opt into the shared compact chapter navigation. Other
+    scrollable pages retain the original layout and behaviour.
     """
+    sections = [root_layout.itemAt(i).widget() for i in range(root_layout.count())]
+    sections = [box for box in sections if isinstance(box, QGroupBox) and box.title()]
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-    # Keep the section boxes at their natural height: without a trailing
-    # stretch the last group box would grow to absorb the leftover space and
-    # render as a tall, mostly empty panel.
+    # Keep sections at natural height; do not enlarge the last section.
     root_layout.addStretch(1)
     content = QWidget()
     content.setLayout(root_layout)
@@ -827,5 +959,8 @@ def _wrap_in_scroll(root_layout):
 
     column = QVBoxLayout()
     column.setContentsMargins(0, 0, 0, 0)
-    column.addWidget(scroll)
+    if section_navigation and sections:
+        column.setSpacing(SPACING_SM)
+        column.addWidget(_ClaimSectionNavigation(scroll, content, sections))
+    column.addWidget(scroll, 1)
     return content_column(column)

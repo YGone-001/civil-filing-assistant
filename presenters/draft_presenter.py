@@ -12,9 +12,10 @@ widget field knowledge:
 * this presenter decides *when* those happen, asks for confirmation, and swaps
   in a fully restored wizard only after a load has completely succeeded.
 
-Both actions are strictly manual. Nothing here runs on a timer, on window
-close, or on navigation; an application that is closed without pressing
-"保存草稿" leaves no trace on disk.
+Disk writes are strictly manual. The optional Save choice on exit or replacement
+uses the same sensitive-save and destination confirmations as 保存草稿. A timer
+only inspects in-memory draft status; mere edits, navigation or closing without
+an explicit Save choice never write a draft to disk.
 """
 
 import datetime
@@ -35,8 +36,9 @@ from views import dialogs
 from views import toast as toast_view
 from views.draft_io import (
     apply_draft,
+    canonical_draft_path,
     capture_draft,
-    has_meaningful_session,
+    commit_pending_table_edits,
     page_name,
 )
 from views.widgets import CASE_TYPE_LABELS
@@ -52,6 +54,7 @@ class DraftPresenter:
         self.presenter = presenter
         self._wizard_factory = wizard_factory or self._default_wizard_factory
         self._protector = protector
+        self._replacement_source = None
         self.wizard = None
         self.attach(wizard)
 
@@ -77,6 +80,7 @@ class DraftPresenter:
         ):
             signal.connect(slot)
         self.wizard = wizard
+        wizard.set_draft_guard(self._guard_leave)
 
     @staticmethod
     def _default_wizard_factory(demo_mode=False):
@@ -93,6 +97,7 @@ class DraftPresenter:
     def save_draft(self):
         """Run the full save flow; return ``True`` only after a durable write."""
         wizard = self.wizard
+        toast_view.dismiss_scope(wizard, toast_view.DRAFT_CONFIRMATION_SCOPE)
         case_type = wizard.field("case_type")
         if not is_supported_case_type(case_type):
             dialogs.warning(
@@ -100,19 +105,28 @@ class DraftPresenter:
                 self.SAVE_TITLE,
                 "请先选择案件类型后再保存草稿。\n本次未写入任何文件。",
             )
+            self._record_outcome("failed")
             return False
 
         if not self._confirm_sensitive_save():
+            self._record_outcome("cancelled")
             return False
 
         path = self._ask_save_path()
         if not path:
+            self._record_outcome("cancelled")
             return False
-
+        if self._replacement_source and canonical_draft_path(path) == canonical_draft_path(self._replacement_source):
+            dialogs.warning(self.wizard, self.SAVE_TITLE,
+                            "不能覆盖正在打开的目标草稿。请选择其他保存位置，或取消此次打开操作。")
+            self._record_outcome("failed")
+            return False
         if os.path.exists(path) and not self._confirm_overwrite(path):
+            self._record_outcome("cancelled")
             return False
 
         try:
+            commit_pending_table_edits(wizard)
             document = validate_document(capture_draft(wizard, page_name(wizard)))
             save_draft(path, document, protector=self._protector)
         except DraftError as exc:
@@ -121,6 +135,7 @@ class DraftPresenter:
                 "保存草稿失败",
                 f"{exc}\n\n当前填写内容仍保留在程序中，本次未写入草稿文件。",
             )
+            self._record_outcome("failed")
             return False
         except Exception:
             # Never surface a raw exception: it may embed field values.
@@ -130,23 +145,36 @@ class DraftPresenter:
                 "保存草稿时发生未预期的错误，本次未写入草稿文件。\n"
                 "当前填写内容仍保留在程序中。",
             )
+            self._record_outcome("failed")
             return False
 
         # The save already succeeded and nothing is pending, so the outcome is a
         # toast rather than a modal acknowledgement. The durable caveats live in
         # the confirmation the user just accepted; only what they need next (the
         # path, and that nothing is saved automatically) stays on screen.
-        if hasattr(self.wizard, "set_active_draft_path"):
-            self.wizard.set_active_draft_path(path)
-        if hasattr(self.wizard, "set_draft_status"):
-            self.wizard.set_draft_status(f"草稿已保存：{path}")
+        try:
+            wizard.draft_session.checkpoint(wizard, path)
+        except Exception:
+            # The write succeeded; hidden content may still be unaccounted for.
+            wizard.set_active_draft_path(path)
+        state = wizard.refresh_draft_status()
+        partial = state is None or bool(state.hidden_dirty)
         toast_view.show_toast(
             self.wizard,
             "草稿已保存",
-            f"已加密保存到：\n{path}\n\n"
-            "仅同一 Windows 账户可打开；程序不会自动保存，请妥善保留该文件。",
+            f"当前案由已加密保存到：\n{path}\n\n"
+            + ("其他案由仍有未保存或待核对内容，请分别切换案由后保存。\n\n" if partial else "")
+            + "仅同一 Windows 账户可打开；程序不会自动保存，请妥善保留该文件。",
+            scope=toast_view.DRAFT_CONFIRMATION_SCOPE,
         )
         return True
+
+    def _record_outcome(self, event):
+        try:
+            self.wizard.draft_session.record_event(self.wizard, event)
+        except Exception:
+            pass
+        self.wizard.refresh_draft_status()
 
     def _confirm_sensitive_save(self):
         return dialogs.confirm(
@@ -173,6 +201,9 @@ class DraftPresenter:
 
     def _default_file_path(self):
         """Suggest a neutral filename that never embeds a party name."""
+        state = self.wizard.refresh_draft_status()
+        if state is not None and state.selected_path:
+            return state.selected_path
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
         return os.path.join(os.path.expanduser("~"), f"案件草稿_{stamp}{DRAFT_EXTENSION}")
 
@@ -200,6 +231,7 @@ class DraftPresenter:
 
     def open_draft(self):
         """Run the full open flow; the live session only changes on success."""
+        toast_view.dismiss_scope(self.wizard, toast_view.DRAFT_CONFIRMATION_SCOPE)
         path = self._ask_open_path()
         if not path:
             return False
@@ -221,11 +253,9 @@ class DraftPresenter:
             )
             return False
 
-        if self._has_unsaved_session() and not self._confirm_replace_session():
-            return False
-
         try:
             new_wizard, result = self._build_restored_wizard(document)
+            new_wizard.draft_session.checkpoint(new_wizard, path, restored=True)
         except DraftError as exc:
             dialogs.warning(
                 self.wizard,
@@ -241,11 +271,15 @@ class DraftPresenter:
             )
             return False
 
+        self._replacement_source = path
+        try:
+            if self._has_unsaved_session() and not self._confirm_replace_session():
+                new_wizard.deleteLater()
+                return False
+        finally:
+            self._replacement_source = None
         self._swap_wizard(new_wizard)
-        if hasattr(self.wizard, "set_active_draft_path"):
-            self.wizard.set_active_draft_path(path)
-        if hasattr(self.wizard, "set_draft_status"):
-            self.wizard.set_draft_status(f"已打开草稿：{path}")
+        self.wizard.refresh_draft_status()
         if self._restored_requires_attention(document, result):
             # A migration note or a calculation caveat has to be read, so those
             # restores keep the modal notice.
@@ -259,6 +293,7 @@ class DraftPresenter:
                 self.wizard,
                 "草稿已打开",
                 self._restored_toast_text(document),
+                scope=toast_view.DRAFT_CONFIRMATION_SCOPE,
             )
         return True
 
@@ -324,28 +359,39 @@ class DraftPresenter:
         old_wizard.deleteLater()
 
     def _has_unsaved_session(self):
-        """Return whether the current session holds state worth protecting.
-
-        The contract lives in :func:`views.draft_io.has_meaningful_session` so
-        the draft guard and the demo-fill guard cannot disagree about what
-        counts as user input. An inspection failure is reported as "has data":
-        refusing to warn is a data-loss risk, warning needlessly is not.
-        """
+        """Inspect persisted and retained content, failing closed if unavailable."""
         try:
-            return has_meaningful_session(self.wizard)
+            return self.wizard.draft_session.inspect(self.wizard).dirty
         except Exception:
             return True
 
     def _confirm_replace_session(self):
-        return dialogs.confirm(
-            self.wizard,
-            "替换当前内容",
-            "当前窗口包含已填写或已修改的案件信息。\n"
-            "打开其他草稿将替换当前窗口中的内容。\n"
-            "如需保留当前修改，请先保存草稿。\n\n"
-            "是否继续？",
-            positive="继续替换",
-        )
+        return self._guard_leave("替换当前内容")
+
+    def _guard_leave(self, title):
+        state = self.wizard.refresh_draft_status()
+        if state is not None and not state.dirty:
+            return True
+        text = "当前窗口有未保存或待核对的案件内容。请选择保存草稿、不保存并继续，或取消。"
+        if state is None or state.hidden_dirty:
+            text += "\n\n草稿只保存当前案由。其他案由的内容需要分别切换后保存。"
+        choice = dialogs.unsaved_choice(self.wizard, title, text)
+        if choice == "discard":
+            return True
+        if choice != "save":
+            return False
+        if state is not None and state.hidden_dirty and state.selected not in state.dirty_cases:
+            dialogs.warning(self.wizard, title,
+                            "当前案由没有待保存修改。请先切换到其他未保存案由逐个保存。")
+            return False
+        if not self.save_draft():
+            return False
+        state = self.wizard.refresh_draft_status()
+        if state is None or state.dirty:
+            dialogs.warning(self.wizard, title,
+                            "仍有其他案由未保存或待核对内容，已保留当前窗口。请切换案由分别保存，或明确选择不保存并继续。")
+            return False
+        return True
 
     def _restored_message(self, document, result, path):
         label = CASE_TYPE_LABELS.get(document.case_type, "未知案由")

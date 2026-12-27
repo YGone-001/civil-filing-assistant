@@ -481,7 +481,7 @@ class LaborClaimPage(_TitledPage):
         self._court_label = required_label("建议管辖法院:")
         court.addRow(self._court_label, self.court_name)
 
-        self.setLayout(_wrap_in_scroll(root))
+        self.setLayout(_wrap_in_scroll(root, section_navigation=True))
         _set_page_form_accessibility(self)
 
         self.registerField("l_emp_join_date*", self.emp_join_date)
