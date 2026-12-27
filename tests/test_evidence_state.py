@@ -12,6 +12,11 @@ row index. All data is fictional.
 
 import os
 
+import pytest
+from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtTest import QTest
+
 from drafts import schema
 from helpers import docx_all_text, make_wizard, prepare_case, select_case, set_parties
 from presenters.model_builder import build_case_model
@@ -151,16 +156,27 @@ def test_selective_confirmation_survives_case_switch_draft_preview_and_export(qa
     assert [row.cells[1].text for row in table.rows[1:]] == selected_names
 
 
+def _select_single_evidence_row(page, row):
+    # A programmatic single-row fixture must not emulate Ctrl/Shift ranges
+    # from keyboard modifiers left by other GUI tests.
+    selection = page.table.selectionModel()
+    flags = QItemSelectionModel.SelectionFlag
+    selection.setCurrentIndex(page.table.model().index(row, 0), flags.ClearAndSelect | flags.Rows)
+    assert [index.row() for index in selection.selectedRows()] == [row]
+
+
 def test_evidence_action_state_after_move_delete_clear_and_mixed_selection(qapp):
     wizard, _ = make_wizard()
     page = _init(wizard, "loan")
-    page.table.selectRow(1)
+    _select_single_evidence_row(page, 1)
     page.confirm_selected_btn.click()
-    page.move_selected_row(-1)
+    assert page.move_selected_row(-1)
+    assert [index.row() for index in page.table.selectionModel().selectedRows()] == [0]
+    assert page.table.currentRow() == 0
     assert "已确认" in page.table.verticalHeaderItem(0).text()
     assert "待确认" in page.table.verticalHeaderItem(1).text()
     assert not page.confirm_selected_btn.isEnabled()
-    page.table.selectRow(1)
+    _select_single_evidence_row(page, 1)
     page.remove_selected_rows()
     assert page._suggested_count == 1
     page.add_row(auto_edit=False)
@@ -175,6 +191,67 @@ def test_evidence_action_state_after_move_delete_clear_and_mixed_selection(qapp)
     assert not page.confirm_suggested_btn.isEnabled()
     assert not page.confirm_selected_btn.isEnabled()
     assert page.get_case_state() == page.USER_EXPLICITLY_CLEARED
+
+
+@pytest.mark.parametrize(
+    ("key", "modifier"),
+    [
+        (Qt.Key.Key_Control, Qt.KeyboardModifier.ControlModifier),
+        (Qt.Key.Key_Shift, Qt.KeyboardModifier.ShiftModifier),
+    ],
+    ids=["ctrl-held", "shift-held"],
+)
+@pytest.mark.parametrize("source,target", [(1, 0), (1, 2)], ids=["up", "down"])
+@pytest.mark.parametrize("confirmed", [False, True], ids=["pending", "confirmed"])
+def test_evidence_move_preserves_single_row_selection_with_held_modifier(
+    qapp, key, modifier, source, target, confirmed,
+):
+    wizard, _ = make_wizard()
+    page = _init(wizard, "loan")
+    table = page.table
+    _select_single_evidence_row(page, source)
+    if confirmed:
+        page.confirm_selected_btn.click()
+    before = page.get_evidence_items()
+    before_export = page.get_exportable_evidence_items()
+    expected = list(before)
+    expected[source], expected[target] = expected[target], expected[source]
+
+    # A real held modifier, not a mocked widget: selectRow() in Qt's
+    # ExtendedSelection mode used to extend/toggle the selection during a
+    # programmatic move, enabling confirmation/deletion for a second row.
+    QTest.keyPress(table, key, modifier)
+    try:
+        assert QGuiApplication.keyboardModifiers() & modifier
+        assert page.move_selected_row(target - source)
+        assert [index.row() for index in table.selectionModel().selectedRows()] == [target]
+        assert sorted((index.row(), index.column()) for index in table.selectedIndexes()) == [
+            (target, 0), (target, 1),
+        ]
+        assert table.currentRow() == target
+        assert page.get_evidence_items() == expected
+        assert page.get_exportable_evidence_items() == before_export
+        assert page._suggested_count == 3 - int(confirmed)
+        assert page._is_suggested_row(target) is not confirmed
+        assert page._is_suggested_row(source)
+        assert page.confirm_selected_btn.isEnabled() is not confirmed
+        assert page.revoke_confirmation_btn.isEnabled() is confirmed
+        assert page.confirm_suggested_btn.isEnabled()
+        assert page.remove_row_btn.isEnabled()
+        assert page.read_row_btn.isEnabled()
+        assert page.move_up_btn.isEnabled() == (target > 0)
+        assert page.move_down_btn.isEnabled() == (target < table.rowCount() - 1)
+    finally:
+        QTest.keyRelease(table, key, Qt.KeyboardModifier.NoModifier)
+
+    # Users can still explicitly select another row; the move itself must
+    # not create a mixed selection as a side effect of the held modifier.
+    flags = QItemSelectionModel.SelectionFlag
+    table.selectionModel().select(table.model().index(source, 0), flags.Select | flags.Rows)
+    assert {index.row() for index in table.selectionModel().selectedRows()} == {source, target}
+    assert not page.move_up_btn.isEnabled()
+    assert not page.move_down_btn.isEnabled()
+    assert page.confirm_selected_btn.isEnabled()
 
 
 def test_case_switch_before_evidence_visit_isolates_draft_model_preview_and_word(qapp, tmp_path):

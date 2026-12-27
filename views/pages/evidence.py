@@ -7,7 +7,7 @@ data based suggested-row markers."""
 
 from html import escape
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QItemSelectionModel, QSignalBlocker, Qt
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QAbstractItemDelegate,
@@ -573,7 +573,11 @@ class EvidencePage(_TitledPage):
         finally:
             self._loading_rows = False
 
-        self.table.selectRow(target)
+        # A move keeps exactly the moved row selected. QTableWidget.selectRow()
+        # uses the ambient Ctrl/Shift selection command in ExtendedSelection,
+        # so it can accidentally select the row we just swapped out as well.
+        flags = QItemSelectionModel.SelectionFlag
+        selection.setCurrentIndex(self.table.model().index(target, 0), flags.ClearAndSelect | flags.Rows)
         self._refresh_state_after_edit()
         self._sync_table_metrics()
         return True
