@@ -304,6 +304,7 @@ class ChildSupportClaimPage(_TitledPage):
         if unconfirmed_idx >= 0:
             self.rep_service_address_source.setCurrentIndex(unconfirmed_idx)
 
+        self._represented_ids = set()
         self.rep_confirmed = QCheckBox(
             "本人确认上述人员具备代本案全部未成年原告提起诉讼的法定代理资格"
         )
@@ -484,7 +485,7 @@ class ChildSupportClaimPage(_TitledPage):
         self.divorce_reg_group.idToggled.connect(lambda *_: self._refresh_conditional())
         self.enforcement_basis_combo.currentIndexChanged.connect(lambda *_: self._refresh_conditional())
         self.prior_instrument_combo.currentIndexChanged.connect(lambda *_: self._refresh_conditional())
-        self.rep_confirmed.toggled.connect(lambda *_: self._refresh_conditional())
+        self.rep_confirmed.toggled.connect(self._on_rep_confirmation)
         self.payment_table.itemChanged.connect(lambda *_: self._on_payments_changed())
         for widget in (
             self.divorce_reg_date,
@@ -609,15 +610,12 @@ class ChildSupportClaimPage(_TitledPage):
             return []
         if not for_draft and not self.rep_name.text().strip():
             return []
-        wizard = self.wizard()
-        p_count = (
-            max(1, len(wizard.party_page.plaintiff_widgets))
-            if wizard is not None and hasattr(wizard, "party_page")
-            else 1
-        )
+        plaintiffs = self._plaintiff_ids()
         return [
             {
-                "plaintiff_indices": list(range(p_count)),
+                "plaintiff_indices": [
+                    i for i, party_id in enumerate(plaintiffs) if party_id in self._represented_ids
+                ],
                 "name": self.rep_name.text().strip(),
                 "gender": self.rep_gender.currentText().strip(),
                 "birth_date": self.rep_birth_date.text().strip(),
@@ -632,6 +630,20 @@ class ChildSupportClaimPage(_TitledPage):
                 "confirmed": bool(self.rep_confirmed.isChecked()),
             }
         ]
+
+    def _plaintiff_ids(self):
+        wizard = self.wizard()
+        return [c["party_id"] for c in wizard.party_page.plaintiff_widgets] if wizard else []
+
+    def _on_rep_confirmation(self, confirmed):
+        if confirmed:
+            self._represented_ids = set(self._plaintiff_ids())
+        self._refresh_conditional()
+
+    def invalidate_representative_confirmation(self):
+        """A previous declaration covered only the previously listed children."""
+        self._represented_ids.intersection_update(self._plaintiff_ids())
+        self.rep_confirmed.setChecked(False)
 
     def set_statutory_rep_data(self, records):
         record = records[0] if records else {}
@@ -648,7 +660,12 @@ class ChildSupportClaimPage(_TitledPage):
         src = record.get("service_address_source", "unconfirmed")
         idx = self.rep_service_address_source.findData(src)
         self.rep_service_address_source.setCurrentIndex(idx if idx >= 0 else 0)
-        self.rep_confirmed.setChecked(bool(record.get("confirmed", False)))
+        plaintiffs = self._plaintiff_ids()
+        indices = record.get("plaintiff_indices", range(len(plaintiffs)) if record else ())
+        self._represented_ids = {plaintiffs[i] for i in indices if 0 <= i < len(plaintiffs)}
+        self.rep_confirmed.setChecked(bool(
+            record.get("confirmed") and plaintiffs and self._represented_ids == set(plaintiffs)
+        ))
         self._refresh_conditional()
 
     def _on_add_payment_row(self):

@@ -38,6 +38,7 @@ from models.court_fee import (
     estimate_property_case_fee,
 )
 from models.preservation import PreservationApplication, default_preservation_dict
+from presenters.export_review import export_review_items
 from utils.preferences import (
     clear_preferred_output_dir,
     default_output_directory,
@@ -45,6 +46,7 @@ from utils.preferences import (
     save_preferred_output_dir,
 )
 from utils.preservation_security import evaluate_preservation_eligibility
+from views.export_review import ExportReviewPanel
 from views.pages.base import _TitledPage
 from views.pages.common import _set_status
 from views.theme import (
@@ -246,6 +248,10 @@ class ExportPage(_TitledPage):
         layout.setContentsMargins(0, 0, 4, 0)
         layout.setSpacing(SPACING_MD)
 
+        self.review_panel = ExportReviewPanel()
+        self.review_panel.requested.connect(self._review_target)
+        layout.addWidget(self.review_panel)
+
         # --- Document cards (compact vertical list) ------------------------
         doc_group = QGroupBox("将生成的文书")
         doc_outer = QVBoxLayout()
@@ -300,6 +306,7 @@ class ExportPage(_TitledPage):
         # --- Optional 4th document: litigation property preservation -------
         self._preservation_case = None
         self._preservation_by_case = {}
+        self._target_keys_by_case = {}
         self._preservation_data = default_preservation_dict()
         self.manual_claim_confirmed = False
         self.preservation_group = QGroupBox("可选第 4 文书（默认关闭）")
@@ -408,6 +415,12 @@ class ExportPage(_TitledPage):
         self.dir_label = _WrappingOutputText("当前保存目录", REFERENCE_LABEL)
         self.dir_label.setText(self.output_dir)
         dir_layout.addWidget(self.dir_label)
+        self.omit_party_names = QCheckBox("新建文件夹和文件名不含当事人姓名或名称")
+        dir_layout.addWidget(self.omit_party_names)
+        privacy_hint = QLabel("只影响新生成的名称。保存位置和文书正文仍可能包含个人信息。")
+        privacy_hint.setObjectName(HINT_LABEL)
+        privacy_hint.setWordWrap(True)
+        dir_layout.addWidget(privacy_hint)
 
         dir_btn_row1 = QHBoxLayout()
         dir_btn_row1.setSpacing(SPACING_MD)
@@ -617,11 +630,13 @@ class ExportPage(_TitledPage):
         model = self._preview_model()
         self.refresh_court_fee_hint(model)
         self.refresh_preservation_ui(model)
+        self.workbench_splitter.widget(0).verticalScrollBar().setValue(0)
 
     def cleanupPage(self):
         """End this review without resetting editable fields on Back."""
         self.manual_claim_confirmed = False
         self.inline_preview.clear()
+        self.review_panel.set_items([])
         self._last_preview_text = self._last_preview_html = ""
 
     def _preview_model(self):
@@ -653,30 +668,31 @@ class ExportPage(_TitledPage):
         self.result_label.clear()
         self.last_export_dir = None
 
-    def on_defendant_removed(self, removed_index):
-        """Keep the v19 positional selection attached to surviving cards, even when off."""
-        # Party cards are shared by all case types, including inactive ones.
-        for data in self._preservation_by_case.values():
-            data["target_defendant_indices"] = [
-                idx - 1 if idx > removed_index else idx
-                for idx in data["target_defendant_indices"] if idx != removed_index
-            ]
+    def _defendant_keys(self):
+        wizard = self.wizard()
+        if wizard is None:
+            return []
+        return [card["party_id"] for card in wizard.party_page.defendant_widgets]
 
     def get_preservation_data(self) -> dict:
         """Return a clean copy of the preservation config bounded by current defendants."""
         data = PreservationApplication.from_dict(self._preservation_data).to_dict()
         data["enabled"] = bool(self.preservation_checkbox.isChecked())
-        wizard = self.wizard()
-        if wizard is not None and hasattr(wizard, "party_page"):
-            def_count = len(wizard.party_page.defendant_widgets)
-            data["target_defendant_indices"] = [
-                idx for idx in data["target_defendant_indices"] if 0 <= idx < def_count
-            ]
+        positions = {key: index for index, key in enumerate(self._defendant_keys())}
+        selected = self._target_keys_by_case.get(self._preservation_case, ())
+        data["target_defendant_indices"] = [positions[key] for key in selected if key in positions]
         return data
 
     def set_preservation_data(self, data, *, manual_claim_confirmed=False):
         """Use a saved configuration. Only the live dialog can confirm free text."""
         normalized = PreservationApplication.from_dict(data).to_dict()
+        # The dialog and normalized draft snapshot use positions. Keep live selections
+        # tied to cards, even for duplicate names and inactive case types.
+        keys = self._defendant_keys()
+        self._target_keys_by_case[self._preservation_case] = [
+            keys[i] for i in normalized["target_defendant_indices"] if 0 <= i < len(keys)
+        ]
+        normalized["target_defendant_indices"] = []
         self.manual_claim_confirmed = manual_claim_confirmed
         self._preservation_data.update(normalized)
         with QSignalBlocker(self.preservation_checkbox):
@@ -685,7 +701,10 @@ class ExportPage(_TitledPage):
 
     def has_preservation_input(self) -> bool:
         """True when the user toggled or entered any preservation configuration."""
-        return any(data != default_preservation_dict() for data in self._preservation_by_case.values())
+        current = set(self._defendant_keys())
+        return any(current.intersection(keys) for keys in self._target_keys_by_case.values()) or any(
+            data != default_preservation_dict() for data in self._preservation_by_case.values()
+        )
 
     def refresh_preservation_ui(self, model=_NO_SNAPSHOT):
         """Synchronize preservation card, action buttons, preview tabs and live gate status."""
@@ -703,6 +722,22 @@ class ExportPage(_TitledPage):
             self._active_preview_tab = "main"
         self._sync_preview_tab_styles()
 
+        if model is _NO_SNAPSHOT:
+            model = self._preview_model()
+        elig = None
+        if enabled and not arbitration_mode and model is not None:
+            try:
+                elig = evaluate_preservation_eligibility(model)
+            except Exception:
+                # Keep the configuration reachable if a preview cannot be built.
+                elig = None
+        wizard = self.wizard()
+        if wizard is not None:
+            self.review_panel.set_items(export_review_items(
+                model, pending_count=len(wizard.evidence_page.pending_suggestion_rows()),
+                preservation_enabled=enabled, arbitration=arbitration_mode, eligibility=elig,
+            ))
+
         if arbitration_mode:
             if enabled:
                 self._set_preservation_status(
@@ -719,13 +754,6 @@ class ExportPage(_TitledPage):
             _set_status(self.preservation_status_label, "")
             self.refresh_inline_preview(model)
             return
-
-        if model is _NO_SNAPSHOT:
-            model = self._preview_model()
-        try:
-            elig = evaluate_preservation_eligibility(model) if model is not None else None
-        except Exception:
-            elig = None
 
         if elig is None:
             self._set_preservation_status(ERROR_LABEL, "暂时无法核对保全信息，请返回检查填写内容后重试。")
@@ -832,11 +860,37 @@ class ExportPage(_TitledPage):
         except Exception:
             self.inline_preview.setPlainText("暂无法生成实时预览，请返回核对案情和当事人信息后重试。")
 
-    def open_preservation_dialog(self):
+    def _review_target(self, target):
+        wizard = self.wizard()
+        if target == "disable":
+            self.preservation_checkbox.setFocus()
+            self.workbench_splitter.widget(0).ensureWidgetVisible(self.preservation_checkbox)
+        elif target in ("targets", "configure"):
+            self.open_preservation_dialog(focus_targets=target == "targets")
+        elif target == "evidence":
+            wizard._jump_to_step(4)
+            page = wizard.evidence_page
+            rows = page.pending_suggestion_rows()
+            if rows:
+                page.table.setCurrentCell(rows[0], 0)
+                page.table.selectRow(rows[0])
+            page.table.setFocus()
+        elif target in ("property", "wages"):
+            wizard._jump_to_step(3)
+            if target == "property":
+                wizard.property_claim_page.focus_review_field()
+            else:
+                wizard.labor_claim_page.unpaid_months.setFocus()
+
+    def open_preservation_dialog(self, *, focus_targets=False):
         """Open the structured preservation configuration modal."""
         from views.preservation_dialog import PreservationConfigDialog
 
         dialog = PreservationConfigDialog(self.wizard(), self.get_preservation_data(), self)
+        if focus_targets and dialog.defendant_checkboxes:
+            first = dialog.defendant_checkboxes[0]
+            first.setFocus()
+            QTimer.singleShot(0, dialog, lambda: dialog.scroll_area.ensureWidgetVisible(first))
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.set_preservation_data(
                 dialog.get_data(), manual_claim_confirmed=dialog.manual_claim_checkbox.isChecked()

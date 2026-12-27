@@ -29,6 +29,7 @@ Two rules drive the implementation:
 
 from dataclasses import dataclass
 
+from drafts.party_links import encode_party_links
 from drafts.schema import (
     CLAIM_PAGE_NAMES_BY_CASE,
     SCHEMA_VERSION,
@@ -343,6 +344,11 @@ def capture_draft(wizard, resume_page=None):
     }
 
     parties = wizard.party_page.get_party_data()
+    # Profiles and Word models intentionally never receive draft identities.
+    for kind, side in enumerate(("plaintiffs", "defendants", "third_parties")):
+        cards = wizard.party_page.party_widgets(kind)
+        for record, card in zip(parties[side], cards, strict=True):
+            record["party_id"] = card["party_id"]
     evidence = wizard.evidence_page.snapshot_evidence(case_type)
     repayments = (
         wizard.loan_claim_page.get_repayment_rows() if case_type == "loan" else []
@@ -373,7 +379,7 @@ def capture_draft(wizard, resume_page=None):
         if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < defendant_count
     ]
 
-    return {
+    return encode_party_links({
         "schema_version": SCHEMA_VERSION,
         "case_type": case_type,
         "fields": fields,
@@ -390,7 +396,7 @@ def capture_draft(wizard, resume_page=None):
         "preservation": preservation,
         "resume_page": resume_page or page_name(wizard),
         "agent": wizard.party_page.get_agent_data(),
-    }
+    })
 
 
 # --------------------------------------------------------------------------- #
@@ -451,6 +457,7 @@ def _restore_side(page, kind, records):
     while len(cards) > target:
         page.remove_party_ui(kind, len(cards) - 1)
     for record, widget in zip(records, cards):
+        widget["party_id"] = record["party_id"]
         _fill_party_card(widget, record)
 
 

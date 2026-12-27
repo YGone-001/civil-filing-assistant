@@ -110,7 +110,7 @@ def test_rental_obligations_restore_and_follow_the_card_after_deletion(qapp):
     assert "第一被告（虚构）" not in preview
     assert "补充说明：补充事实（测试）" in preview
 
-    _, edits = page._obligation_rows[restored.party_page.defendant_widgets[0]["group"]]
+    _, edits = page._obligation_rows[restored.party_page.defendant_widgets[0]["party_id"]]
     edits["rent_share"][1].setText("-7")
     assert "非负金额" in page._conditional_issue()[0]
 

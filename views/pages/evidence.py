@@ -792,6 +792,13 @@ class EvidencePage(_TitledPage):
                 items.append(pair)
         return items
 
+    def pending_suggestion_rows(self):
+        """Return current case row indices without loading another case's table."""
+        return [
+            index for index, (_, _, suggested) in enumerate(self._rows_for_case(self._selected_case()))
+            if suggested
+        ]
+
     def get_evidence_items(self):
         """Return nonempty rows for the selected case, including suggestions."""
         return self._selected_items(include_suggestions=True)

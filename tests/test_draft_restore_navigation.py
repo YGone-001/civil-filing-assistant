@@ -175,6 +175,25 @@ def _navigate_and_save(wizard, presenter, tmp_path, monkeypatch, case_type, page
 
 
 @pytest.mark.parametrize("case_type", CASE_TYPES)
+def test_restored_export_jump_and_return_preserve_route_and_inputs(qapp, tmp_path, monkeypatch, case_type):
+    wizard, presenter = make_wizard()
+    draft = DraftPresenter(wizard, presenter)
+    wizard.export_page.omit_party_names.setChecked(True)
+    path = _navigate_and_save(wizard, draft, tmp_path, monkeypatch, case_type, 5)
+    restored = _open_draft_file(draft, path, monkeypatch)
+    assert not restored.export_page.omit_party_names.isChecked()
+    route = _route_ids(restored, case_type)
+    before = _session_snapshot(restored, case_type)
+    restored._jump_to_step(3)
+    assert restored.visitedIds() == route[:4]
+    restored.next()
+    restored.next()
+    assert restored.visitedIds() == route
+    assert restored.currentId() == restored.PAGE_EXPORT
+    assert _session_snapshot(restored, case_type) == before
+
+
+@pytest.mark.parametrize("case_type", CASE_TYPES)
 def test_export_resume_back_walks_the_full_route(qapp, tmp_path, monkeypatch, case_type):
     """A draft saved on the export page restores there, and 上一步 walks
     evidence -> case facts -> parties -> case type -> welcome, then stops."""

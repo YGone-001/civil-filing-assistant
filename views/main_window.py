@@ -163,10 +163,12 @@ class LawsuitWizard(QWizard):
         self.setPage(self.PAGE_LABOR_CLAIM, self.labor_claim_page)
         self.setPage(self.PAGE_DIVORCE_CLAIM, self.divorce_claim_page)
         self.setPage(self.PAGE_CHILD_SUPPORT_CLAIM, self.child_support_claim_page)
+        self.party_page.plaintiffMembershipChanged.connect(
+            self.child_support_claim_page.invalidate_representative_confirmation
+        )
         self.setPage(self.PAGE_LABOR_SERVICE_CLAIM, self.labor_service_claim_page)
         self.setPage(self.PAGE_EVIDENCE, self.evidence_page)
         self.setPage(self.PAGE_EXPORT, self.export_page)
-        self.party_page.defendantRemoved.connect(self.export_page.on_defendant_removed)
         self.case_selection_page.case_combo.currentIndexChanged.connect(self._sync_export_case)
         self._sync_export_case()
 
@@ -328,7 +330,13 @@ class LawsuitWizard(QWizard):
                 4: self.PAGE_EVIDENCE,
                 5: self.PAGE_EXPORT,
             }[step]
-        self.setCurrentId(target)
+        # Qt's setCurrentId() only pops one entry for a backward jump, and
+        # page IDs are not ordered by step. Unwind the actual visited route
+        # so Next can visit every intermediate page again.
+        history = self.visitedIds()
+        if target in history:
+            for _ in range(len(history) - history.index(target) - 1):
+                self.back()
 
     def _attach_step_indicator(self, page, step):
         indicator = StepIndicator()

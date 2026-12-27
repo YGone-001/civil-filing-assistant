@@ -99,14 +99,21 @@ class LaborCaseModel(CaseTemplate):
         total = quantize_money(salary * Decimal(months))
         return total, months, is_partial
 
-    def _ensure_unpaid_total(self):
-        """Populate ``total_unpaid_amount`` when the inputs are fully specified."""
+    def unpaid_estimate(self):
+        """Return the same optional estimate for review and document generation."""
         if not self._unpaid_period_result().is_valid:
             return None
         try:
-            total, months, is_partial = self._calc_unpaid_amount()
+            return self._calc_unpaid_amount()
         except CalculationError:
             return None
+
+    def _ensure_unpaid_total(self):
+        """Populate ``total_unpaid_amount`` when the inputs are fully specified."""
+        estimate = self.unpaid_estimate()
+        if estimate is None:
+            return None
+        total, months, is_partial = estimate
         self.total_unpaid_amount = f"{total}"
         return months, is_partial
 

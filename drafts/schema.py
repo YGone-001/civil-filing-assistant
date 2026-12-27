@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from drafts.errors import DraftFileTooLargeError, DraftValidationError
+from drafts.party_links import check_party_id, encode_party_links, new_party_id, resolve_party_links
 from drafts.storage import MAX_PLAINTEXT_BYTES
 from models.case_model import (
     AGENT_TYPES,
@@ -91,7 +92,7 @@ from utils.child_support_security import INCREASE_GROUNDS, MAX_MINOR_PLAINTIFFS
 from utils.rental_security import LESSEE_CLAIMS
 
 #: Version of the *inner* JSON document (independent of the envelope version).
-SCHEMA_VERSION = 19
+SCHEMA_VERSION = 20
 
 #: Older inner-document versions that :func:`_migrate` can upgrade.
 MIGRATABLE_VERSIONS = tuple(range(1, SCHEMA_VERSION))
@@ -255,7 +256,7 @@ class DraftDocument:
         pres = dict(self.preservation or default_preservation_dict())
         pres["clues"] = [dict(row) for row in pres.get("clues", [])]
         pres["target_defendant_indices"] = list(pres.get("target_defendant_indices", []))
-        return {
+        return encode_party_links({
             "schema_version": self.schema_version,
             "case_type": self.case_type,
             "fields": dict(self.fields),
@@ -281,7 +282,7 @@ class DraftDocument:
             "preservation": pres,
             "resume_page": self.resume_page,
             "agent": dict(self.agent) if self.agent is not None else None,
-        }
+        })
 
     def party_count(self):
         return len(self.plaintiffs) + len(self.defendants) + len(self.third_parties)
@@ -382,20 +383,25 @@ def _validate_party_record(record, label):
     return validated
 
 
-def _validate_party_group(value, label):
+def _validate_party_group(value, label, *, legacy=False):
     mapping = _require_mapping(value, "parties")
     _require_exact_keys(mapping, _PARTY_GROUP_KEYS, "parties")
     groups = {}
+    seen = set()
     for key in _PARTY_GROUP_KEYS:
         rows = mapping[key]
         if not isinstance(rows, list):
             raise DraftValidationError(f"{label}.{key} 必须是数组。")
         if len(rows) > MAX_PARTIES_PER_SIDE:
             raise DraftValidationError(f"{label}.{key} 的当事人数量超出上限。")
-        groups[key] = tuple(
-            _validate_party_record(record, f"{label}.{key}[{index}]")
-            for index, record in enumerate(rows)
-        )
+        validated = []
+        for index, record in enumerate(rows):
+            path = f"{label}.{key}[{index}]"
+            data = dict(_require_mapping(record, path))
+            party_id = new_party_id() if legacy else data.pop("party_id", None)
+            check_party_id(party_id, seen)
+            validated.append(dict(_validate_party_record(data, path), party_id=party_id))
+        groups[key] = tuple(validated)
     return groups
 
 
@@ -612,7 +618,7 @@ def _validate_labor_service_payments(case_type, value):
     )
 
 
-def _validate_statutory_representatives(case_type, value, plaintiff_count):
+def _validate_statutory_representatives(case_type, value, plaintiff_count, *, allow_unbound=False):
     """Validate the optional statutory-representative list (max 1 record covering 1-5 minor plaintiffs)."""
     if not isinstance(value, list):
         raise DraftValidationError("statutory_representatives 必须是数组。")
@@ -637,11 +643,11 @@ def _validate_statutory_representatives(case_type, value, plaintiff_count):
         p_indices = mapping["plaintiff_indices"]
         if (
             not isinstance(p_indices, list)
-            or not p_indices
+            or (not p_indices and not (allow_unbound and mapping["confirmed"] is False))
             or len(p_indices) > MAX_MINOR_PLAINTIFFS
         ):
             raise DraftValidationError(
-                f"{label}.plaintiff_indices 必须为非空数组且不超过上限。"
+                f"{label} 关联的原告数量不符合要求。"
             )
         seen_indices = set()
         normalized_indices = []
@@ -845,6 +851,8 @@ def _migrate(mapping):
         upgraded = _migrate_v17_to_v18(upgraded)
     if upgraded.get("schema_version") == 18:
         upgraded = _migrate_v18_to_v19(upgraded)
+    if upgraded.get("schema_version") == 19:
+        upgraded = _migrate_v19_to_v20(upgraded)
     return upgraded
 
 
@@ -1323,6 +1331,33 @@ def _migrate_v18_to_v19(mapping):
     return upgraded
 
 
+def _migrate_v19_to_v20(mapping):
+    """Validate old positions before assigning IDs. No matching by party text."""
+    parties = _validate_party_group(mapping["parties"], "parties", legacy=True)
+    case = mapping["case_type"]
+    count = len(parties["defendants"])
+    _validate_loan_guarantors(case, mapping["loan_guarantors"], count)
+    _validate_rental_obligations(case, mapping["rental_obligations"], count)
+    _validate_preservation(mapping["preservation"], count)
+    reps = _validate_statutory_representatives(
+        case, mapping["statutory_representatives"], len(parties["plaintiffs"])
+    )
+    groups = {side: list(rows) for side, rows in parties.items()}
+    if reps and not groups["plaintiffs"]:
+        # Legacy index 0 could denote the blank card created on restore.
+        groups["plaintiffs"].append(dict(
+            dict.fromkeys(PARTY_TEXT_LIMITS, ""), is_company=False,
+            service_address_source="unconfirmed", party_id=new_party_id(),
+        ))
+        reps[0]["confirmed"] = False
+    if reps and len(reps[0]["plaintiff_indices"]) != len(groups["plaintiffs"]):
+        # A partial legacy binding cannot confirm the whole group.
+        reps[0]["confirmed"] = False
+    return encode_party_links(dict(
+        mapping, schema_version=20, parties=groups, statutory_representatives=reps,
+    ))
+
+
 def validate_document(payload):
     """Validate *payload* and return a :class:`DraftDocument`.
 
@@ -1378,6 +1413,7 @@ def validate_document(payload):
 
     fields = _validate_fields(case_type, mapping["fields"])
     parties = _validate_party_group(mapping["parties"], "parties")
+    mapping = resolve_party_links(mapping, parties)
     flags = _validate_flags(case_type, mapping["factual_flags"])
     state, rows = _validate_evidence(mapping["evidence"])
     repayments = _validate_repayments(case_type, mapping["repayments"])
@@ -1392,8 +1428,13 @@ def validate_document(payload):
         case_type, mapping["rental_obligations"], len(parties["defendants"])
     )
     statutory_representatives = _validate_statutory_representatives(
-        case_type, mapping["statutory_representatives"], len(parties["plaintiffs"])
+        case_type, mapping["statutory_representatives"], len(parties["plaintiffs"]),
+        allow_unbound=True,
     )
+    if statutory_representatives:
+        rep = statutory_representatives[0]
+        if rep["confirmed"] and len(rep["plaintiff_indices"]) != len(parties["plaintiffs"]):
+            raise DraftValidationError("已确认的法定代理人须关联全部原告。")
     support_payments = _validate_support_payments(
         case_type, mapping["support_payments"]
     )

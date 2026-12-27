@@ -104,7 +104,7 @@ class BatchExportManager:
             if broken is not None:
                 raise IOError(f"docx 包损坏（条目 {broken}）：{path}")
 
-    def run_batch_export(self, model, base_path):
+    def run_batch_export(self, model, base_path, *, omit_party_names=False):
         """Generate the document set and return ``(target_dir, files)``.
 
         Labour cases split by procedural stage: before any arbitration the set
@@ -167,9 +167,13 @@ class BatchExportManager:
             prefix=".cfa_staging_", suffix=f"_{uuid.uuid4().hex[:8]}", dir=base_path
         )
         try:
-            target_dir, filenames = self._output_names(
-                base_path, staging_dir, (p_safe, d_safe), relation, case_label, date_str, specs
-            )
+            if omit_party_names:
+                target_dir = self._unique_path(base_path, f"文书_{date_str}", folder=True)
+                filenames = [f"初稿_{title}.docx" for _, title in specs]
+            else:
+                target_dir, filenames = self._output_names(
+                    base_path, staging_dir, (p_safe, d_safe), relation, case_label, date_str, specs
+                )
             for (export_fn, _), filename in zip(specs, filenames, strict=True):
                 path = os.path.join(staging_dir, filename)
                 export_fn(model, path)

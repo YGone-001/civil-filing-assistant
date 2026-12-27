@@ -9,7 +9,7 @@ import os
 
 from docx import Document
 from docx.oxml.ns import qn
-from PySide6.QtWidgets import QScrollArea
+from PySide6.QtWidgets import QPushButton, QScrollArea
 import pytest
 
 from drafts import load_draft, save_draft, schema
@@ -459,7 +459,7 @@ def test_v19_child_support_exemption_and_statutory_rep_cosign_preservation(
 
 
 def test_v19_draft_dpapi_roundtrip_dirty_tracking_strict_validation_and_wipe(qapp, tmp_path):
-    assert schema.SCHEMA_VERSION == 19
+    assert 19 in schema.MIGRATABLE_VERSIONS
 
     # Strict schema rejections
     wizard, _ = make_wizard()
@@ -482,7 +482,7 @@ def test_v19_draft_dpapi_roundtrip_dirty_tracking_strict_validation_and_wipe(qap
         wizard.export_page.set_preservation_data(_valid_loan_preservation())
         payload = capture_draft(wizard, "export")
         document = schema.validate_document(payload)
-        assert document.schema_version == 19
+        assert document.schema_version == schema.SCHEMA_VERSION
         assert document.preservation["enabled"] is True
         assert len(document.preservation["clues"]) == 1
 
@@ -503,12 +503,12 @@ def test_v19_draft_dpapi_roundtrip_dirty_tracking_strict_validation_and_wipe(qap
             schema.validate_document(bad_clue)
 
         bad_dup_idx = document.to_payload()
-        bad_dup_idx["preservation"]["target_defendant_indices"] = [0, 0]
+        bad_dup_idx["preservation"]["target_defendant_ids"] *= 2
         with pytest.raises(DraftValidationError):
             schema.validate_document(bad_dup_idx)
 
         bad_oob_idx = document.to_payload()
-        bad_oob_idx["preservation"]["target_defendant_indices"] = [99]
+        bad_oob_idx["preservation"]["target_defendant_ids"] = ["f" * 32]
         with pytest.raises(DraftValidationError):
             schema.validate_document(bad_oob_idx)
 
@@ -517,9 +517,9 @@ def test_v19_draft_dpapi_roundtrip_dirty_tracking_strict_validation_and_wipe(qap
         with pytest.raises(DraftValidationError):
             schema.validate_document(bad_bool_amt)
 
-        bad_v20 = {**document.to_payload(), "schema_version": 20}
+        bad_future = {**document.to_payload(), "schema_version": schema.SCHEMA_VERSION + 1}
         with pytest.raises(DraftValidationError):
-            schema.validate_document(bad_v20)
+            schema.validate_document(bad_future)
 
         # DPAPI encrypted save -> load -> apply_draft
         draft_path = tmp_path / "preservation_v19.cfdraft"
@@ -630,7 +630,9 @@ def test_preservation_targets_follow_defendant_cards_through_delete_and_restore(
         wizard.party_page.remove_party_ui(1, 0)
         payload = capture_draft(wizard, "party")
         assert payload["preservation"]["enabled"] is enabled
-        assert payload["preservation"]["target_defendant_indices"] == [0]
+        assert payload["preservation"]["target_defendant_ids"] == [
+            payload["parties"]["defendants"][0]["party_id"]
+        ]
         restored.restart()
         apply_draft(restored, schema.validate_document(payload))
         restored.export_page.preservation_checkbox.setChecked(True)
@@ -655,7 +657,7 @@ def test_preservation_switching_category_isolates_targets_and_drafts(qapp):
         assert not page.preservation_checkbox.isChecked()
         assert page.has_preservation_input()
         assert build_case_model(wizard).preservation.is_default_empty()
-        assert capture_draft(wizard, "party")["preservation"] == default_preservation_dict()
+        assert schema.validate_document(capture_draft(wizard, "party")).preservation == default_preservation_dict()
 
         page.set_preservation_data(_valid_loan_preservation(
             enabled=False, amount="2100", target_defendant_indices=[0],
@@ -667,7 +669,7 @@ def test_preservation_switching_category_isolates_targets_and_drafts(qapp):
         select_case(wizard, "contract")
         saved = capture_draft(wizard, "party")["preservation"]
         assert saved["amount"] == "2100" and not saved["enabled"]
-        assert saved["target_defendant_indices"] == []
+        assert saved["target_defendant_ids"] == []
     finally:
         wizard.deleteLater()
 
@@ -839,6 +841,63 @@ def test_preservation_clue_deletion_requires_consent_only_for_populated_rows(qap
         wizard.deleteLater()
 
 
+def test_review_targets_open_at_first_checkbox_and_do_not_auto_select(qapp, tmp_path, monkeypatch):
+    wizard, presenter = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.export_page
+    page.output_dir = str(tmp_path)
+    page.set_preservation_data(_valid_loan_preservation(target_defendant_indices=[]))
+    navigate_to_export(wizard)
+    wizard.show()
+    qapp.processEvents()
+    action = next(b for b in page.review_panel.findChildren(QPushButton) if b.text() == "选择对象")
+    assert "阻止生成" in action.accessibleDescription()
+    assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+    assert not list(tmp_path.iterdir())
+    observed = []
+
+    def choose_target(dialog):
+        first = dialog.defendant_checkboxes[0]
+        observed.append((dialog.focusWidget() == first, first.isChecked()))
+        first.click()
+        return dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(PreservationConfigDialog, "exec", choose_target)
+    action.click()
+    assert observed == [(True, False)]
+    assert page.get_preservation_data()["target_defendant_indices"] == [0]
+    page.omit_party_names.setChecked(True)
+    assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
+    assert len(list(tmp_path.glob("文书_*/初稿_*.docx"))) == 4
+
+
+def test_preservation_target_follows_identical_named_cards_across_reordering(qapp):
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan", defendants=[
+        {"name": "同名被告（虚构）", "address": f"虚构地址{tag}"} for tag in "甲乙"
+    ])
+    page = wizard.export_page
+    page.set_preservation_data(_valid_loan_preservation(target_defendant_indices=[0]))
+    cards = wizard.party_page.defendant_widgets
+    cards.reverse()
+    payload = capture_draft(wizard, "party")
+    assert payload["preservation"]["target_defendant_ids"] == [
+        payload["parties"]["defendants"][1]["party_id"]
+    ]
+    restored, _ = make_wizard()
+    restored.restart()
+    apply_draft(restored, schema.validate_document(payload))
+    model = build_case_model(restored)
+    assert model.preservation.target_defendant_indices == [1]
+    assert model.party_manager.defendants[1].address == "虚构地址甲"
+    cards[0]["name"].clear()
+    assert build_case_model(wizard).preservation.target_defendant_indices == [0]
+    cards[0]["name"].setText("虚构被告")
+    cards[1]["name"].clear()
+    assert build_case_model(wizard).preservation.target_defendant_indices == []
+    assert page.get_preservation_data()["target_defendant_indices"] == [1]
+
+
 def test_arbitration_route_can_uncheck_preservation_and_export_two_files(qapp, tmp_path):
     wizard, presenter = make_wizard()
     try:
@@ -855,13 +914,19 @@ def test_arbitration_route_can_uncheck_preservation_and_export_two_files(qapp, t
         wizard.next()
         assert wizard.currentId() == wizard.PAGE_EXPORT
         assert presenter.attempt_finish() == presenter.FINISH_VALIDATION_FAILED
+        button = next(b for b in page.review_panel.findChildren(QPushButton)
+                      if not b.isHidden() and b.text() == "定位选项")
+        button.click()
+        assert wizard.focusWidget() == page.preservation_checkbox
         page.preservation_checkbox.click()
         assert not page.preservation_checkbox.isChecked()
         assert not page.preservation_checkbox.isEnabled()
         assert page.get_preservation_data()["amount"] == "5000"
+        page.omit_party_names.setChecked(True)
         assert presenter.attempt_finish() == presenter.FINISH_SUCCESS
         files = list(tmp_path.rglob("*.docx"))
         assert len(files) == 2
+        assert all(f.name.startswith("初稿_") for f in files)
         assert any("劳动仲裁申请书" in f.name for f in files)
         assert any("证据清单" in f.name for f in files)
     finally:

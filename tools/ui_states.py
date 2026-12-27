@@ -238,9 +238,11 @@ def toast_draft_saved(S):
 
 @state("toast-draft-opened", *DEF)
 def toast_draft_opened(S):
+    from drafts.schema import SCHEMA_VERSION
+
     wizard = _at_party(S)
     helpers.set_parties(wizard)
-    S.toast("toast-draft-opened", "草稿已打开", "已从草稿恢复：民间借贷纠纷（草稿 v19）。\n已回到上次停留的页面，可继续填写。")
+    S.toast("toast-draft-opened", "草稿已打开", f"已从草稿恢复：民间借贷纠纷（草稿 v{SCHEMA_VERSION}）。\n已回到上次停留的页面，可继续填写。")
 
 
 @state("step-strip-states", *DEF)
@@ -1401,6 +1403,26 @@ def dialog_evidence_delete_confirm(S):
 def export_default(S):
     wizard = _at_export(S, "loan")
     S.shot("export-default", note="loan case filled: cards, fee reference, live preview")
+
+
+@state("export-review", *MIN, "dpi150")
+def export_review(S):
+    wizard = _at_claim(S, "property", fill=True)
+    wizard.property_claim_page.total_input.setText("9000")
+    _next_to_export(wizard)
+    config = _valid_preservation()
+    config.update(amount="1000", target_defendant_indices=[])
+    wizard.export_page.set_preservation_data(config)
+    S.shot("export-review", note="missing preservation target, manual total and pending evidence")
+
+
+@state("export-private-names", *MIN, "dpi150")
+def export_private_names(S):
+    page = _at_export(S, "loan").export_page
+    page.omit_party_names.setChecked(True)
+    S.settle()
+    page.workbench_splitter.widget(0).ensureWidgetVisible(page.omit_party_names, 0, 100)
+    S.shot("export-private-names", note="omit names in new paths while retaining document content")
 
 
 @state("export-evidence-preview", *MIN, "dpi150")

@@ -688,7 +688,7 @@ class RentalClaimPage(_TitledPage):
                 key = parts[2]
                 cards = self._named_defendant_cards()
                 if 0 <= idx < len(cards):
-                    return self._obligation_rows[cards[idx]["group"]][1][key][1]
+                    return self._obligation_rows[cards[idx]["party_id"]][1][key][1]
         mapping = {
             "rental_role": self.rental_role_combo,
             "property_address": self.property_address,
@@ -845,7 +845,7 @@ class RentalClaimPage(_TitledPage):
     def sync_obligation_rows(self):
         """Keep input bound to its defendant card when earlier cards are removed."""
         cards = self._defendant_cards()
-        current = {card["group"] for card in cards}
+        current = {card["party_id"] for card in cards}
         for removed in self._obligation_rows.keys() - current:
             group, _ = self._obligation_rows.pop(removed)
             self._obligation_layout.removeWidget(group)
@@ -853,9 +853,9 @@ class RentalClaimPage(_TitledPage):
         show = len(self._named_defendant_cards()) > 1
         named_number = 0
         for card in cards:
-            if card["group"] not in self._obligation_rows:
-                self._obligation_rows[card["group"]] = self._add_obligation_row()
-            group, edits = self._obligation_rows[card["group"]]
+            if card["party_id"] not in self._obligation_rows:
+                self._obligation_rows[card["party_id"]] = self._add_obligation_row()
+            group, edits = self._obligation_rows[card["party_id"]]
             name = card["name"].text().strip()
             group.setVisible(bool(name and show))
             if name:
@@ -889,7 +889,7 @@ class RentalClaimPage(_TitledPage):
             return []
         rows = []
         for card in cards:
-            state = self._obligation_rows.get(card["group"])
+            state = self._obligation_rows.get(card["party_id"])
             rows.append({
                 key: state[1][key][1].text().strip() if state else ""
                 for key in RENTAL_OBLIGATION_TEXT_LIMITS
@@ -899,7 +899,7 @@ class RentalClaimPage(_TitledPage):
     def restore_obligation_rows(self, rows):
         self.sync_obligation_rows()
         for card, row in zip(self._defendant_cards(), rows):
-            _, edits = self._obligation_rows[card["group"]]
+            _, edits = self._obligation_rows[card["party_id"]]
             for key, text in row.items():
                 edits[key][1].setText(text)
 

@@ -400,6 +400,40 @@ def test_profile_dialog_save_apply_parity_and_before_party_visit(qapp, tmp_path)
     assert restored_model.agent.name == expected_model.agent.name
 
 
+def test_replacing_a_defendant_does_not_transfer_associations(qapp, tmp_path, monkeypatch):
+    from views import dialogs
+
+    wizard, _ = make_wizard()
+    prepare_case(wizard, "loan")
+    page = wizard.party_page
+    first = page.defendant_widgets[0]
+    original = first["party_id"]
+    wizard.loan_claim_page.restore_guarantor_rows([{"is_guarantor": True}])
+    wizard.rental_claim_page.restore_obligation_rows([{"scope": "虚构义务"}])
+    wizard.export_page.set_preservation_data({"target_defendant_indices": [0]})
+    path = tmp_path / "fictional.cfprofiles"
+    protector = _RoundtripProtector()
+    store = add_party_profile(ProfileStore.empty(), _sample_party_record(name=first["name"].text()))
+    assert "party_id" not in store.parties[0]["record"]
+    save_profiles(store, path=path, protector=protector)
+    dlg = ProfileManagerDialog(wizard, wizard, profiles_path=path, protector=protector)
+    dlg.party_list.setCurrentRow(0)
+    targets = dlg.party_target_combo
+    targets.setCurrentIndex(targets.findData({"mode": "replace", "kind": 1, "index": 0}))
+    monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: False)
+    assert not dlg.apply_selected_party()
+    assert first["party_id"] == original
+    assert wizard.export_page.get_preservation_data()["target_defendant_indices"] == [0]
+    assert wizard.loan_claim_page.get_guarantor_rows()[0]["is_guarantor"]
+    assert wizard.rental_claim_page.get_obligation_rows(for_draft=True)[0]["scope"] == "虚构义务"
+    monkeypatch.setattr(dialogs, "confirm", lambda *args, **kwargs: True)
+    assert dlg.apply_selected_party()
+    assert first["party_id"] != original
+    assert wizard.export_page.get_preservation_data()["target_defendant_indices"] == []
+    assert not wizard.loan_claim_page.get_guarantor_rows()[0]["is_guarantor"]
+    assert wizard.rental_claim_page.get_obligation_rows(for_draft=True)[0]["scope"] == ""
+
+
 def test_profile_dialog_corrupt_lockout_and_destructive_delete_all(qapp, tmp_path, monkeypatch):
     profiles_path = tmp_path / "corrupt.cfprofiles"
     profiles_path.write_bytes(b"NOT_A_VALID_PROFILE")

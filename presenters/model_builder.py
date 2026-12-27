@@ -88,6 +88,16 @@ def _resolve_ethnicity(p_data):
     return ethnicity
 
 
+def named_defendant_indices(defendants, selected):
+    """Map card positions to the named parties actually added to the model."""
+    named = [i for i, party in enumerate(defendants) if _text(party.get("name"))]
+    positions = {card: index for index, card in enumerate(named)}
+    if any(card not in positions for card in selected):
+        # Never substitute a different party or silently accept a subset.
+        return []
+    return [positions[card] for card in selected]
+
+
 def _add_parties(model, party_data):
     for party_type, key in enumerate(("plaintiffs", "defendants", "third_parties")):
         for p_data in party_data.get(key, []):
@@ -160,13 +170,16 @@ def _fill_registered_fields(view, model, case_type, page=None):
     for spec in TEXT_FIELDS[case_type]:
         if spec.model_attr:
             setattr(model, spec.model_attr, view.field(spec.key))
+    choices = {}
     for spec in FLAG_SPECS[case_type]:
         if not spec.model_attr:
             continue
         value = read_flag_from_page(page, spec)
+        choices[spec.name] = value
         if value is None and spec.model_default is not None:
             value = spec.model_default
         setattr(model, spec.model_attr, value)
+    return choices
 
 
 def _fill_loan_custom(view, page, model):
@@ -276,10 +289,17 @@ def _fill_extras(view, model, case_type):
 
 def build_case_model(view):
     """Return a populated case model for the wizard's current selection."""
+    model, _ = build_export_snapshot(view)
+    return model
+
+
+def build_export_snapshot(view):
+    """Read once. Eligibility must see unset roles even if rendering has defaults."""
     case_type = view.field("case_type")
     model = _model_for(case_type)
 
-    _add_parties(model, view.party_page.get_party_data())
+    party_data = view.party_page.get_party_data()
+    _add_parties(model, party_data)
 
     _add_agent(model, view)
 
@@ -289,7 +309,7 @@ def build_case_model(view):
         if (FLAG_SPECS[case_type] or custom_filler is not None)
         else None
     )
-    _fill_registered_fields(view, model, case_type, page=page)
+    choices = _fill_registered_fields(view, model, case_type, page=page)
     if custom_filler is not None:
         custom_filler(view, page, model)
     _fill_extras(view, model, case_type)
@@ -302,8 +322,11 @@ def build_case_model(view):
         model.preservation = PreservationApplication.from_dict(
             export_page.get_preservation_data()
         )
+        model.preservation.target_defendant_indices = named_defendant_indices(
+            party_data["defendants"], model.preservation.target_defendant_indices,
+        )
         model.preservation.manual_claim_confirmed = (
             getattr(export_page, "manual_claim_confirmed", False) is True
         )
 
-    return model
+    return model, choices

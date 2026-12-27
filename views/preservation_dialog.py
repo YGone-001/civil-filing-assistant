@@ -523,7 +523,12 @@ class PreservationConfigDialog(QDialog):
         self._refresh_gate()
 
     def _refresh_gate(self):
+        from presenters.model_builder import named_defendant_indices
+
         config = PreservationApplication.from_dict(self.get_data())
+        config.target_defendant_indices = named_defendant_indices(
+            self._current_defendants(), config.target_defendant_indices,
+        )
         config.manual_claim_confirmed = self.manual_claim_checkbox.isChecked()
         try:
             eligibility = (

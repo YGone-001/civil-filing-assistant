@@ -79,8 +79,8 @@ def _blank_one(widget):
     """Put *widget* into a reachable unanswered state.
 
     Returns a restore callable, or ``None`` when the control has no such state.
-    A dropdown with no blank/unconfirmed item is always answered (the loan
-    disbursement-mode selector is the example), so forcing it to index -1 would
+    A dropdown with no blank/unconfirmed item is always answered,
+    so forcing it to index -1 would
     test a state the UI never offers.
     """
     if isinstance(widget, QLineEdit):

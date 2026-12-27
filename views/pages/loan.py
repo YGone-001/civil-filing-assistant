@@ -35,10 +35,8 @@ from utils.loan_security import (
     LOAN_DISBURSEMENT_LABELS,
     LOAN_DISBURSEMENT_MODES,
     LOAN_DISBURSEMENT_MULTIPLE,
-    LOAN_DISBURSEMENT_SINGLE,
     LOAN_GUARANTOR_MODES,
     LOAN_GUARANTOR_MODE_LABELS,
-    LOAN_GUARANTOR_NONE,
     LOAN_GUARANTOR_PRESENT,
     LOAN_GUARANTOR_TEXT_LIMITS,
     evaluate_loan_eligibility,
@@ -89,6 +87,7 @@ class LoanClaimPage(_TitledPage):
         self.disbursement_mode_combo = _compact_combo()
         for mode in LOAN_DISBURSEMENT_MODES:
             self.disbursement_mode_combo.addItem(LOAN_DISBURSEMENT_LABELS[mode], mode)
+        self.disbursement_mode_combo.addItem("未确认，请选择出借方式", None)
         self.disbursement_mode_combo.setAccessibleName("出借方式")
 
         self._loan_date_label = required_label("借款发生日期*:")
@@ -185,8 +184,13 @@ class LoanClaimPage(_TitledPage):
         iou_layout.addWidget(self.iou_no)
         iou_layout.addWidget(self.iou_unknown)
 
-        basics.addRow("出借方式:", self.disbursement_mode_combo)
+        basics.addRow("出借方式*:", self.disbursement_mode_combo)
+        self.mode_hint = QLabel()
+        self.mode_hint.setObjectName(WARNING_LABEL)
+        self.mode_hint.setWordWrap(True)
+        self.mode_hint.hide()
         basics.addRow(self._loan_date_label, self.loan_date)
+        basics.addRow(self.mode_hint)
         basics.addRow("借款理由*:", self.loan_reason)
         basics.addRow(self._payment_method_label, self.payment_method)
         basics.addRow(self._disbursement_label, self.disbursement_panel)
@@ -308,8 +312,9 @@ class LoanClaimPage(_TitledPage):
         self.guarantor_mode_combo = _compact_combo()
         for mode in LOAN_GUARANTOR_MODES:
             self.guarantor_mode_combo.addItem(LOAN_GUARANTOR_MODE_LABELS[mode], mode)
+        self.guarantor_mode_combo.addItem("未确认，请选择是否有保证人", None)
         self.guarantor_mode_combo.setAccessibleName("保证人设置")
-        guarantor.addRow("是否有保证人:", self.guarantor_mode_combo)
+        guarantor.addRow("是否有保证人*:", self.guarantor_mode_combo)
 
         self.guarantor_container = QWidget()
         self._guarantor_layout = QVBoxLayout(self.guarantor_container)
@@ -395,8 +400,8 @@ class LoanClaimPage(_TitledPage):
     # ------------------------------------------------------------------ #
 
     def get_disbursement_mode(self):
-        """Return ``'single'`` or ``'multiple'``."""
-        return self.disbursement_mode_combo.currentData() or LOAN_DISBURSEMENT_SINGLE
+        """Keep an unconfirmed legacy selection distinct from a single advance."""
+        return self.disbursement_mode_combo.currentData()
 
     def set_disbursement_mode(self, mode):
         index = self.disbursement_mode_combo.findData(mode)
@@ -573,8 +578,8 @@ class LoanClaimPage(_TitledPage):
     # ------------------------------------------------------------------ #
 
     def get_guarantor_mode(self):
-        """Return ``'none'`` or ``'present'``."""
-        return self.guarantor_mode_combo.currentData() or LOAN_GUARANTOR_NONE
+        """An unknown guarantee status does not establish absence."""
+        return self.guarantor_mode_combo.currentData()
 
     def set_guarantor_mode(self, mode):
         index = self.guarantor_mode_combo.findData(mode)
@@ -667,7 +672,7 @@ class LoanClaimPage(_TitledPage):
     def sync_guarantor_rows(self):
         """Keep guarantor controls bound to PartyPage defendant cards."""
         cards = self._defendant_cards()
-        current = {card["group"] for card in cards}
+        current = {card["party_id"] for card in cards}
         for removed in list(self._guarantor_rows.keys() - current):
             state = self._guarantor_rows.pop(removed)
             self._guarantor_layout.removeWidget(state["group"])
@@ -676,9 +681,9 @@ class LoanClaimPage(_TitledPage):
         is_present = self.get_guarantor_mode() == LOAN_GUARANTOR_PRESENT
         named_number = 0
         for card in cards:
-            if card["group"] not in self._guarantor_rows:
-                self._guarantor_rows[card["group"]] = self._add_guarantor_row_ui()
-            state = self._guarantor_rows[card["group"]]
+            if card["party_id"] not in self._guarantor_rows:
+                self._guarantor_rows[card["party_id"]] = self._add_guarantor_row_ui()
+            state = self._guarantor_rows[card["party_id"]]
             name = card["name"].text().strip()
             state["group"].setVisible(bool(is_present and name))
             if name:
@@ -703,7 +708,7 @@ class LoanClaimPage(_TitledPage):
         cards = self._defendant_cards() if for_draft else self._named_defendant_cards()
         rows = []
         for card in cards:
-            state = self._guarantor_rows.get(card["group"])
+            state = self._guarantor_rows.get(card["party_id"])
             if state is None:
                 rows.append({
                     "is_guarantor": False,
@@ -727,7 +732,7 @@ class LoanClaimPage(_TitledPage):
     def restore_guarantor_rows(self, rows):
         self.sync_guarantor_rows()
         for card, row in zip(self._defendant_cards(), rows or ()):
-            state = self._guarantor_rows.get(card["group"])
+            state = self._guarantor_rows.get(card["party_id"])
             if state is None:
                 continue
             widgets = (
@@ -866,9 +871,10 @@ class LoanClaimPage(_TitledPage):
             )
             _set_status(self.guarantor_hint, guar_issue or "\n".join(guar_warnings))
         else:
-            _set_status(self.guarantor_hint, "")
+            _set_status(self.guarantor_hint, guar_issue)
 
         _set_status(self.repayment_hint, rep_issue)
+        _set_status(self.mode_hint, disb_issue if self.get_disbursement_mode() is None else "")
         _set_status(self.cond_hint, cond_issue)
         self.completeChanged.emit()
 
@@ -914,7 +920,9 @@ class LoanClaimPage(_TitledPage):
                 "guarantor_panel": self.guarantor_mode_combo,
                 "demand_date": self.demand_date,
             }
-            if cond_elig.focus_key in ("disbursement_table", "disbursement_mode", "principal"):
+            if cond_elig.focus_key == "disbursement_mode":
+                _set_status(self.mode_hint, cond_elig.reason)
+            elif cond_elig.focus_key in ("disbursement_table", "principal"):
                 _set_status(self.disbursement_hint, cond_elig.reason)
             elif cond_elig.focus_key in ("remaining_principal", "repayment_table", "has_repayment"):
                 _set_status(self.repayment_hint, cond_elig.reason)

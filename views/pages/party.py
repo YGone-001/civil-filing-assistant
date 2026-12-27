@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from drafts.party_links import new_party_id
 from models.case_model import (
     AGENT_TYPES,
     AGENT_AUTHORITY_LIMIT,
@@ -72,7 +73,7 @@ ETHNICITY_OPTIONS = (
 
 class PartyPage(_TitledPage):
     defendantsChanged = Signal()
-    defendantRemoved = Signal(int)
+    plaintiffMembershipChanged = Signal()
     ROLE_LABELS = ("原告", "被告", "第三人")
 
     def __init__(self):
@@ -666,6 +667,7 @@ class PartyPage(_TitledPage):
         name_fields.extend((label, edit) for label, edit, _ in optional_fields)
 
         widget = {
+            "party_id": new_party_id(),
             "group": group,
             "body": body_widget,
             "summary_label": summary_label,
@@ -723,6 +725,8 @@ class PartyPage(_TitledPage):
         add_row = (self._add_p_row, self._add_d_row, self._add_third_row)[party_type]
         self.scroll_layout.insertWidget(self.scroll_layout.indexOf(add_row), group)
         cards.append(widget)
+        if party_type == 0:
+            self.plaintiffMembershipChanged.emit()
 
         # Apply the initial natural-person state to both fields and labels.
         self._toggle_company_fields(
@@ -880,8 +884,8 @@ class PartyPage(_TitledPage):
         except ValueError:
             return
         widgets.pop(index)
-        if party_type == 1:
-            self.defendantRemoved.emit(index)
+        if party_type == 0:
+            self.plaintiffMembershipChanged.emit()
         widget["group"].deleteLater()
         self._renumber_parties()
         self._rebuild_party_tab_order()

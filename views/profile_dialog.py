@@ -36,6 +36,7 @@ from drafts.profiles import (
     remove_profile,
     save_profiles,
 )
+from drafts.party_links import new_party_id
 from drafts.schema import MAX_PARTIES_PER_SIDE
 from presenters.model_builder import is_supported_case_type
 from views import dialogs
@@ -575,6 +576,23 @@ class ProfileManagerDialog(QDialog):
             dialogs.information(self, self.TITLE, msg)
         return True
 
+    def _confirm_party_replacement(self, kind, index, current):
+        populated = any(v for k, v in current.items() if k != "service_address_source")
+        populated |= current["service_address_source"] != "unconfirmed"
+        message = "替换将覆盖此卡片中的当事人信息。"
+        if kind == 1:
+            loan = self._wizard.loan_claim_page.get_guarantor_rows(for_draft=True)
+            rental = self._wizard.rental_claim_page.get_obligation_rows(for_draft=True)
+            populated |= any(loan[index].values()) or any(rental[index].values())
+            populated |= self._wizard.export_page.has_preservation_input()
+            message += "该被告关联的保证人、租赁义务和保全选择将移除。"
+        elif kind == 0:
+            populated |= self._wizard.child_support_claim_page.rep_confirmed.isChecked()
+            message += "涉及法定代理人的，请重新确认代理资格。"
+        return not populated or dialogs.confirm(
+            self, "替换当事人", message + "是否继续？", positive="确认替换",
+        )
+
     def apply_selected_party(self, *, notify: bool = False) -> bool:
         """Apply the selected party profile into the chosen wizard party card."""
         row = self.party_list.currentRow()
@@ -590,6 +608,7 @@ class ProfileManagerDialog(QDialog):
 
         kind = target["kind"]
         cards = party_page.party_widgets(kind)
+        record = self._store.parties[row]["record"]
         if target["mode"] == "append":
             if len(cards) >= MAX_PARTIES_PER_SIDE:
                 msg = f"该侧当事人数量已达到上限（最多 {MAX_PARTIES_PER_SIDE} 名）。"
@@ -606,8 +625,17 @@ class ProfileManagerDialog(QDialog):
                 widget = party_page.party_widgets(kind)[-1]
             else:
                 widget = cards[index]
-
-        record = self._store.parties[row]["record"]
+                side = ("plaintiffs", "defendants", "third_parties")[kind]
+                current = party_page.get_party_data()[side][index]
+                if current != record:
+                    if not self._confirm_party_replacement(kind, index, current):
+                        return False
+                    # An explicit replacement must not inherit the old party's obligations.
+                    widget["party_id"] = new_party_id()
+                    if kind == 0:
+                        party_page.plaintiffMembershipChanged.emit()
+                    elif kind == 1:
+                        self._wizard.loan_claim_page.sync_guarantor_rows()
         fill_party_card(widget, record)
         party_page._renumber_parties()
         party_page._rebuild_party_tab_order()

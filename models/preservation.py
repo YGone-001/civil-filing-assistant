@@ -159,6 +159,7 @@ class PreservationEligibility:
     warnings: tuple = ()
     known_monetary_base: Optional[Decimal] = None
     needs_monetary_confirmation: bool = False
+    needs_target_selection: bool = False
 
 
 def _positive_decimal_or_none(raw_text) -> Optional[Decimal]:
@@ -425,6 +426,7 @@ def evaluate_preservation_eligibility(model, preservation=None) -> PreservationE
         return PreservationEligibility(
             eligible=False,
             reason=target_err,
+            needs_target_selection=True,
             known_monetary_base=known_base,
         )
 

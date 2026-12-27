@@ -322,7 +322,7 @@ def _populate_guarantor_wizard(wizard, *, complete_guarantor=True):
 
     p.set_guarantor_mode(LOAN_GUARANTOR_PRESENT)
     cards = p._defendant_cards()
-    guarantor_state = p._guarantor_rows[cards[1]["group"]]
+    guarantor_state = p._guarantor_rows[cards[1]["party_id"]]
     guarantor_state["is_guarantor"].setChecked(True)
     if complete_guarantor:
         guarantor_state["guarantee_type"].setCurrentIndex(
@@ -483,6 +483,7 @@ def test_v17_dpapi_roundtrip_v16_migration_and_wipe(qapp, tmp_path):
     bad_other["fields"] = {spec.key: "" for spec in schema.TEXT_FIELDS["contract"]}
     bad_other["factual_flags"] = {name: None for name in schema.FLAG_FIELDS["contract"]}
     bad_other["parties"]["defendants"] = [{
+        "party_id": "a" * 32,
         "name": "测试被告",
         "id_number": "",
         "address": "",
@@ -503,7 +504,7 @@ def test_v17_dpapi_roundtrip_v16_migration_and_wipe(qapp, tmp_path):
         "registered_address": "",
         "organization_type": "",
     }]
-    bad_other["loan_guarantors"] = [_guarantor_row()]
+    bad_other["loan_guarantors"] = [dict(_guarantor_row(), defendant_id="a" * 32)]
     with pytest.raises(DraftValidationError):
         schema.validate_document(bad_other)
 

@@ -45,10 +45,16 @@ def _blank_payload(case_type):
         "statutory_representatives": [],
         "support_payments": [],
         "labor_service_payments": [],
-        "preservation": default_preservation_dict(),
+        "preservation": {**_preservation_fields(), "target_defendant_ids": []},
         "resume_page": "welcome",
         "agent": None,
     }
+
+
+def _preservation_fields():
+    fields = default_preservation_dict()
+    fields.pop("target_defendant_indices")
+    return fields
 
 
 def _loan_payload(**overrides):
@@ -386,8 +392,12 @@ def test_v12_to_v13_migration_for_rental_and_child_support():
 
 def test_v13_child_support_and_rental_validation_rules():
     payload = _blank_payload("child_support")
-    payload["parties"]["plaintiffs"] = [_party_record(), _party_record(name="李四（测试）")]
-    payload["statutory_representatives"] = [_statutory_rep_record(plaintiff_indices=[0, 1])]
+    payload["parties"]["plaintiffs"] = [
+        _party_record(party_id="a"*32), _party_record(name="李四（测试）", party_id="b"*32)
+    ]
+    rep = _statutory_rep_record()
+    rep.pop("plaintiff_indices")
+    payload["statutory_representatives"] = [dict(rep, plaintiff_ids=["a"*32, "b"*32])]
     payload["support_payments"] = [_repayment_record()]
     document = schema.validate_document(payload)
     assert len(document.statutory_representatives) == 1
@@ -407,15 +417,16 @@ def test_v13_child_support_and_rental_validation_rules():
 
     # Bad fields inside statutory_representatives are rejected.
     for override in (
-        {"plaintiff_indices": []},
-        {"plaintiff_indices": [1]},
-        {"plaintiff_indices": [0, 0]},
-        {"plaintiff_indices": [True]},
+        {"plaintiff_ids": []},
+        {"plaintiff_ids": ["b"*32]},
+        {"plaintiff_ids": ["a"*32, "a"*32]},
+        {"plaintiff_ids": [True]},
         {"confirmed": "yes"},
         {"service_address_source": "invented"},
     ):
         bad = _blank_payload("child_support")
-        bad["statutory_representatives"] = [_statutory_rep_record(**override)]
+        bad["parties"] = payload["parties"]
+        bad["statutory_representatives"] = [{**payload["statutory_representatives"][0], **override}]
         with pytest.raises(DraftValidationError):
             schema.validate_document(bad)
 
@@ -541,7 +552,7 @@ def test_validation_preserves_insertion_order_and_values():
 
 def test_empty_strings_and_blank_parties_are_valid_content():
     payload = _blank_payload("divorce")
-    payload["parties"]["plaintiffs"] = [_party_record(name="")]
+    payload["parties"]["plaintiffs"] = [_party_record(name="", party_id="a"*32)]
     document = schema.validate_document(payload)
     assert document.plaintiffs[0]["name"] == ""
     assert document.plaintiffs[0]["service_address_source"] == "unconfirmed"
@@ -1069,7 +1080,7 @@ def test_version_six_party_record_already_carrying_the_source_is_rejected():
 def test_service_address_source_must_be_a_known_value():
     payload = _loan_payload()
     payload["parties"]["plaintiffs"] = [
-        _party_record(service_address_source="invented")
+        _party_record(service_address_source="invented", party_id="a"*32)
     ]
     with pytest.raises(DraftValidationError):
         schema.validate_document(payload)

@@ -82,13 +82,13 @@ def _validate_principal_text(principal_amount):
 
 def evaluate_loan_eligibility(
     *,
-    disbursement_mode=None,
+    disbursement_mode=LOAN_DISBURSEMENT_SINGLE,
     loan_date="",
     loan_reason="",
     principal_amount="",
     payment_method="",
     disbursement_records=None,
-    guarantor_mode=None,
+    guarantor_mode=LOAN_GUARANTOR_NONE,
     guarantor_rows=None,
     defendant_names=None,
     interest_rate="",
@@ -123,6 +123,8 @@ def evaluate_loan_eligibility(
         today=today,
     )
     if disb_issue:
+        if disbursement_mode is None:
+            return LoanEligibility(False, disb_issue, focus_key="disbursement_mode")
         focus = "principal" if "不一致" in disb_issue or "借款本金" in disb_issue else "disbursement_table"
         return LoanEligibility(False, disb_issue, focus_key=focus)
 

@@ -124,7 +124,9 @@ def loan_disbursement_issue(
     today=None,
 ):
     """Explain when the private-loan disbursement ledger is incomplete or mismatched."""
-    if disbursement_mode in (None, LOAN_DISBURSEMENT_SINGLE):
+    if disbursement_mode is None:
+        return "请确认出借方式，选择单笔出借或多笔分次出借。"
+    if disbursement_mode == LOAN_DISBURSEMENT_SINGLE:
         return ""
     if disbursement_mode not in LOAN_DISBURSEMENT_MODES:
         return "出借方式取值无效，请重新选择单笔出借或多笔分次出借。"
@@ -169,7 +171,9 @@ def loan_guarantor_issue(
     """Fail-closed validator for private-loan guarantor configuration."""
     if today is None:
         today = datetime.date.today()
-    if guarantor_mode in (None, LOAN_GUARANTOR_NONE):
+    if guarantor_mode is None:
+        return "请确认是否有保证人。"
+    if guarantor_mode == LOAN_GUARANTOR_NONE:
         return ""
     if guarantor_mode not in LOAN_GUARANTOR_MODES:
         return "保证人设置取值无效，请重新选择无保证人或有保证人。"

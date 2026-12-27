@@ -2,10 +2,10 @@
 # Purpose: Bridge between View (QWizard) and Model/Utils
 # Encoding: UTF-8
 
-from models.case_model import loan_repayment_issue, rental_obligation_issue
+from presenters.case_checks import case_notice, preservation_notice
 from presenters.model_builder import (
     UnsupportedCaseTypeError,
-    build_case_model,
+    build_export_snapshot,
     is_supported_case_type,
 )
 from utils.doc_generator import DocumentGenerator
@@ -95,7 +95,7 @@ class MainPresenter:
             return self.FINISH_VALIDATION_FAILED
 
         try:
-            model = build_case_model(self.view)
+            model, choices = build_export_snapshot(self.view)
         except UnsupportedCaseTypeError:
             dialogs.warning(
                 self.view,
@@ -105,344 +105,27 @@ class MainPresenter:
             )
             return self.FINISH_VALIDATION_FAILED
 
-        # Explicitly confirmed facts that contradict each other must block export
-        # so that no self-contradictory document is published; the wizard stays
-        # open so the user can correct the input and retry.
-        conflict = getattr(model, "delivery_receipt_conflict", None)
-        if callable(conflict) and conflict():
-            dialogs.warning(
-                self.view,
-                "信息相互矛盾",
-                "“未交货”与“已签收”不能同时成立。\n"
-                "请返回修改交货状态或签收状态后再生成文书；本次未导出任何文件。",
-            )
+        if self._show_notice(case_notice(case_type, model, choices)):
             return self.FINISH_VALIDATION_FAILED
+        if self._show_notice(preservation_notice(model)):
+            return self.FINISH_VALIDATION_FAILED
+        return self._write_documents(model)
 
-        if case_type == "contract":
-            from utils.contract_security import evaluate_contract_eligibility
+    def _show_notice(self, notice):
+        """Show one assessment and report whether generation must stop."""
+        if notice is None:
+            return False
+        suffix = "\n本次未导出任何文件。" if notice.blocking else ""
+        dialogs.warning(self.view, notice.title, notice.message + suffix)
+        return notice.blocking
 
-            c_page = self.view.contract_claim_page
-            c_eligibility = evaluate_contract_eligibility(
-                contract_role=c_page.get_contract_role(),
-                contract_date=model.contract_date,
-                contract_name=model.contract_name,
-                product_name=model.product_name,
-                total_amount=model.total_amount,
-                delivery_date=model.delivery_date,
-                is_delivered=model.is_delivered,
-                is_signed=model.is_signed,
-                unpaid_amount=model.unpaid_amount,
-                buyer_subject_type=model.buyer_subject_type,
-                buyer_delivery_status=model.buyer_delivery_status,
-                buyer_breach_type=model.buyer_breach_type,
-                buyer_quality_notified=model.buyer_quality_notified,
-                buyer_termination_basis=model.buyer_termination_basis,
-                buyer_claims=model.buyer_claims,
-                buyer_paid_amount=model.buyer_paid_amount,
-                buyer_pay_date=model.buyer_pay_date,
-                buyer_breach_detail=model.buyer_breach_detail,
-                buyer_objection_date=model.buyer_objection_date,
-                buyer_termination_date=model.buyer_termination_date,
-                buyer_refund_amount=model.buyer_refund_amount,
-                buyer_price_reduction_amount=model.buyer_price_reduction_amount,
-                buyer_penalty_amount=model.buyer_penalty_amount,
-                court_name=model.court_name,
-                require_required_fields=True,
-                require_court=True,
-            )
-            if not c_eligibility.eligible:
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成起诉状",
-                    f"{c_eligibility.reason}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-
-        if case_type == "loan":
-            from utils.loan_security import evaluate_loan_eligibility
-
-            l_page = self.view.loan_claim_page
-            l_eligibility = evaluate_loan_eligibility(
-                disbursement_mode=l_page.get_disbursement_mode(),
-                loan_date=model.loan_date,
-                loan_reason=model.loan_reason,
-                principal_amount=model.principal_amount,
-                payment_method=model.payment_method,
-                disbursement_records=model.disbursement_records,
-                guarantor_mode=l_page.get_guarantor_mode(),
-                guarantor_rows=model.guarantor_rows,
-                defendant_names=[p.name for p in model.party_manager.defendants],
-                interest_rate=model.interest_rate,
-                interest_start_date=model.interest_start_date,
-                has_repayment=model.has_repayment,
-                repayment_records=model.repayment_records,
-                remaining_principal=model.remaining_principal,
-                demand_date=model.demand_date,
-                demand_method=model.demand_method,
-                court_name=model.court_name,
-                require_required_fields=True,
-                require_court=True,
-            )
-            if not l_eligibility.eligible:
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成起诉状",
-                    f"{l_eligibility.reason}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-
-        if case_type == "rental":
-            from utils.rental_security import evaluate_rental_eligibility
-
-            r_page = self.view.rental_claim_page
-            r_eligibility = evaluate_rental_eligibility(
-                rental_role=r_page.get_rental_role(),
-                property_address=model.property_address,
-                contract_date=model.contract_date,
-                lease_start=model.lease_start,
-                lease_end=model.lease_end,
-                monthly_rent=model.monthly_rent,
-                payment_cycle=model.payment_cycle,
-                arrears_start=model.arrears_start,
-                arrears_end=model.arrears_end,
-                arrears_amount=model.arrears_amount,
-                payment_status=model.payment_status,
-                lease_status=model.lease_status,
-                termination_date=model.termination_date,
-                property_returned=model.property_returned,
-                lessee_claims=model.lessee_claims,
-                deposit_paid=model.deposit_paid,
-                deposit_amount=model.deposit_amount,
-                deposit_pay_date=model.deposit_pay_date,
-                deposit_refund_status=model.deposit_refund_status,
-                deposit_deduction_note=model.deposit_deduction_note,
-                deposit_refund_amount=model.deposit_refund_amount,
-                prepaid_period=model.prepaid_period,
-                prepaid_refund_amount=model.prepaid_refund_amount,
-                premises_delivered=model.premises_delivered,
-                delivery_date=model.delivery_date,
-                undelivered_reason=model.undelivered_reason,
-                premises_returned=model.property_returned,
-                lessee_termination_basis=model.lessee_termination_basis,
-                lessee_termination_reason=model.lessee_termination_reason,
-                defendant_obligation_rows=model.defendant_obligation_rows,
-                defendant_obligations=model.defendant_obligations,
-                court_name=model.court_name,
-                require_required_fields=True,
-                require_court=True,
-            )
-            if not r_eligibility.eligible:
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成起诉状",
-                    f"{r_eligibility.reason}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-
-        if case_type == "labor_service":
-            from utils.labor_service_security import evaluate_labor_service_eligibility
-
-            plaintiff_is_company = any(
-                card["is_company"].isChecked()
-                for card in self.view.party_page.plaintiff_widgets
-            )
-            ls_eligibility = evaluate_labor_service_eligibility(
-                plaintiff_is_company=plaintiff_is_company,
-                is_not_labor_relation=model.is_not_labor_relation,
-                no_personal_injury=model.no_personal_injury,
-                no_construction_project=model.no_construction_project,
-                has_settlement_doc=model.has_settlement_doc,
-                has_partial_payment=model.has_partial_payment,
-                ls_interest_mode=model.ls_interest_mode,
-                work_content=model.work_content,
-                work_period=model.work_period,
-                pay_standard=model.pay_standard,
-                agreed_total=model.agreed_total,
-                unpaid_amount=model.unpaid_amount,
-                payment_records=model.payment_records,
-                interest_start_date=model.interest_start_date,
-                interest_rate=model.interest_rate,
-                court_name=model.court_name,
-                require_required_fields=True,
-                require_court=True,
-            )
-            if not ls_eligibility.eligible:
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成起诉状",
-                    f"{ls_eligibility.reason}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-
-        if case_type == "labor":
-            # Fail-closed procedural gate: the same evaluator the wizard page
-            # uses decides whether this classification may produce a document
-            # (arbitration application before filing, complaint afterwards).
-            # The plaintiff's company/natural-person form comes from the party
-            # cards; the role itself is never inferred. Blocked states keep
-            # every input and export nothing.
-            from utils.labor_security import (
-                PROCEDURE_NOT_APPLIED,
-                evaluate_labor_eligibility,
-            )
-
-            plaintiff_is_company = any(
-                card["is_company"].isChecked()
-                for card in self.view.party_page.plaintiff_widgets
-            )
-            eligibility = evaluate_labor_eligibility(
-                model.labor_procedure,
-                refusal_ground=model.labor_refusal_ground,
-                role=model.labor_role,
-                delay_exception=model.labor_delay_exception,
-                plaintiff_is_company=plaintiff_is_company,
-                commission=model.arb_commission,
-                application_date=model.arb_application_date,
-                acceptance_date=model.arb_acceptance_date,
-                receipt_date=model.arb_receipt_date,
-                termination_claim=model.labor_termination_claim,
-                termination_basis=model.labor_termination_basis,
-                termination_reason=model.termination_reason,
-                emp_join_date=model.emp_join_date,
-                emp_term_date=model.emp_term_date,
-                job_title=model.job_title,
-                monthly_salary=model.monthly_salary,
-                avg_monthly_salary=model.avg_monthly_salary,
-                service_years=model.service_years,
-                severance_amount=model.severance_amount,
-                is_no_contract=model.is_no_contract,
-                double_wage_period=model.double_wage_period,
-                double_wage_amount=model.double_wage_amount,
-                has_unpaid_annual_leave=model.has_unpaid_annual_leave,
-                annual_leave_days=model.annual_leave_days,
-                annual_leave_amount=model.annual_leave_amount,
-                unpaid_months=model.unpaid_months,
-                overtime_pay=model.overtime_pay,
-                require_substantive_claim=True,
-            )
-            if not eligibility.eligible:
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成文书",
-                    f"{eligibility.reason}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-
-            # The arbitration application is addressed to the commission; the
-            # complaint still requires the court selected on the claim page.
-            if (
-                model.labor_procedure != PROCEDURE_NOT_APPLIED
-                and not (model.court_name or "").strip()
-            ):
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成起诉状",
-                    "请填写建议管辖法院（民事起诉状需要载明受诉法院）。\n"
-                    "本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-
-        if case_type == "child_support":
-            from utils.child_support_security import (
-                CAPACITY_MINOR,
-                evaluate_child_support_eligibility,
-            )
-
-            cs_page = self.view.child_support_claim_page
-            plaintiff_widgets = self.view.party_page.plaintiff_widgets
-            plaintiff_count = len(plaintiff_widgets)
-            plaintiff_is_company = any(
-                card["is_company"].isChecked() for card in plaintiff_widgets
-            )
-            plaintiff_birth_date = (
-                plaintiff_widgets[0]["birth"].text().strip()
-                if plaintiff_widgets
-                else ""
-            )
-            plaintiff_birth_dates = [
-                card["birth"].text().strip() for card in plaintiff_widgets
-            ]
-            capacity = cs_page.get_plaintiff_capacity()
-            rep_rows = (
-                cs_page.get_statutory_rep_data(for_draft=True)
-                if capacity == CAPACITY_MINOR
-                else []
-            )
-            rep = rep_rows[0] if rep_rows else {}
-            eligibility = evaluate_child_support_eligibility(
-                claim_mode=cs_page.get_claim_mode(),
-                plaintiff_capacity=capacity,
-                divorce_registered=model.divorce_registered,
-                divorce_reg_date=model.divorce_reg_date,
-                enforcement_basis=model.enforcement_basis,
-                prior_instrument=model.prior_instrument,
-                plaintiff_count=plaintiff_count,
-                plaintiff_is_company=plaintiff_is_company,
-                plaintiff_birth_date=plaintiff_birth_date,
-                plaintiff_birth_dates=plaintiff_birth_dates,
-                adult_hs_enrolled=model.adult_hs_enrolled,
-                adult_independent=model.adult_independent,
-                rep_name=rep.get("name", ""),
-                rep_relation=rep.get("relation", ""),
-                rep_qualification=rep.get("qualification_basis", ""),
-                rep_confirmed=bool(rep.get("confirmed", False)),
-                agreed_payment_rule=model.agreed_payment_rule,
-                arrears_period=model.arrears_period,
-                payment_rows=model.support_payments,
-                confirmed_balance=model.confirmed_balance,
-                prior_monthly_amount=model.prior_monthly_amount,
-                proposed_monthly_amount=model.proposed_monthly_amount,
-                increase_grounds=model.increase_grounds,
-                increase_reason_detail=model.increase_reason_detail,
-                court_name=model.court_name,
-                require_court=True,
-            )
-            if not eligibility.eligible:
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成起诉状",
-                    f"{eligibility.reason}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-
-        if case_type == "property":
-            review = model.review_claim()
-            if review.issue:
-                dialogs.warning(
-                    self.view, "尚不能生成起诉状", f"{review.issue}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-            if review.mismatch:
-                dialogs.warning(
-                    self.view, "提示",
-                    "物业费自填总金额与系统按整月计算的结果差异超过 1%，"
-                    "系统未覆盖您填写的金额，请人工核对（仍将继续生成文书）。",
-                )
-
-        preservation = getattr(model, "preservation", None)
-        if preservation is not None and bool(getattr(preservation, "enabled", False)):
-            from utils.preservation_security import evaluate_preservation_eligibility
-
-            p_eligibility = evaluate_preservation_eligibility(model, preservation)
-            if not p_eligibility.eligible:
-                dialogs.warning(
-                    self.view,
-                    "尚不能生成财产保全申请书",
-                    f"{p_eligibility.reason}\n本次未导出任何文件。",
-                )
-                return self.FINISH_VALIDATION_FAILED
-            if p_eligibility.warnings:
-                dialogs.warning(
-                    self.view,
-                    "财产保全风险提示",
-                    "\n".join(p_eligibility.warnings)
-                    + "\n请人工核对后再行提交（仍将继续生成文书）。",
-                )
-
+    def _write_documents(self, model):
         try:
             output_dir = self.view.export_page.get_output_directory()
             manager = BatchExportManager(DocumentGenerator())
-            target_dir, files = manager.run_batch_export(model, output_dir)
+            target_dir, files = manager.run_batch_export(
+                model, output_dir, omit_party_names=self.view.export_page.omit_party_names.isChecked(),
+            )
         except Exception as exc:
             # A failed export must not be reported as success, must not leave
             # the process, and must not echo case data from the exception.

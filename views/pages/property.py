@@ -145,12 +145,16 @@ class PropertyClaimPage(_TitledPage):
     def isComplete(self):
         return super().isComplete() and not self._review().issue
 
+    def focus_review_field(self):
+        field = self._review().field
+        widget = self.total_input if field in ("", "total_principal") else getattr(self, field)
+        widget.setFocus()
+
     def validatePage(self):
         review = self._review()
         if review.issue:
             self.update_calc()
-            field = "total_input" if review.field == "total_principal" else review.field
-            getattr(self, field).setFocus()
+            self.focus_review_field()
             return False
         return self.isComplete()
 

@@ -32,15 +32,33 @@ flowchart LR
 
 ## 草稿格式
 
-草稿使用 v19 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v18。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细、可选诉讼中财产保全配置及当前向导步骤。
+草稿使用 v20 格式，由 [drafts/schema.py](../drafts/schema.py) 显式迁移 v1–v19。未知的未来版本会被拒绝。草稿记录案由、当事人、法定代理人及委托代理人、案情和金额输入、证据状态、结构化明细、可选诉讼中财产保全配置及当前向导步骤。
 
 [views/draft_io.py](../views/draft_io.py) 在向导控件与草稿之间转换。[DraftPresenter](../presenters/draft_presenter.py) 编排快照、校验与还原。存储层在写盘前使用当前 Windows 用户的 DPAPI 加密，加密失败时保留当前填写内容。打开草稿时先在独立向导中还原并校验，成功后才替换当前窗口。
+
+### 当事人标识与关联
+
+每张原告、被告、第三人卡片都有独立的随机 `party_id`。重开和另存沿用标识，新增卡片和用不同常用档案替换卡片会分配新标识。标识不进入常用档案或 Word。读取旧草稿时，先校验旧下标和记录数量，再按原卡片顺序建立关联。旧数据中已有的错序无法自动辨认。仅打开旧文件不会写回，重复独立打开同一份旧文件会重新分配标识。
+
+[drafts/party_links.py](../drafts/party_links.py) 在草稿文件与内存快照之间转换。文件以 `defendant_id` 关联保证人和租赁义务，以 `target_defendant_ids` 记录被保全人，以 `plaintiff_ids` 记录法定代理人所代理的原告。读取时拒绝重复、缺失、跨方及无对应卡片的引用，按当前卡片顺序还原明细和下标。`DraftDocument.to_payload()` 写回标识。恢复界面时先还原卡片标识，再绑定各组明细。原告成员变动后撤销法定代理人确认，保留可供核对的资料。
+
+修改关联时运行[草稿关联测试](../tests/test_draft_party_links.py)和[常用档案测试](../tests/test_profiles.py)，覆盖同名、重排、删后新增、替换、旧版迁移、加密另存和错误引用。
 
 ### 跨案由证据与预览
 
 切换案由后，隐藏的证据表可能仍显示上一个案由的内容。草稿快照和模型构建都通过 [EvidencePage](../views/pages/evidence.py) 的 `_rows_for_case` 读取所选案由。读取时保持页面和缓存不变，写入前由 `_activate_selected_case` 保存原表、加载目标表。新增表格操作时应确认旧选区不会作用于新表，并覆盖“切换后尚未进入证据页”的路径。
 
 草稿保留建议标记及原始行。导出通过 `get_exportable_evidence_items()` 排除未确认和空白行。[文书内容模型](../models/document_ir.py) 为预览和 Word 生成提供相同的证据行与送达信息。修改取数逻辑时请运行 [证据状态](../tests/test_evidence_state.py)、[预览](../tests/test_document_preview.py) 和 [Word 内容一致性](../tests/test_document_ir_contract.py) 测试。
+
+### 导出核对和返回路径
+
+[核对项目](../presenters/export_review.py)复用案情快照、保全评估结果和待确认证据数，[核对面板](../views/export_review.py)负责展示及键盘操作。返回编辑时按向导实际访问历史逐页回退。页面编号与步骤顺序不同，不能依赖编号大小判断前后。重新进入导出页时刷新核对项目，最终生成仍由 Presenter 对当前数据执行校验。
+
+[MainPresenter](../presenters/main_presenter.py) 负责导出顺序、对话框和文件写入结果。`build_export_snapshot` 一次采集案件模型与原始选项。[案由及保全校验](../presenters/case_checks.py)使用这份快照调用各案由评估器，不直接访问 Qt 控件。未确认的选项在校验时保持未确认，避免套用文书展示默认值。
+
+构建文书时，[模型构建器](../presenters/model_builder.py)只纳入有名称的当事人，并同步转换所选下标。若选择中含无名卡片，保留草稿原选择，文书模型清空该组选择以供用户核对。
+
+文件命名选项仅传给批量导出器，不改变模型或草稿。修改上述流程时，运行 [导出核对测试](../tests/test_export_review.py)、[草稿导航测试](../tests/test_draft_restore_navigation.py) 和 [保全测试](../tests/test_v19_preservation_application.py)。
 
 ## Windows 构建与验证
 
@@ -130,11 +148,14 @@ civil-filing-assistant/
 │   ├── court_fee.py            # 《诉讼费用交纳办法》诉讼费与保全费只读参考计算
 │   └── validation.py           # 共享字段校验
 ├── presenters/
-│   ├── main_presenter.py       # 校验、导出门槛与批量导出
-│   ├── model_builder.py        # 从向导字段构建案件模型
+│   ├── main_presenter.py       # 导出编排与结果反馈
+│   ├── case_checks.py          # 案由和保全导出校验
+│   ├── export_review.py        # 导出前的核对项目
+│   ├── model_builder.py        # 从向导字段构建案件模型与原始选项快照
 │   └── draft_presenter.py      # 保存和打开草稿的编排
 ├── drafts/
 │   ├── schema.py               # 草稿格式校验与迁移
+│   ├── party_links.py          # 当事人标识与明细关联转换
 │   ├── storage.py              # 加密信封与原子写入
 │   ├── profiles.py             # 常用当事人/代理人/法院加密档案
 │   ├── windows_protection.py   # Windows DPAPI
@@ -142,6 +163,7 @@ civil-filing-assistant/
 ├── views/
 │   ├── main_window.py          # 主向导、页面路由和演示填充
 │   ├── draft_io.py             # 草稿与控件的适配
+│   ├── export_review.py        # 导出核对面板
 │   ├── dialogs.py              # 中文按钮和标准消息对话框
 │   ├── profile_dialog.py       # 常用信息档案管理弹窗
 │   ├── preservation_dialog.py  # 诉讼中财产保全申请配置弹窗
