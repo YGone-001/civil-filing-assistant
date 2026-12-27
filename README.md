@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/YGone-001/civil-filing-assistant/actions/workflows/ci.yml"><img src="https://github.com/YGone-001/civil-filing-assistant/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/YGone-001/civil-filing-assistant/releases"><img src="https://img.shields.io/github/v/release/YGone-001/civil-filing-assistant?include_prereleases" alt="GitHub Release" /></a>
+  <a href="https://github.com/YGone-001/civil-filing-assistant/releases/tag/v1.0.0"><img src="https://img.shields.io/github/v/release/YGone-001/civil-filing-assistant?include_prereleases" alt="GitHub Release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
   <a href="./.python-version"><img src="https://img.shields.io/badge/Python-3.12.10-3776AB" alt="Python 3.12.10" /></a>
   <a href="#快速开始"><img src="https://img.shields.io/badge/Platform-Windows%20x64-0078D6" alt="Platform: Windows x64" /></a>
@@ -40,13 +40,17 @@
 
 ## 演示预览
 
-以下界面截图均严格使用虚构示例数据截取（不含任何真实个人或案件信息）。
+以下为本版本 Windows 原生界面的实际截图，所有姓名、证件、地址、电话、金额及案情均为虚构示例，不代表真实案件或法律意见。
 
 ![欢迎页](./assets/screenshots/01-welcome.png)
 
-| 案情与诉请填写（民间借贷示例） | 核对与导出 |
+| 选择案由（无默认预选） | 填写当事人（分角色管理） |
 | :---: | :---: |
-| ![民间借贷填写页](./assets/screenshots/02-loan-claim.png) | ![核对与导出页](./assets/screenshots/03-export-preview.png) |
+| ![八类案由选择](./assets/screenshots/04-case-selection.png) | ![当事人填写](./assets/screenshots/05-parties.png) |
+| **案情与请求** | **证据确认** |
+| ![民间借贷填写页](./assets/screenshots/02-loan-claim.png) | ![证据清单确认](./assets/screenshots/06-evidence.png) |
+
+![生成前核对、计划文书和初稿预览](./assets/screenshots/03-export-preview.png)
 
 如需立即体验完整向导流程，可使用内置虚构示例数据的演示模式启动应用：
 
@@ -69,6 +73,14 @@
 | 抚养费纠纷 | 离婚后依民政局备案离婚协议追索欠付抚养费或请求增加未来标准；支持 1–5 名同质未成年子女合并起诉，或单名高中及以下在校成年子女独立起诉 |
 | 劳务合同纠纷 | 个人（自然人）提供劳务者追索已到期未付劳务报酬／已结算欠款，显式排除劳动关系、提供劳务者受害人身损害及工程造价争议，支持已付明细核对 |
 
+### 五步填写与核对工作台
+
+- **从真实案情开始**：首页八类案由直达，案由页展示通俗说明，不会替用户预选；原告、被告、第三人分区，案情页可按章节跳转，填写进度仅表示当前文本是否填写，并不代表校验或法律审核通过。
+- **建议证据不等于已持有证据**：明确区分待确认、不列入与已确认、列入；可编辑、撤销确认和查看全文。确认后仍须核对材料和证明目的。
+- **生成前核对**：阻止生成与普通提醒分开，尽量提供直接定位入口；可逐份预览初稿，检查保存位置、文书件数、命名隐私。修改或生成失败时，上次成功文件仅为历史结果，不代表本次生成成功。
+- **输入保护和草稿状态**：超长输入不静默截断，技术格式异常提示修正；草稿显示尚未保存、修改后未保存、已保存或保存失败状态，支持 Ctrl+S。关闭或替换时对未保存改动提示保存、放弃或取消。没有自动保存或上传；其他案由的窗口内内容不随当前案由草稿保存。
+- **桌面使用体验**：支持缩放、紧凑窗口、键盘和长内容滚动；Word 文书使用可编辑文本和表格，不依赖截图，较长表格支持跨页重复表头。预览不等同于实际 Word 分页，正式提交前仍须打开生成文件人工核对。
+
 ### 文书输出与程序门禁
 
 - **民事立案路径**：默认生成三份 `.docx` 文书初稿——《民事起诉状》《证据清单》和《送达地址确认书》；另可在导出页可选开启第 4 文书《财产保全申请书（诉讼中）》（默认关闭，仅随民事起诉状同步提交，不含诉前保全与无明确金钱诉求案件，含第 14 条第 2 项 5,000 元封顶只读测算与《民诉法》第 108 条错误保全风险提示）。
@@ -82,8 +94,8 @@
 - **DPAPI 加密草稿（`.cfdraft`）**：支持手动保存和打开草稿（当前 schema 为 v20，显式迁移 v1–v19，拒绝未知未来版本），使用当前 Windows 用户的 DPAPI 密钥加密，需在原电脑与原 Windows 账户下恢复。
 - **填写和容量**：原告、被告、第三人每方最多 20 人，证据清单最多 50 条；分笔出借、还款、实付等记录按各自既有上限。字段长度按 Unicode 字符计（统一社会信用代码保留 18 位输入约束），超限不截断，应按提示核对修正。草稿序列化上限为 512 KiB，单项未超限不代表总大小一定可保存。不能无损恢复的旧草稿或档案会明确拒绝，原文件和当前填写仍保留；合法但未完成的案情可按既有草稿契约继续保存。金额和完整日期的技术格式错误应先修正，金额含义、日期及法律适用仍需人工核实。
 - **当事人关联**随草稿保存，重新打开或另存后，同名被告的保证责任、租赁义务和保全选择仍各自独立。更换当事人请删除后新增，或从常用档案替换。直接修改卡片上的姓名会保留原有关联。变更抚养费案件的原告成员后，需重新确认法定代理人。
-- **旧草稿**按原卡片顺序迁移，请核对关联和未确认的选项。仅打开不会改写原文件。旧版程序无法打开 v20 草稿，如需兼容旧版，请另存并保留原件。
-- **DPAPI 加密常用档案（`.cfprofiles`）**：可在向导各页顶部手动将常用当事人、委托代理人和常用法院保存至 `%USERPROFILE%\.civil_filing_assistant\profiles.cfprofiles`（绝不静默自动保存），并支持带破坏性确认的一键「删除全部档案」。
+- **旧草稿**按原卡片顺序迁移，请核对关联和未确认的选项。仅打开不会改写原文件。早期程序可能无法打开 v20 草稿；本版本不支持降级保存，请保留迁移前的旧版原件。
+- **DPAPI 加密常用档案（`.cfprofiles`，schema v1）**：可在向导各页顶部手动将常用当事人、委托代理人和常用法院保存至 `%USERPROFILE%\.civil_filing_assistant\profiles.cfprofiles`（绝不静默自动保存），并支持带破坏性确认的一键「删除全部档案」。
 - **内存尽力清理与安全卸载**：导出后调用 `SecurityGuard.wipe_memory()` 对进程内敏感字段执行尽力清理；Windows 卸载程序不会删除用户保存的 `.cfdraft` 草稿、`.cfprofiles` 档案、`preferences.json` 或已导出的 Word 文书。
 
 ## 快速开始
@@ -96,10 +108,26 @@
 
 ### 方式一：下载 Windows 预构建发布包
 
-Windows x64 发布包（便携 ZIP、Inno Setup 安装程序及 `.sha256` 校验文件）发布在 [GitHub Releases](https://github.com/YGone-001/civil-filing-assistant/releases)。
+请从 [v1.0.0 发布页](https://github.com/YGone-001/civil-filing-assistant/releases/tag/v1.0.0) 下载与该次发布说明及源提交相符的文件。只需选择一种使用方式：
+
+| 文件 | 使用方式 |
+| --- | --- |
+| `Civil-Filing-Assistant-1.0.0-Windows-x64-Portable.zip` | 解压完整目录，运行其中的 `民事立案文书助手.exe`，无需安装；不要只复制单个 EXE |
+| `Civil-Filing-Assistant-1.0.0-Windows-x64-Setup.exe` | 安装版；按安装向导操作（可能呈英文界面），应用本身仍为中文 |
+| 两个对应的 `.sha256` 文件 | 下载所选文件对应的校验文件，比较完整 SHA-256（64 位十六进制） |
+
+在下载目录打开 PowerShell，例如校验便携包（安装包使用相同方法并换成安装包文件名）：
+
+```powershell
+$File = 'Civil-Filing-Assistant-1.0.0-Windows-x64-Portable.zip'
+$Expected = ((Get-Content -LiteralPath "$File.sha256" -Raw).Trim() -split '\s+')[0]
+if ($Expected -notmatch '^[0-9a-fA-F]{64}$' -or (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ine $Expected) {
+    throw '校验失败，请勿运行该文件。'
+}
+```
 
 > [!NOTE]
-> 当前发布的 Windows EXE 尚未进行受信任的代码签名，首次运行时系统可能提示「未知发布者」。请在运行前核对发布页提供的 `.sha256` 校验值。
+> 当前发行包未进行受信任的 Authenticode 代码签名，Windows 可能提示「未知发布者」或 SmartScreen 警告。SHA-256 校验只检查下载文件是否与发布页给定的文件一致，不等同于发布者签名或安全认证。此前下载的同名版本请勿混用校验值；如发布页尚无上述完整匹配的文件，请等待发布完成。
 
 ### 方式二：从源码运行
 
@@ -201,12 +229,13 @@ civil-filing-assistant/
 
 - [x] 八类常见民事与劳动争议案由向导、角色／程序分流、可选第 4 文书《诉讼中财产保全申请书》及统一 `utils/*_security.py` 门禁评估
 - [x] Windows DPAPI 加密草稿（schema v20 及 v1–v19 显式迁移）与常用信息加密档案
-- [x] Windows x64 便携 ZIP 打包、Inno Setup 安装程序与 Windows CI 自动化检查
+- [x] 五步工作台、通俗案由说明、草稿修改状态、证据确认与生成前核对、输入完整性保护
+- [x] Windows x64 便携 ZIP、Inno Setup 安装程序构建与源提交／文件 SHA-256 校验流程
 
 后续计划：
 
 - [ ] 为公开或面向机构分发的 Windows 发布包启用受信任的代码签名（`tools/sign_windows_release.ps1`／符合条件后申请 SignPath Foundation 签名）
-- [ ] `TODO:` 确认 `v1.0.0` 基础版本之后的迭代节奏、新增案由规划，以及是否继续保持仅支持 Windows 桌面端
+- [ ] 持续进行真实用户易用性、实际 Word/WPS 排版、独立 Windows 安装／卸载及兼容性验收；适时扩展案由
 
 ## 贡献指南
 

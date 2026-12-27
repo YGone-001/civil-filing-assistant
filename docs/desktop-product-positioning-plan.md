@@ -45,7 +45,7 @@ python -m compileall -q main.py models presenters utils views drafts test_genera
 python -m pytest -q
 python test_generator.py
 git diff --check
-.\build.bat
+.\build.bat --development
 powershell -ExecutionPolicy Bypass -File .\tools\exe_ui_smoke.ps1
 ```
 

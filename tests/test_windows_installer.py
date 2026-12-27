@@ -4,6 +4,7 @@
 """Contract and mocked build tests for Inno Setup packaging (CI-safe, no ISCC required)."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -30,6 +31,10 @@ def test_iss_script_has_utf8_bom_lgpl_parity_and_safe_uninstall():
     assert "ArchitecturesInstallIn64BitMode=x64compatible" in text
     assert "THIRD_PARTY_NOTICES.md" in text
     assert "sources\\*" in text and "nocompression" in text
+    # A non-rooted sources exclusion also drops the upstream PySide/Shiboken
+    # COPYING and attribution files below licenses/Qt-for-Python/sources.
+    assert 'Excludes: "\\sources\\*"' in text
+    assert 'Excludes: "sources\\*"' not in text
     assert "desktopicon" in text
     assert "{uninstallexe}" in text
 
@@ -90,8 +95,10 @@ def test_build_installer_invokes_iscc_cleans_staging_and_writes_sha256(tmp_path,
 
     captured = {}
     staged_dirs = []
+    staged_records = []
 
-    def fake_stage_distribution(app_dir, sources, target_dir):
+    def fake_stage_distribution(app_dir, sources, target_dir, *, expected_sha):
+        assert expected_sha == "a" * 40
         staged_dirs.append(Path(target_dir))
         target_dir = Path(target_dir)
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -99,7 +106,14 @@ def test_build_installer_invokes_iscc_cleans_staging_and_writes_sha256(tmp_path,
         (target_dir / "THIRD_PARTY_NOTICES.md").write_text("notices", encoding="utf-8")
         (target_dir / "sources").mkdir()
         (target_dir / "sources" / "qtbase-everywhere-src-6.12.0.tar.xz").write_bytes(b"qt")
-        return target_dir / "民事立案文书助手.exe", {"files": {}}
+        record = {
+            "schema_version": 2,
+            "source": {"commit": "a" * 40, "tree": "b" * 40, "tracked_digest": "c" * 64},
+            "executable": {"name": "民事立案文书助手.exe", "sha256": hashlib.sha256(b"exe").hexdigest()},
+        }
+
+        staged_records.append(record)
+        return target_dir / "民事立案文书助手.exe", record
 
     def fake_run(cmd, check=False):
         captured["cmd"] = list(cmd)
@@ -118,6 +132,8 @@ def test_build_installer_invokes_iscc_cleans_staging_and_writes_sha256(tmp_path,
         return _Completed()
 
     monkeypatch.setattr(installer_builder, "stage_distribution", fake_stage_distribution)
+    monkeypatch.setattr(installer_builder, "source_provenance", lambda *_: staged_records[-1]["source"])
+    monkeypatch.setattr(installer_builder, "build_record", lambda *_: staged_records[-1])
     monkeypatch.setattr(installer_builder.subprocess, "run", fake_run)
 
     app_dir = tmp_path / "app"
@@ -131,6 +147,7 @@ def test_build_installer_invokes_iscc_cleans_staging_and_writes_sha256(tmp_path,
         sources_dir,
         "0.4.0-preview.1",
         out_dir,
+        expected_sha="a" * 40,
         iscc_path=fake_iscc,
     )
 
@@ -142,7 +159,13 @@ def test_build_installer_invokes_iscc_cleans_staging_and_writes_sha256(tmp_path,
     )
     assert digest == hashlib.sha256(b"fake-setup-binary").hexdigest()
 
+    receipt_path = Path(f"{installer_path}.release.json")
+    receipt = json.loads(receipt_path.read_bytes())
+    assert receipt["source"]["commit"] == "a" * 40
+    assert receipt["executable"]["sha256"] == hashlib.sha256(b"exe").hexdigest()
+    assert receipt["installer"] == {"name": installer_path.name, "sha256": digest}
     defines = captured["defines"]
+    assert defines["OutputBaseFilename"] == "cfa"
     assert defines["AppVersion"] == "0.4.0-preview.1"
     assert defines["ChineseLanguageFile"] == str(chinese_isl.resolve())
     assert Path(captured["cmd"][-1]) == ISS_PATH.resolve()
@@ -158,6 +181,65 @@ def test_build_installer_invokes_iscc_cleans_staging_and_writes_sha256(tmp_path,
             sources_dir,
             "0.4.0-preview.1",
             out_dir,
+            expected_sha="a" * 40,
             iscc_path=fake_iscc,
             overwrite=False,
         )
+
+
+    # Rejected provenance must preserve a previously built pair, even with --overwrite.
+    original_exe = installer_path.read_bytes()
+    original_sha = sha_path.read_bytes()
+    def reject_stage(*args, **kwargs):
+        raise ValueError("source SHA mismatch")
+    monkeypatch.setattr(installer_builder, "stage_distribution", reject_stage)
+    with pytest.raises(ValueError, match="source SHA mismatch"):
+        installer_builder.build_installer(
+            app_dir, sources_dir, "0.4.0-preview.1", out_dir,
+            expected_sha="a" * 40, iscc_path=fake_iscc, overwrite=True,
+        )
+    assert installer_path.read_bytes() == original_exe
+    assert sha_path.read_bytes() == original_sha
+    assert json.loads(receipt_path.read_bytes()) == receipt
+    assert not list(out_dir.glob(".i-*"))
+
+    # A simulated compiler error must not expose its partial output.
+    monkeypatch.setattr(installer_builder, "stage_distribution", fake_stage_distribution)
+    monkeypatch.setattr(installer_builder, "source_provenance", lambda *_: staged_records[-1]["source"])
+    monkeypatch.setattr(installer_builder, "build_record", lambda *_: staged_records[-1])
+    def partial_compiler(cmd, check=False):
+        fake_run(cmd, check)
+        raise RuntimeError("compiler failed")
+    monkeypatch.setattr(installer_builder.subprocess, "run", partial_compiler)
+    with pytest.raises(RuntimeError, match="compiler failed"):
+        installer_builder.build_installer(
+            app_dir, sources_dir, "0.4.0-preview.1", out_dir,
+            expected_sha="a" * 40, iscc_path=fake_iscc, overwrite=True,
+        )
+    assert installer_path.read_bytes() == original_exe
+    assert sha_path.read_bytes() == original_sha
+    assert json.loads(receipt_path.read_bytes()) == receipt
+    assert not list(out_dir.glob(".i-*"))
+
+    # A source mutation after the compiler must not publish an installer or receipt.
+    monkeypatch.setattr(installer_builder.subprocess, "run", fake_run)
+    monkeypatch.setattr(installer_builder, "source_provenance", lambda *_: {"commit": "b" * 40})
+    with pytest.raises(ValueError, match="changed during installer compilation"):
+        installer_builder.build_installer(
+            app_dir, sources_dir, "0.4.0-preview.1", out_dir,
+            expected_sha="a" * 40, iscc_path=fake_iscc, overwrite=True,
+        )
+    assert installer_path.read_bytes() == original_exe
+    assert sha_path.read_bytes() == original_sha
+    assert json.loads(receipt_path.read_bytes()) == receipt
+    monkeypatch.setattr(installer_builder, "source_provenance", lambda *_: staged_records[-1]["source"])
+
+    # --no-sha256 must not leave a sidecar from an earlier binary.
+    monkeypatch.setattr(installer_builder.subprocess, "run", fake_run)
+    _, new_sha, _ = installer_builder.build_installer(
+        app_dir, sources_dir, "0.4.0-preview.1", out_dir,
+        expected_sha="a" * 40, iscc_path=fake_iscc, overwrite=True,
+        write_sha256=False,
+    )
+    assert new_sha is None and not sha_path.exists()
+    assert json.loads(receipt_path.read_bytes()) == receipt

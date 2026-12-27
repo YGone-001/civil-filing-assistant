@@ -14,9 +14,9 @@
     the wizard, fills the demo case, walks the five wizard steps,
     clicks "生成 Word 初稿" and checks that the three expected .docx files exist.
 
-    The process USERPROFILE is redirected to a temporary directory so the
-    default output folder stays out of the real Desktop; the directory is
-    removed afterwards.
+    Each child process uses a unique synthetic profile, with explicit preference
+    and encrypted profile paths and no inherited Python source path. Word and
+    self-test artifacts are retained in EvidenceRoot for readback and review.
 
     This script needs an interactive desktop session and is therefore not part
     of CI. It complements, but does not replace, the pytest suite and the
@@ -27,11 +27,15 @@
 
 .PARAMETER StartupTimeoutSeconds
     How long to wait for the main wizard window. Defaults to 30 seconds.
+.PARAMETER EvidenceRoot
+    Parent directory for a new uniquely named synthetic evidence folder.
+    Defaults to the current temporary directory; no existing directory is removed.
 #>
 [CmdletBinding()]
 param(
     [string]$ExePath = "",
-    [int]$StartupTimeoutSeconds = 30
+    [int]$StartupTimeoutSeconds = 30,
+    [string]$EvidenceRoot = $env:TEMP
 )
 
 $ErrorActionPreference = "Stop"
@@ -47,6 +51,20 @@ if (-not (Test-Path $ExePath)) {
     throw "找不到 EXE：$ExePath。请先在仓库根目录运行 build.bat。"
 }
 $ExePath = (Resolve-Path $ExePath).Path
+$runRoot = Join-Path ([System.IO.Path]::GetFullPath($EvidenceRoot)) ('cfa-exe-validation-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $runRoot | Out-Null
+Write-Host "本轮虚构验收材料目录：$runRoot"
+Write-Host "EXE SHA256：$((Get-FileHash -LiteralPath $ExePath -Algorithm SHA256).Hash.ToLowerInvariant())"
+
+function Set-IsolatedEnvironment($startInfo, [string]$testHome) {
+    $startInfo.EnvironmentVariables["USERPROFILE"] = $testHome
+    $startInfo.EnvironmentVariables["HOME"] = $testHome
+    $startInfo.EnvironmentVariables["CFA_PREFS_PATH"] = Join-Path $testHome "preferences.json"
+    $startInfo.EnvironmentVariables["CFA_PROFILES_PATH"] = Join-Path $testHome "profiles.cfprofiles"
+    $startInfo.EnvironmentVariables["QT_QPA_PLATFORM"] = "windows"
+    $startInfo.EnvironmentVariables.Remove("PYTHONPATH")
+    $startInfo.EnvironmentVariables.Remove("PYTHONHOME")
+}
 
 function Get-DocxText([string]$Path) {
     $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
@@ -165,7 +183,7 @@ function Invoke-SmokeScenario {
         [string[]]$ForbiddenPhrases = @()
     )
 
-    $testHome = Join-Path $env:TEMP ("cfa-exe-smoke-" + [guid]::NewGuid().ToString("N"))
+    $testHome = Join-Path $runRoot $Name
     New-Item -ItemType Directory -Force -Path (Join-Path $testHome "Desktop") | Out-Null
 
     $process = $null
@@ -179,7 +197,7 @@ function Invoke-SmokeScenario {
         $startInfo.Arguments = $DemoArguments
         $startInfo.WorkingDirectory = Split-Path $ExePath
         $startInfo.UseShellExecute = $false
-        $startInfo.EnvironmentVariables["USERPROFILE"] = $testHome
+        Set-IsolatedEnvironment $startInfo $testHome
         $process = [System.Diagnostics.Process]::Start($startInfo)
         Write-Host "[$Name] PID：$($process.Id)"
 
@@ -276,6 +294,15 @@ function Invoke-SmokeScenario {
         foreach ($document in $documents) {
             Write-Host "  生成：$($document.Name)（$($document.Length) 字节）"
         }
+        $process.Refresh()
+        $qtModules = @($process.Modules | Where-Object { $_.ModuleName -match '^Qt6.*\.dll$' } | ForEach-Object {$_.ModuleName.ToLowerInvariant()} | Sort-Object -Unique)
+        $allowed = @('qt6core.dll','qt6gui.dll','qt6network.dll','qt6widgets.dll')
+        if ($qtModules.Count -eq 0 -or @($qtModules | Where-Object {$_ -notin $allowed}).Count -gt 0) {
+            throw "Unexpected or unobservable Qt runtime dependencies: $($qtModules -join ',')"
+        }
+        Write-Host "RUNTIME_QT[$Name]=$($qtModules -join ',')"
+        $modulePaths = @($process.Modules | Where-Object { $_.ModuleName -match '^Qt6.*\.dll$|^qwindows\.dll$' } | ForEach-Object {$_.FileName})
+        $modulePaths | Set-Content -LiteralPath (Join-Path $testHome "qt-loaded-module-paths.txt") -Encoding UTF8
         Write-Host "PASS[$Name]：EXE 启动、五步向导及 $ExpectedDocumentCount 份文书均正常。"
         $passed = $true
     } catch {
@@ -285,9 +312,7 @@ function Invoke-SmokeScenario {
             $process.Kill()
             $process.WaitForExit()
         }
-        if (Test-Path $testHome) {
-            Remove-Item -Recurse -Force $testHome -ErrorAction SilentlyContinue
-        }
+        Write-Host "保留本轮虚构验收材料：$testHome"
     }
 
     if ($passed) {
@@ -297,7 +322,7 @@ function Invoke-SmokeScenario {
 }
 
 function Invoke-PackagedSelfTest {
-    $testHome = Join-Path $env:TEMP ("cfa-self-test-" + [guid]::NewGuid().ToString("N"))
+    $testHome = Join-Path $runRoot "self-test"
     New-Item -ItemType Directory -Force -Path $testHome | Out-Null
     $resultPath = Join-Path $testHome "result.json"
     $process = $null
@@ -308,7 +333,7 @@ function Invoke-PackagedSelfTest {
         $startInfo.Arguments = "--self-test --self-test-output `"$resultPath`""
         $startInfo.WorkingDirectory = Split-Path $ExePath
         $startInfo.UseShellExecute = $false
-        $startInfo.EnvironmentVariables["USERPROFILE"] = $testHome
+        Set-IsolatedEnvironment $startInfo $testHome
         $process = [System.Diagnostics.Process]::Start($startInfo)
         Write-Host "[packaged-self-test] PID：$($process.Id)"
 
@@ -349,9 +374,7 @@ function Invoke-PackagedSelfTest {
             $process.Kill()
             $process.WaitForExit()
         }
-        if (Test-Path $testHome) {
-            Remove-Item -Recurse -Force $testHome -ErrorAction SilentlyContinue
-        }
+        Write-Host "保留本轮虚构验收材料：$testHome"
     }
 }
 

@@ -1,28 +1,32 @@
 """Build the Windows application with the Qt components it uses."""
 
+import argparse
 import json
 import platform
 import re
-import sys
+import tempfile
 from hashlib import file_digest
 from importlib.metadata import version
 from pathlib import Path, PureWindowsPath
 
 from PyInstaller.__main__ import generate_parser, run, run_makespec
 
+try:
+    from tools.release_provenance import source_provenance
+except ImportError:
+    from release_provenance import source_provenance
+
 
 ROOT = Path(__file__).resolve().parents[1]
 APP_NAME = "民事立案文书助手"
 BUILD_RECORD = "windows-build.json"
+BUILD_SCHEMA_VERSION = 2
 BUNDLED_PACKAGES = (
     "PySide6_Essentials", "shiboken6", "python-docx", "lxml",
     "typing_extensions", "pyinstaller",
 )
-QT_FILES = {
-    "qt6core.dll",
-    "qt6gui.dll",
-    "qt6network.dll",
-    "qt6widgets.dll",
+QT_RUNTIME_DLLS = {"qt6core.dll", "qt6gui.dll", "qt6network.dll", "qt6widgets.dll"}
+QT_FILES = QT_RUNTIME_DLLS | {
     "qtcore.pyd",
     "qtgui.pyd",
     "qtnetwork.pyd",
@@ -50,6 +54,11 @@ def keep_distribution_file(destination):
     name = path.name.casefold()
     if MICROSOFT_RUNTIME.fullmatch(name) or name in OPENSSL_FILES:
         return False
+    # PyInstaller also flattens Qt dependency DLLs into _internal itself.
+    # Enforce the reviewed QtBase runtime closure regardless of that placement,
+    # rather than relying only on a PySide6-relative filename.
+    if name.startswith("qt6") and name.endswith(".dll"):
+        return name in QT_RUNTIME_DLLS and (len(path.parts) == 1 or (root == "pyside6" and len(path.parts) == 2))
     if path.as_posix() in QT_PYTHON_FILES:
         return True
     if root == "pyside6":
@@ -67,23 +76,59 @@ def sha256(path):
         return file_digest(file, "sha256").hexdigest()
 
 
-def build_record(application):
-    """Describe the installed build dependencies and the exact internal payload."""
+def build_record(application, source):
+    """Describe exact source, deployed executable and internal payload."""
     from PySide6.QtCore import qVersion
 
+    application = Path(application)
+    executable = application / f"{APP_NAME}.exe"
     internal = application / "_internal"
+    if not executable.is_file() or not executable.stat().st_size or not internal.is_dir():
+        raise ValueError("Incomplete application distribution.")
+    paths = sorted(internal.rglob("*"))
+    for path in (application, executable, internal, *paths):
+        if path.is_symlink() or path.is_junction() or not (path.is_file() or path.is_dir()):
+            raise ValueError(f"Unexpected linked or non-regular application component: {path}")
     return {
+        "schema_version": BUILD_SCHEMA_VERSION,
+        "source": source,
+        "executable": {"name": executable.name, "sha256": sha256(executable)},
         "python": platform.python_version(),
         "qt": qVersion(),
         "packages": {name: version(name) for name in BUNDLED_PACKAGES},
         "files": {
             path.relative_to(internal).as_posix(): sha256(path)
-            for path in sorted(internal.rglob("*")) if path.is_file()
+            for path in paths if path.is_file()
         },
     }
 
 
+def release_options(argv=None):
+    """Allow release output/log options, not arbitrary source injection hooks."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--expected-sha", help="Exact clean source commit (40 hex digits)")
+    mode.add_argument("--development", action="store_true", help="Build for local testing without a release record")
+    parser.add_argument("--distpath", default=str(ROOT / "dist"))
+    parser.add_argument("--workpath", default=str(ROOT / "build"))
+    parser.add_argument("--log-level", choices=("TRACE", "DEBUG", "INFO", "WARN", "DEPRECATION", "ERROR", "FATAL"))
+    return parser.parse_args(argv)
+
+
+def write_build_record(application, record):
+    target = application / BUILD_RECORD
+    with tempfile.NamedTemporaryFile(dir=application, suffix=".tmp", delete=False) as file:
+        temporary = Path(file.name)
+    try:
+        temporary.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def main():
+    release = release_options()
+    source = None if release.development else source_provenance(ROOT, release.expected_sha)
     icon = ROOT / "assets" / "app_icon.ico"
     parser = generate_parser()
     options = parser.parse_args([
@@ -92,7 +137,9 @@ def main():
         "--specpath", str(ROOT / "build" / "windows-spec"),
         "--exclude-module", "lxml.html", "--exclude-module", "_ssl",
         "--exclude-module", "_hashlib", "--noupx",
-        *sys.argv[1:], str(ROOT / "main.py"),
+        "--distpath", release.distpath, "--workpath", release.workpath,
+        *(["--log-level", release.log_level] if release.log_level else []),
+        str(ROOT / "main.py"),
     ])
     if options.onefile or options.contents_directory not in (None, "_internal"):
         parser.error("The Windows distribution uses --onedir with separate Qt libraries in _internal.")
@@ -128,10 +175,14 @@ def main():
         arguments.extend(("--upx-dir", options.upx_dir))
     run(arguments)
     application = Path(options.distpath) / options.name
-    (application / BUILD_RECORD).write_text(
-        json.dumps(build_record(application), ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    if release.development:
+        # Never let a dirty or unchecked build inherit a prior release record.
+        (application / BUILD_RECORD).unlink(missing_ok=True)
+        print("Development build only: no release build record was issued.")
+    else:
+        if source_provenance(ROOT, release.expected_sha) != source:
+            raise ValueError("Release source changed during the Windows build.")
+        write_build_record(application, build_record(application, source))
 
 
 if __name__ == "__main__":

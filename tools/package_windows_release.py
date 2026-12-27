@@ -6,6 +6,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+from hashlib import file_digest
 from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
@@ -13,10 +14,12 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 from PyInstaller.archive.readers import CArchiveReader
 
 try:
-    from tools.build_windows import APP_NAME, BUILD_RECORD, QT_PYTHON_FILES, ROOT
+    from tools.build_windows import APP_NAME, BUILD_RECORD, BUILD_SCHEMA_VERSION, QT_PYTHON_FILES, ROOT
+    from tools.release_provenance import source_provenance
     from tools.build_windows import build_record, keep_distribution_file, sha256
 except ImportError:
-    from build_windows import APP_NAME, BUILD_RECORD, QT_PYTHON_FILES, ROOT
+    from build_windows import APP_NAME, BUILD_RECORD, BUILD_SCHEMA_VERSION, QT_PYTHON_FILES, ROOT
+    from release_provenance import source_provenance
     from build_windows import build_record, keep_distribution_file, sha256
 
 
@@ -37,11 +40,32 @@ PYTHON_NOTICES = (
 THIRD_PARTY_DISTRIBUTIONS = ("lxml", "python-docx", "typing_extensions", "pyinstaller")
 
 
-def inspect_bundle(application):
+def _unique_object(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise ValueError(f"Duplicate key in Windows build record: {key}")
+        record[key] = value
+    return record
+
+
+def read_build_record(data):
+    """Reject ambiguous or legacy build declarations before inspecting payloads."""
+    record = json.loads(data.decode("utf-8-sig"), object_pairs_hook=_unique_object)
+    if not isinstance(record, dict) or type(record.get("schema_version")) is not int or (
+        record["schema_version"] != BUILD_SCHEMA_VERSION
+    ):
+        raise ValueError("Legacy or invalid Windows build record; rebuild from the expected source commit.")
+    return record
+
+
+def inspect_bundle(application, expected_sha):
+    application = Path(application)
+    source = source_provenance(ROOT, expected_sha)
     executable = application / f"{APP_NAME}.exe"
-    record = json.loads((application / BUILD_RECORD).read_text(encoding="utf-8"))
-    if record != build_record(application):
-        raise ValueError("Build files or dependencies differ from the recorded environment.")
+    record = read_build_record((application / BUILD_RECORD).read_bytes())
+    if record != build_record(application, source):
+        raise ValueError("Build files, executable, source or dependencies differ from the build record.")
     if record["python"] != PYTHON_VERSION:
         raise ValueError("CPython changed. Review the bundled component notices for the new release.")
     qt_versions = (record["qt"], record["packages"]["PySide6_Essentials"], record["packages"]["shiboken6"])
@@ -112,9 +136,10 @@ def _copy_file(src, dst):
     shutil.copy2(src, dst)
 
 
-def stage_distribution(application, sources, target_dir):
+def stage_distribution(application, sources, target_dir, *, expected_sha):
     """Populate *target_dir* with the verified app, notices, licenses, and LGPL sources."""
-    executable, record = inspect_bundle(application)
+    application, sources, target_dir = map(Path, (application, sources, target_dir))
+    executable, record = inspect_bundle(application, expected_sha)
     _verify_sources(sources)
 
     target_dir = Path(target_dir)
@@ -146,6 +171,13 @@ def stage_distribution(application, sources, target_dir):
         extract_qt_licenses_to_dir(sources / name, target_dir / "licenses" / component)
         _copy_file(sources / name, target_dir / "sources" / name)
 
+    if read_build_record((target_dir / BUILD_RECORD).read_bytes()) != record or (
+        build_record(target_dir, record["source"]) != record
+    ):
+        raise ValueError("Staged application differs from the inspected release payload.")
+    _verify_sources(target_dir / "sources")
+    if source_provenance(ROOT, expected_sha) != record["source"]:
+        raise ValueError("Release source changed during staging.")
     return executable, record
 
 
@@ -158,13 +190,17 @@ def write_sha256_file(artifact_path):
     return sha_path, digest
 
 
-def package(application, sources, output):
-    executable, record = inspect_bundle(application)
+def package(application, sources, output, *, expected_sha):
+    application, sources, output = map(Path, (application, sources, output))
+    executable, record = inspect_bundle(application, expected_sha)
     _verify_sources(sources)
 
     output.parent.mkdir(parents=True, exist_ok=True)
+    sha_path = Path(f"{output}.sha256")
     if output.exists():
         raise FileExistsError(output)
+    if sha_path.exists():
+        raise FileExistsError(sha_path)
     with tempfile.NamedTemporaryFile(dir=output.parent, suffix=".tmp", delete=False) as file:
         temporary = Path(file.name)
     try:
@@ -191,7 +227,33 @@ def package(application, sources, output):
                 component = "QtBase" if name.startswith("qtbase-") else "Qt-for-Python"
                 add_qt_licenses(bundle, sources / name, component)
                 bundle.write(sources / name, f"{APP_NAME}/sources/{name}", compress_type=ZIP_STORED)
-        temporary.rename(output)
+        with ZipFile(temporary) as bundle:
+            expected = {f"{APP_NAME}/{executable.name}": record["executable"]["sha256"]}
+            expected.update({f"{APP_NAME}/_internal/{name}": digest for name, digest in record["files"].items()})
+            expected.update({f"{APP_NAME}/sources/{name}": digest for name, digest in SOURCES.items()})
+            for name, digest in expected.items():
+                with bundle.open(name) as file:
+                    if file_digest(file, "sha256").hexdigest() != digest:
+                        raise ValueError(f"ZIP member differs from inspected release payload: {name}")
+            if read_build_record(bundle.read(f"{APP_NAME}/{BUILD_RECORD}")) != record:
+                raise ValueError("ZIP build record differs from inspected release payload.")
+        if source_provenance(ROOT, expected_sha) != record["source"]:
+            raise ValueError("Release source changed during packaging.")
+        digest = sha256(temporary)
+        with tempfile.NamedTemporaryFile(dir=output.parent, suffix=".tmp", delete=False) as file:
+            sha_temp = Path(file.name)
+        try:
+            sha_temp.write_bytes(f"{digest}  {output.name}\n".encode("utf-8"))
+            temporary.rename(output)
+            try:
+                sha_temp.rename(sha_path)
+            except BaseException:
+                # Do not leave a purported release artifact without its final checksum.
+                if output.is_file() and sha256(output) == digest:
+                    output.unlink()
+                raise
+        finally:
+            sha_temp.unlink(missing_ok=True)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -200,9 +262,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app-dir", type=Path, default=ROOT / "dist" / APP_NAME)
     parser.add_argument("--sources", type=Path, required=True)
+    parser.add_argument("--expected-sha", required=True, help="Exact clean source commit (40 hex digits)")
     parser.add_argument("--output", type=Path, required=True)
     options = parser.parse_args()
-    package(options.app_dir, options.sources, options.output)
+    package(options.app_dir, options.sources, options.output, expected_sha=options.expected_sha)
     print(options.output.resolve())
 
 

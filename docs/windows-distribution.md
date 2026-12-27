@@ -6,13 +6,13 @@
 
 ## 随包组件
 
-项目源码的 MIT 条款见同目录的 `LICENSE`。第三方组件的版本与内部文件 SHA-256 见 `windows-build.json`，许可证和版权声明见 `licenses/`。
+项目源码的 MIT 条款见同目录的 `LICENSE`。第三方组件的版本、内部文件 SHA-256、主 EXE SHA-256 与构建源提交 见 `windows-build.json`，许可证和版权声明见 `licenses/`。
 
 | 组件 | 随包许可资料 |
 | --- | --- |
 | Qt Base 6.12.0 的库与插件 | `licenses/QtBase/` 中的 LGPLv3、GPLv3 文本及上游第三方署名 |
 | PySide6 Essentials 与 Shiboken6 6.12.0 | `licenses/Qt-for-Python/` 中的 LGPLv3、GPLv3 文本及上游第三方署名 |
-| CPython 3.12.10 与其随附组件 | `licenses/Python/` 中的 Python 安装发行版许可证，以及 Expat、libmpdec、Unicode 字符数据、XZ Utils 和 zlib 的上游声明 |
+| CPython 3.12.10 与其随附组件 | `licenses/Python/` 中的 Python 安装发行版许可证（含 libffi、bzip2），以及 Expat、libmpdec、Unicode 字符数据、XZ Utils 和 zlib 的上游声明 |
 | python-docx、lxml、typing_extensions | `licenses/` 中对应组件目录的上游许可证 |
 | PyInstaller 启动器 | `licenses/pyinstaller/` 中的许可和启动器例外 |
 

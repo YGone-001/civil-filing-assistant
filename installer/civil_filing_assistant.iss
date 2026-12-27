@@ -56,7 +56,9 @@ Name: "default"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式(&D)"; GroupDescription: "附加快捷方式:"
 
 [Files]
-Source: "{#StagingDir}\*"; DestDir: "{app}"; Excludes: "sources\*"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Exclude only the root sources directory on this recursive pass. The LGPL notices
+; under licenses\Qt-for-Python\sources must still be included.
+Source: "{#StagingDir}\*"; DestDir: "{app}"; Excludes: "\sources\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StagingDir}\sources\*"; DestDir: "{app}\sources"; Flags: ignoreversion recursesubdirs createallsubdirs nocompression
 
 [Icons]
